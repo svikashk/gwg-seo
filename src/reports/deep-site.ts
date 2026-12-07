@@ -1,3 +1,130 @@
-import type { ReportDefinition } from './shared.js'
+import { z } from 'zod'
+import { canonicalReport } from './deep-site-canonical.js'
+import {
+  freshnessReport,
+  linkSuggestionsReport,
+  schemaReport,
+} from './deep-site-content.js'
+import { hreflangReport } from './deep-site-hreflang.js'
+import { indexNowReport } from './deep-site-indexnow.js'
+import { day, define, site, url } from './shared.js'
 
-export const reports: ReportDefinition[] = []
+const scope = {
+  url: url.optional().describe('Start URL to crawl (same origin)'),
+  urls: z
+    .array(url)
+    .min(1)
+    .max(100)
+    .optional()
+    .describe('Explicit pages to check instead of crawling'),
+  maxPages: z.number().int().min(1).max(500).optional(),
+  maxDepth: z.number().int().min(0).max(10).optional(),
+  seedSitemaps: z
+    .boolean()
+    .optional()
+    .describe('Queue sitemap URLs too (default true)'),
+}
+const needsScope = (v: { url?: string; urls?: string[] }) =>
+  !!v.url || !!v.urls?.length
+const scopeMessage = { message: 'Provide url (to crawl) or urls.' }
+const maxTargets = z.number().int().min(0).max(500).optional()
+
+export const reports = [
+  define({
+    id: 'site.schema-validate',
+    category: 'site',
+    requires: ['web'],
+    description:
+      'Check JSON-LD against Google rich-result required and recommended properties for common types (Article, FAQPage, HowTo, Product/Offer, BreadcrumbList, Organization, LocalBusiness, Person, Event, Recipe, VideoObject, SoftwareApplication, Review/AggregateRating). Presence and format checks, not eligibility.',
+    schema: z.strictObject(scope).refine(needsScope, scopeMessage),
+    run: (input, ctx) => schemaReport(input, ctx),
+  }),
+  define({
+    id: 'site.hreflang',
+    category: 'site',
+    requires: ['web'],
+    description:
+      'Validate hreflang in HTML and sitemaps: language/region codes, self references, return links, x-default, conflicts, and targets that redirect, error, are noindex, or canonicalize elsewhere.',
+    schema: z
+      .strictObject({
+        ...scope,
+        sitemap: url.optional().describe('Sitemap with xhtml:link alternates'),
+        maxTargets,
+      })
+      .refine(needsScope, scopeMessage),
+    run: (input, ctx) => hreflangReport(input, ctx),
+  }),
+  define({
+    id: 'site.canonical-consistency',
+    category: 'site',
+    requires: ['web'],
+    description:
+      'Find canonical chains and loops, canonicals to redirected, noindex, error, or robots-blocked URLs, protocol/host/trailing-slash mismatches, non-canonical sitemap URLs, and internal links to non-canonical URLs.',
+    schema: z
+      .strictObject({ ...scope, maxTargets })
+      .refine(needsScope, scopeMessage),
+    run: (input, ctx) => canonicalReport(input, ctx),
+  }),
+  define({
+    id: 'site.freshness',
+    category: 'site',
+    requires: ['web'],
+    description:
+      'Compare visible dates, JSON-LD datePublished/dateModified, sitemap lastmod, and HTTP Last-Modified. Flags stale pages, conflicting or future dates, generated sitemap lastmod, outdated title years, and old pages with time-sensitive wording.',
+    schema: z
+      .strictObject({
+        ...scope,
+        staleDays: z.number().int().min(30).max(3650).optional(),
+        sensitiveDays: z.number().int().min(14).max(3650).optional(),
+      })
+      .refine(needsScope, scopeMessage),
+    run: (input, ctx) => freshnessReport(input, ctx),
+  }),
+  define({
+    id: 'site.link-suggestions',
+    category: 'site',
+    requires: ['web', 'google-search-console'],
+    description:
+      'Suggest internal links (source page, target page, anchor text) from TF-IDF content similarity across a crawl, skipping pairs already linked. Optional Search Console demand boosts targets with impressions. Search Console is optional.',
+    schema: z
+      .strictObject({
+        ...scope,
+        maxPages: z.number().int().min(2).max(300).optional(),
+        site: site.optional(),
+        startDate: day.optional(),
+        endDate: day.optional(),
+        minScore: z.number().min(0).max(1).optional(),
+        maxSuggestions: z.number().int().min(1).max(500).optional(),
+        perSource: z.number().int().min(1).max(20).optional(),
+      })
+      .refine(needsScope, scopeMessage),
+    run: (input, ctx) => linkSuggestionsReport(input, ctx),
+  }),
+  define({
+    id: 'site.indexnow',
+    category: 'site',
+    requires: ['web'],
+    description:
+      "Prepare an IndexNow notification for changed URLs (a list, or sitemap URLs with lastmod since a date) and verify the key file. Dry run by default; only submit: true sends it. This is the package's only write action.",
+    schema: z.strictObject({
+      url: url.describe('Site URL; submitted URLs must share its host'),
+      urls: z.array(url).min(1).max(10000).optional(),
+      sitemap: url.optional(),
+      since: day
+        .optional()
+        .describe('Only sitemap URLs with lastmod on or after'),
+      key: z
+        .string()
+        .regex(/^[a-zA-Z0-9-]{8,128}$/)
+        .optional()
+        .describe('IndexNow key; defaults to INDEXNOW_KEY'),
+      keyLocation: url.optional(),
+      submit: z
+        .boolean()
+        .optional()
+        .describe('Send the notification. Default false (dry run).'),
+      maxUrls: z.number().int().min(1).max(10000).optional(),
+    }),
+    run: (input, ctx) => indexNowReport(input, ctx),
+  }),
+]

@@ -24,10 +24,22 @@ export type Page = {
   findings: Finding[]
   /** Visible body text; present only when requested with keepText. */
   text?: string
+  /** Extra evidence; present only when requested with keepExtras. */
+  extras?: PageExtras
+}
+export type PageExtras = {
+  /** Parsed JSON-LD blocks (bounded); invalid blocks are omitted. */
+  jsonLd: unknown[]
+  /** Date signals found in markup (not JSON-LD). */
+  dates: { source: string; value: string }[]
+  /** HTTP Last-Modified header, if any. */
+  lastModified: string
+  /** H2 and H3 text (first 60). */
+  subheadings: string[]
 }
 export function inspectHtml(
   response: ResponseData,
-  options: { keepText?: boolean } = {},
+  options: { keepText?: boolean; keepExtras?: boolean } = {},
 ): Page {
   const { document } = parseHTML(response.body)
   const text = (value: string | null | undefined, max = 500) =>
@@ -84,10 +96,17 @@ export function inspectHtml(
   if (response.headers['x-robots-tag'])
     robots.push(text(response.headers['x-robots-tag']))
   const structuredData = { types: [] as string[], invalidBlocks: 0, blocks: 0 }
+  const jsonLd: unknown[] = []
+  let jsonLdBytes = 0
   for (const script of collect('script[type="application/ld+json"]', 30)) {
     structuredData.blocks++
     try {
-      const data: unknown = JSON.parse(script.textContent ?? '')
+      const raw = script.textContent ?? ''
+      const data: unknown = JSON.parse(raw)
+      if (options.keepExtras && jsonLdBytes + raw.length <= 300_000) {
+        jsonLd.push(data)
+        jsonLdBytes += raw.length
+      }
       const queue: unknown[] = [data]
       let visited = 0
       while (queue.length && visited++ < 1000) {
@@ -116,6 +135,39 @@ export function inspectHtml(
     ),
   ].slice(0, 200)
   const headings = collect('h1', 25).map((a) => text(a.textContent, 200))
+  let extras: PageExtras | undefined
+  if (options.keepExtras) {
+    const dates: PageExtras['dates'] = []
+    for (const el of Array.from(
+      document.querySelectorAll('time[datetime]'),
+    ).slice(0, 20))
+      dates.push({
+        source: 'time',
+        value: text(el.getAttribute('datetime'), 60),
+      })
+    for (const [selector, source] of [
+      ['meta[property="article:published_time" i]', 'meta:published'],
+      ['meta[property="article:modified_time" i]', 'meta:modified'],
+      ['meta[property="og:updated_time" i]', 'meta:modified'],
+      ['meta[name="date" i]', 'meta:date'],
+      ['meta[name="last-modified" i]', 'meta:modified'],
+      ['meta[itemprop="datePublished" i]', 'meta:published'],
+      ['meta[itemprop="dateModified" i]', 'meta:modified'],
+    ] as const)
+      for (const el of Array.from(document.querySelectorAll(selector)).slice(
+        0,
+        5,
+      ))
+        dates.push({ source, value: text(el.getAttribute('content'), 60) })
+    extras = {
+      jsonLd,
+      dates: dates.filter((d) => d.value),
+      lastModified: text(response.headers['last-modified'], 80),
+      subheadings: Array.from(document.querySelectorAll('h2,h3'))
+        .slice(0, 60)
+        .map((a) => text(a.textContent, 200)),
+    }
+  }
   for (const el of document.querySelectorAll('script,style,noscript'))
     el.remove()
   if ((document.body?.textContent?.length ?? 0) > 200000)
@@ -148,6 +200,7 @@ export function inspectHtml(
     truncated,
     findings: [],
     ...(options.keepText ? { text: body } : {}),
+    ...(extras ? { extras } : {}),
   }
   const add = (
     code: string,

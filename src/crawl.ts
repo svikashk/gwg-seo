@@ -17,6 +17,8 @@ export type CrawlOptions = NetworkOptions & {
   seedSitemaps?: boolean
   /** Keep visible page text on each Page (programmatic use only). */
   keepText?: boolean
+  /** Keep JSON-LD objects, date signals and subheadings (programmatic use only). */
+  keepExtras?: boolean
 }
 export class CrawlSession {
   readonly network: Network
@@ -74,7 +76,7 @@ export class CrawlSession {
   async page(
     url: string,
     origin: string,
-    options: { keepText?: boolean } = {},
+    options: { keepText?: boolean; keepExtras?: boolean } = {},
   ) {
     await this.beforePage(url)
     const response = await this.network.get(url, 2_000_000, async (target) => {
@@ -153,6 +155,7 @@ export async function crawlCore(options: CrawlOptions) {
     try {
       const page = await session.page(item.url, origin, {
         keepText: options.keepText,
+        keepExtras: options.keepExtras,
       })
       completed.add(item.url)
       if (completed.has(page.url) && item.url !== page.url) continue
