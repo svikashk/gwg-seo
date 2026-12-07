@@ -280,21 +280,21 @@ test('keyword reports are registered with categories and requirements', () => {
   const ids = Object.fromEntries(listReports().map((r) => [r.id, r]))
   for (const id of [
     'bing.overview',
-    'keywords.saved',
-    'keywords.research',
-    'keywords.metrics',
-    'keywords.opportunities',
-    'keywords.ranked',
-    'keywords.competitor-gap',
-    'keywords.domain-overview',
+    'keywords.lists',
+    'keywords.ideas',
+    'keywords.volume',
+    'keywords.new-targets',
+    'keywords.domain-rankings',
+    'keywords.competitor-only',
+    'keywords.domain-summary',
     'keywords.serp',
-    'keywords.serp-competitors',
-    'keywords.rank-check',
+    'keywords.serp-domains',
+    'keywords.live-rank',
   ])
     assert.ok(ids[id], id)
   assert.equal(ids['bing.overview'].category, 'search')
   assert.deepEqual(ids['bing.overview'].requires, ['bing-webmaster'])
-  assert.deepEqual(ids['keywords.opportunities'].requires, [
+  assert.deepEqual(ids['keywords.new-targets'].requires, [
     'dataforseo',
     'google-search-console',
   ])
@@ -302,10 +302,9 @@ test('keyword reports are registered with categories and requirements', () => {
 
 test('paid reports refuse to run without allowPaid and before any request', async () => {
   const before = calls.length
-  await assert.rejects(
-    runReport('keywords.research', { seeds: ['crm'] }, ctx()),
-    { code: 'PAID_CONFIRMATION' },
-  )
+  await assert.rejects(runReport('keywords.ideas', { seeds: ['crm'] }, ctx()), {
+    code: 'PAID_CONFIRMATION',
+  })
   await assert.rejects(
     runReport('keywords.serp', { keyword: 'crm', allowPaid: false }, ctx()),
     { code: 'PAID_CONFIRMATION' },
@@ -316,7 +315,7 @@ test('paid reports refuse to run without allowPaid and before any request', asyn
 test('missing credentials and provider errors are machine-readable without secrets', async () => {
   await assert.rejects(
     runReport(
-      'keywords.metrics',
+      'keywords.volume',
       { keywords: ['crm'], allowPaid: true },
       ctx({ env: {} }),
     ),
@@ -334,7 +333,7 @@ test('missing credentials and provider errors are machine-readable without secre
   const failing = async () => new Response('nope', { status: 401 })
   await assert.rejects(
     runReport(
-      'keywords.ranked',
+      'keywords.domain-rankings',
       { domain: 'example.com', allowPaid: true },
       ctx({ fetch: failing }),
     ),
@@ -347,7 +346,7 @@ test('missing credentials and provider errors are machine-readable without secre
     Response.json({ status_code: 40100, status_message: 'Not authorized' })
   await assert.rejects(
     runReport(
-      'keywords.ranked',
+      'keywords.domain-rankings',
       { domain: 'example.com', allowPaid: true },
       ctx({ fetch: badEnvelope }),
     ),
@@ -355,9 +354,9 @@ test('missing credentials and provider errors are machine-readable without secre
   )
 })
 
-test('keywords.research returns normalized ideas sorted by volume with cost', async () => {
+test('keywords.ideas returns normalized ideas sorted by volume with cost', async () => {
   const r = await runReport(
-    'keywords.research',
+    'keywords.ideas',
     { seeds: ['crm', 'CRM'], allowPaid: true, limit: 3 },
     ctx(),
   )
@@ -375,9 +374,9 @@ test('keywords.research returns normalized ideas sorted by volume with cost', as
   assert.deepEqual(call.task.keywords, ['crm'])
 })
 
-test('keywords.metrics reports volumes and keywords without data', async () => {
+test('keywords.volume reports volumes and keywords without data', async () => {
   const r = await runReport(
-    'keywords.metrics',
+    'keywords.volume',
     {
       keywords: ['crm', 'unknown term'],
       allowPaid: true,
@@ -394,9 +393,9 @@ test('keywords.metrics reports volumes and keywords without data', async () => {
   assert.equal(call.task.language_code, 'en')
 })
 
-test('keywords.opportunities excludes Search Console queries and shows the score formula', async () => {
+test('keywords.new-targets excludes Search Console queries and shows the score formula', async () => {
   const r = await runReport(
-    'keywords.opportunities',
+    'keywords.new-targets',
     {
       seeds: ['crm'],
       site: 'sc-domain:example.com',
@@ -419,7 +418,7 @@ test('keywords.opportunities excludes Search Console queries and shows the score
   const g = calls.findLast((c) => c.provider === 'google')
   assert.deepEqual(g.body.dimensions, ['query'])
   const noSite = await runReport(
-    'keywords.opportunities',
+    'keywords.new-targets',
     { seeds: ['crm'], allowPaid: true },
     ctx(),
   )
@@ -434,9 +433,9 @@ test('keywords.opportunities excludes Search Console queries and shows the score
   assert.ok(noSite.coverage.reasons.some((x) => /No site provided/.test(x)))
 })
 
-test('keywords.ranked normalizes domain and reports truncation', async () => {
+test('keywords.domain-rankings normalizes domain and reports truncation', async () => {
   const r = await runReport(
-    'keywords.ranked',
+    'keywords.domain-rankings',
     { domain: 'https://www.Example.com/path', allowPaid: true },
     ctx(),
   )
@@ -446,7 +445,7 @@ test('keywords.ranked normalizes domain and reports truncation', async () => {
   assert.ok(r.coverage.reasons.some((x) => /1 of 500/.test(x)))
   await assert.rejects(
     runReport(
-      'keywords.ranked',
+      'keywords.domain-rankings',
       { domain: 'not a domain', allowPaid: true },
       ctx(),
     ),
@@ -454,9 +453,9 @@ test('keywords.ranked normalizes domain and reports truncation', async () => {
   )
 })
 
-test('keywords.competitor-gap merges competitors and sums cost', async () => {
+test('keywords.competitor-only merges competitors and sums cost', async () => {
   const r = await runReport(
-    'keywords.competitor-gap',
+    'keywords.competitor-only',
     {
       domain: 'example.com',
       competitors: ['rival.com', 'other.com', 'example.com'],
@@ -473,9 +472,9 @@ test('keywords.competitor-gap merges competitors and sums cost', async () => {
   assert.equal(call.task.intersections, false)
 })
 
-test('keywords.domain-overview combines rank overview and competitors', async () => {
+test('keywords.domain-summary combines rank overview and competitors', async () => {
   const r = await runReport(
-    'keywords.domain-overview',
+    'keywords.domain-summary',
     { domain: 'example.com', allowPaid: true },
     ctx(),
   )
@@ -488,7 +487,7 @@ test('keywords.domain-overview combines rank overview and competitors', async ()
   assert.equal(r.data.costUsd, 0.02)
 })
 
-test('keywords.serp and serp-competitors order results deterministically', async () => {
+test('keywords.serp and keywords.serp-domains order results deterministically', async () => {
   const serp = await runReport(
     'keywords.serp',
     { keyword: 'crm', allowPaid: true, depth: 10 },
@@ -500,7 +499,7 @@ test('keywords.serp and serp-competitors order results deterministically', async
   )
   assert.deepEqual(serp.data.features, ['organic', 'people_also_ask'])
   const comp = await runReport(
-    'keywords.serp-competitors',
+    'keywords.serp-domains',
     { keywords: ['crm', 'crm software'], allowPaid: true },
     ctx(),
   )
@@ -510,13 +509,13 @@ test('keywords.serp and serp-competitors order results deterministically', async
   )
 })
 
-test('keywords.saved manages lists in local storage', async () => {
+test('keywords.lists manages lists in local storage', async () => {
   await assert.rejects(
-    runReport('keywords.saved', { action: 'list' }, ctx({ store: undefined })),
+    runReport('keywords.lists', { action: 'list' }, ctx({ store: undefined })),
     { code: 'STORE_REQUIRED' },
   )
   const added = await runReport(
-    'keywords.saved',
+    'keywords.lists',
     {
       action: 'add',
       list: 'core',
@@ -528,23 +527,23 @@ test('keywords.saved manages lists in local storage', async () => {
   const stored = await store.read('keywords-core')
   assert.deepEqual(stored.keywords, ['CRM', 'best crm', 'broken'])
   const removed = await runReport(
-    'keywords.saved',
+    'keywords.lists',
     { action: 'remove', list: 'core', keywords: ['BEST CRM'] },
     ctx(),
   )
   assert.deepEqual(removed.data.list.keywords, ['CRM', 'broken'])
-  const listed = await runReport('keywords.saved', { action: 'list' }, ctx())
+  const listed = await runReport('keywords.lists', { action: 'list' }, ctx())
   assert.deepEqual(
     listed.data.lists.map((l) => [l.name, l.keywords]),
     [['core', 2]],
   )
   await assert.rejects(
-    runReport('keywords.saved', { action: 'show', list: 'nope' }, ctx()),
+    runReport('keywords.lists', { action: 'show', list: 'nope' }, ctx()),
     { code: 'LIST_MISSING' },
   )
   await assert.rejects(
     runReport(
-      'keywords.saved',
+      'keywords.lists',
       { action: 'add', list: 'Bad Name', keywords: ['x'] },
       ctx(),
     ),
@@ -552,14 +551,14 @@ test('keywords.saved manages lists in local storage', async () => {
   )
 })
 
-test('keywords.rank-check checks a saved list and records failures', async () => {
+test('keywords.live-rank checks a saved list and records failures', async () => {
   await runReport(
-    'keywords.saved',
+    'keywords.lists',
     { action: 'add', list: 'track', keywords: ['crm', 'broken'] },
     ctx(),
   )
   const r = await runReport(
-    'keywords.rank-check',
+    'keywords.live-rank',
     { domain: 'example.com', list: 'track', allowPaid: true },
     ctx(),
   )
@@ -572,14 +571,14 @@ test('keywords.rank-check checks a saved list and records failures', async () =>
   ])
   assert.equal(r.data.costUsd, 0.002)
   const miss = await runReport(
-    'keywords.rank-check',
+    'keywords.live-rank',
     { domain: 'absent.com', keywords: ['crm'], allowPaid: true },
     ctx(),
   )
   assert.equal(miss.findings[0].code, 'not-in-top-results')
   await assert.rejects(
     runReport(
-      'keywords.rank-check',
+      'keywords.live-rank',
       { domain: 'example.com', allowPaid: true },
       ctx(),
     ),

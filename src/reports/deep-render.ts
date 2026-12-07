@@ -26,7 +26,7 @@ export const reports: ReportDefinition[] = [
     run: renderCompare,
   }),
   define({
-    id: 'site.ai-bot-coverage',
+    id: 'site.ai-bot-fetches',
     category: 'site',
     requires: ['local-file', 'web'],
     description:

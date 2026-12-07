@@ -94,7 +94,7 @@ function fakeRenderer(log = []) {
 
 test('catalog lists the deep-render reports', () => {
   const ids = listReports().map((r) => r.id)
-  for (const id of ['site.render-compare', 'site.ai-bot-coverage'])
+  for (const id of ['site.render-compare', 'site.ai-bot-fetches'])
     assert.ok(ids.includes(id), id)
 })
 
@@ -224,7 +224,7 @@ test('server-logs verify separates verified, spoofed and unverifiable crawlers',
   const seen = []
   fakeDns()
   const r = await runReport(
-    'site.server-logs',
+    'site.access-logs',
     { file, verify: true },
     { allowFiles: true, fetch: fakeFetch(seen) },
   )
@@ -256,17 +256,17 @@ test('server-logs verify separates verified, spoofed and unverifiable crawlers',
 
 test('server-logs without verify keeps the unverified behaviour', async () => {
   const file = await writeLog()
-  const r = await runReport('site.server-logs', { file }, { allowFiles: true })
+  const r = await runReport('site.access-logs', { file }, { allowFiles: true })
   assert.equal(r.data.verified, false)
   assert.ok(!('verification' in r.data.crawlers[0]))
-  await assert.rejects(runReport('site.server-logs', { file }, {}), /disabled/)
+  await assert.rejects(runReport('site.access-logs', { file }, {}), /disabled/)
 })
 
 test('ai-bot-coverage maps AI crawler fetches to sitemap pages', async () => {
   const file = await writeLog()
   fakeDns()
   const ctx = { ...net, allowFiles: true, fetch: fakeFetch() }
-  const r = await runReport('site.ai-bot-coverage', { file, url: base }, ctx)
+  const r = await runReport('site.ai-bot-fetches', { file, url: base }, ctx)
   const fam = Object.fromEntries(r.data.families.map((f) => [f.family, f]))
   assert.equal(r.data.sitemap.pages, 4)
   assert.equal(fam['OpenAI GPTBot'].sitemapPagesFetched, 3)
@@ -280,7 +280,7 @@ test('ai-bot-coverage maps AI crawler fetches to sitemap pages', async () => {
   assert.deepEqual(r.data.neverFetched.sample, [`${base}/`])
 
   const v = await runReport(
-    'site.ai-bot-coverage',
+    'site.ai-bot-fetches',
     { file, url: base, verify: true },
     ctx,
   )
@@ -294,7 +294,7 @@ test('ai-bot-coverage maps AI crawler fetches to sitemap pages', async () => {
 
 test('ai-bot-coverage needs file permission', async () => {
   await assert.rejects(
-    runReport('site.ai-bot-coverage', { file: '/tmp/x.log', url: base }, net),
+    runReport('site.ai-bot-fetches', { file: '/tmp/x.log', url: base }, net),
     (e) => e.code === 'FILES_NOT_ALLOWED',
   )
 })

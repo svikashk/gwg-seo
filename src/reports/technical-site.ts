@@ -33,7 +33,7 @@ export async function auditUrls(input: { urls: string[] }, ctx: RunContext) {
   if (failures.length)
     reasons.push('Some URLs could not be inspected; see failures.')
   const result = report(
-    'site.audit-urls',
+    'site.url-batch',
     { pages, failures },
     reasons,
     findings,
@@ -124,7 +124,7 @@ export async function crawlerRules(
     'robots.txt is advisory. User-agent tokens are evaluated as published; real crawler behaviour and CDN/WAF blocks are not observed here.',
   )
   return report(
-    'site.crawler-rules',
+    'site.bot-access',
     {
       robots: endpoint,
       declaredGroups: [...groups].sort(),
@@ -275,7 +275,7 @@ export async function pseoAudit(
     'Templates are inferred from URL paths. Similarity uses fetched HTML text, including shared navigation and footer text.',
   )
   const result = report(
-    'site.pseo-audit',
+    'site.template-audit',
     { start: data.start, pagesCrawled: data.pages.length, templates },
     reasons,
     findings,
@@ -388,7 +388,7 @@ export async function performance(
   reasons.push(
     'Lab results come from one simulated load and vary run to run; field data is the 28-day Chrome UX Report p75.',
   )
-  const result = report('site.performance', { results }, reasons, findings)
+  const result = report('site.pagespeed', { results }, reasons, findings)
   if (results.every((r) => (r as { error?: unknown }).error))
     result.coverage.status = 'unavailable'
   return result

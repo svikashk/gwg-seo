@@ -284,7 +284,7 @@ export async function serverLogs(
       })
   }
   const result = report(
-    'site.server-logs',
+    'site.access-logs',
     {
       lines: read.lines,
       parsed: read.parsed,

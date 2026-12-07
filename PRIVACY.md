@@ -24,12 +24,12 @@ their own terms and may bill your account.
 
 `site.indexnow` sends URLs to IndexNow (api.indexnow.org, which shares them with
 participating search engines) only when you set `submit: true`. With `verify`,
-`site.server-logs` and `site.ai-bot-coverage` download crawler IP-range files
+`site.access-logs` and `site.ai-bot-fetches` download crawler IP-range files
 from Google, Bing, OpenAI, Perplexity, and Apple and run DNS lookups on IPs from
 your log. `site.render-compare` loads pages in a local headless browser when
 Playwright is installed.
 
-`site.server-logs` reads a local log file you name. The CLI allows it; an MCP
+`site.access-logs` reads a local log file you name. The CLI allows it; an MCP
 server allows it only when its operator starts it with `--allow-files`. Log
 contents stay local unless you share the report.
 

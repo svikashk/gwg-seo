@@ -183,29 +183,29 @@ test('catalog lists every search and reporting report with requirements', () => 
     'search.overview',
     'search.quick-wins',
     'search.striking-distance',
-    'search.second-page',
+    'search.page-two',
     'search.ctr-gaps',
     'search.cannibalization',
     'search.decay',
     'search.query-clusters',
-    'search.ranking-pages',
-    'search.page-opportunities',
-    'search.refresh-priorities',
-    'search.traffic-anomaly',
-    'search.segment-impact',
-    'search.measure-change',
-    'search.update-correlation',
-    'search.update-postmortem',
-    'search.local-demand',
-    'search.community-intent',
-    'search.ai-queries',
-    'search.pseo-opportunities',
+    'search.query-pages',
+    'search.page-queries',
+    'search.refresh-queue',
+    'search.daily-anomalies',
+    'search.segment-trends',
+    'search.before-after',
+    'search.update-impact',
+    'search.update-winners-losers',
+    'search.local-queries',
+    'search.forum-queries',
+    'search.prompt-drafts',
+    'search.template-performance',
     'search.rank-tracking',
     'search.ai-referrals',
-    'reporting.top-fixes',
-    'reporting.monthly-action-plan',
-    'reporting.monthly-report',
-    'reporting.narrative',
+    'reporting.action-list',
+    'reporting.month-plan',
+    'reporting.month-review',
+    'reporting.summary',
   ])
     assert.ok(ids.includes(id), id)
 })
@@ -235,7 +235,7 @@ test('quick wins, CTR gaps, and striking distance use the site curve', async () 
 })
 
 test('second page, cannibalization, decay, clusters', async () => {
-  const sp = await run('search.second-page', { minImpressions: 100 })
+  const sp = await run('search.page-two', { minImpressions: 100 })
   assert.ok(sp.data.rows.some((r) => r.page === P('/blog/pipeline')))
   const c = await run('search.cannibalization')
   assert.equal(c.data.rows[0].query, 'sales pipeline')
@@ -248,63 +248,65 @@ test('second page, cannibalization, decay, clusters', async () => {
 })
 
 test('ranking pages, page opportunities, refresh priorities', async () => {
-  const rp = await run('search.ranking-pages', { query: 'sales pipeline' })
+  const rp = await run('search.query-pages', { query: 'sales pipeline' })
   assert.equal(rp.data.rows[0].pages.length, 2)
-  await assert.rejects(run('search.ranking-pages', {}), /exactly one/)
+  await assert.rejects(run('search.query-pages', {}), /exactly one/)
   await assert.rejects(
-    run('search.ranking-pages', { queryRegex: '(' }),
+    run('search.query-pages', { queryRegex: '(' }),
     /regular expression/,
   )
-  const po = await run('search.page-opportunities', {
+  const po = await run('search.page-queries', {
     page: P('/blog/pipeline'),
   })
   assert.ok(po.data.strikingDistance.length >= 1)
-  const rf = await run('search.refresh-priorities')
+  const rf = await run('search.refresh-queue')
   assert.ok(rf.data.rows[0].explanation.length > 0)
 })
 
 test('traffic anomaly flags the spike', async () => {
-  const r = await run('search.traffic-anomaly')
+  const r = await run('search.daily-anomalies')
   assert.ok(r.data.anomalies.some((a) => a.date === '2026-11-25'))
   assert.equal(r.findings[0].code, 'traffic-spike')
 })
 
 test('segments, measure change, update correlation and postmortem', async () => {
-  const s = await run('search.segment-impact', {
+  const s = await run('search.segment-trends', {
     segments: [{ name: 'blog', pattern: '/blog/' }],
   })
   assert.ok(s.data.segments.some((x) => x.key === 'blog'))
   assert.ok(s.data.devices.length)
-  const m = await run('search.measure-change', {
+  const m = await run('search.before-after', {
     changeDate: '2026-11-30',
     urls: [P('/blog/clean-data'), P('/missing')],
   })
   assert.equal(m.data.after.days, 4)
   assert.deepEqual(m.data.unseenUrls, [P('/missing')])
   await assert.rejects(
-    run('search.measure-change', { changeDate: '2026-12-06', pageRegex: 'x' }),
+    run('search.before-after', { changeDate: '2026-12-06', pageRegex: 'x' }),
     /No post-change data/,
   )
-  const u = await run('search.update-correlation', { updateDate: '2026-11-20' })
+  const u = await run('search.update-impact', { updateDate: '2026-11-20' })
   assert.equal(u.data.before.endDate, '2026-11-19')
   assert.ok(u.findings.length >= 0)
-  const pm = await run('search.update-postmortem', { updateDate: '2026-11-20' })
+  const pm = await run('search.update-winners-losers', {
+    updateDate: '2026-11-20',
+  })
   assert.ok(pm.data.losers.length + pm.data.winners.length > 0)
 })
 
 test('intent reports: local, community, ai prompts, pseo templates', async () => {
-  const l = await run('search.local-demand', { places: ['boston'] })
+  const l = await run('search.local-queries', { places: ['boston'] })
   assert.ok(l.data.byModifier.some((x) => x.key === 'near me'))
-  const c = await run('search.community-intent')
+  const c = await run('search.forum-queries')
   assert.ok(c.data.bySignal.some((x) => x.signal === 'reddit'))
   assert.ok(c.data.bySignal.some((x) => x.signal === 'comparison'))
-  const a = await run('search.ai-queries')
+  const a = await run('search.prompt-drafts')
   const all = a.data.byIntent.flatMap((x) => x.prompts)
   const vs = all.find((p) => p.query === 'hubspot vs salesforce')
   assert.equal(vs.intent, 'comparison')
   assert.match(vs.prompt, /^Compare hubspot and salesforce/)
   for (const p of all) assert.ok(!p.prompt.includes('—'))
-  const t = await run('search.pseo-opportunities')
+  const t = await run('search.template-performance')
   const tools = t.data.templates.find((x) => x.template === '/tools/*')
   assert.equal(tools.pages, 5)
   assert.equal(tools.weak, true)
@@ -332,17 +334,17 @@ test('rank tracking reads saved lists, saves, and compares', async () => {
 })
 
 test('reporting: top fixes, action plan, monthly report, narrative', async () => {
-  const t = await run('reporting.top-fixes')
+  const t = await run('reporting.action-list')
   assert.ok(t.data.actions.length > 0)
   assert.equal(t.data.actions[0].rank, 1)
   assert.ok(t.data.actions.every((a) => a.verify))
-  const plan = await run('reporting.monthly-action-plan', { perWeek: 2 })
+  const plan = await run('reporting.month-plan', { perWeek: 2 })
   assert.equal(plan.data.month, '2027-01')
   assert.equal(plan.data.weeks.length, 4)
-  const m = await run('reporting.monthly-report')
+  const m = await run('reporting.month-review')
   assert.equal(m.data.month, '2026-11')
   assert.ok(m.coverage.reasons.some((x) => /year-ago/.test(x)))
-  const n = await run('reporting.narrative')
+  const n = await run('reporting.summary')
   assert.match(n.data.text, /clicks/)
   assert.ok(!/—/.test(n.data.text))
   assert.ok(!/(unlock|leverage|supercharge|seamless)/i.test(n.data.text))

@@ -1,6 +1,6 @@
 import type { IssueEntry } from './shared.js'
 
-/** Finding codes emitted by deep-render reports, for site.explain-issue. */
+/** Finding codes emitted by deep-render reports, for site.finding-guide. */
 export const issues: IssueEntry[] = [
   {
     code: 'js-dependent-content',

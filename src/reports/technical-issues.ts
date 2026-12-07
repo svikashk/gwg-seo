@@ -276,7 +276,7 @@ const BASE: Entry[] = [
       `index-${b}`,
       `URL Inspection placed the URL in the ${b.replace(/-/g, ' ')} bucket.`,
       'Explains why Google does not index the URL as submitted.',
-      'Follow the action in the index.coverage-plan bucket, then request indexing.',
+      'Follow the action in the index.action-plan bucket, then request indexing.',
       'Intentional exclusions (redirects, alternates, noindex pages) need no action.',
     ),
   ),
@@ -293,7 +293,7 @@ const BASE: Entry[] = [
         `setup-${c}`,
         `The ${c.replace(/-/g, ' ')} setup check failed.`,
         'Reports depending on it will fail or be partial.',
-        'Fix the configuration and rerun setup.check.',
+        'Fix the configuration and rerun setup.status.',
         'None.',
       ),
   ),
@@ -312,7 +312,7 @@ const BASE: Entry[] = [
     'Average position blends countries, devices and dates; the live result can differ.',
   ),
   row(
-    'second-page',
+    'page-two',
     'A page averages positions 10-20 across its queries.',
     'The page is visible to Google but rarely clicked.',
     'Review the page against the top results for its main queries.',
@@ -693,14 +693,14 @@ export const ISSUES: Entry[] = [
 
 export async function explainIssue(input: { code?: string }) {
   if (!input.code)
-    return report('site.explain-issue', { issues: ISSUES }, [
+    return report('site.finding-guide', { issues: ISSUES }, [
       'Covers the site, index, and setup reports. Search and AI reports explain their own findings inline.',
     ])
   const entry = ISSUES.find((i) => i.code === input.code)
   if (!entry)
     throw new GwgError(
       'ISSUE_UNKNOWN',
-      'Unknown finding code. Call site.explain-issue without a code to list all codes.',
+      'Unknown finding code. Call site.finding-guide without a code to list all codes.',
     )
-  return report('site.explain-issue', { issues: [entry] })
+  return report('site.finding-guide', { issues: [entry] })
 }

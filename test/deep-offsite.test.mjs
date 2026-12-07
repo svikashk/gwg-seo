@@ -466,7 +466,7 @@ const answer = (prompt, provider, citations, mentioned, cited) => ({
 })
 const researchReport = (generatedAt, answers) => ({
   schemaVersion: 1,
-  id: 'ai.prompt-observations',
+  id: 'ai.prompt-changes',
   generatedAt,
   coverage: { status: 'complete', reasons: [] },
   findings: [],
@@ -671,7 +671,7 @@ test('reporting.share-of-voice is unavailable with no saved sources', async () =
   )
 })
 
-test('explain-issue covers deep-offsite finding codes', async () => {
+test('site.finding-guide covers deep-offsite finding codes', async () => {
   for (const code of [
     'citation-lost',
     'competitor-cited-instead',
@@ -682,7 +682,7 @@ test('explain-issue covers deep-offsite finding codes', async () => {
     'ai-overview-not-cited',
     'share-of-voice-down',
   ]) {
-    const r = await runReport('site.explain-issue', { code })
+    const r = await runReport('site.finding-guide', { code })
     assert.equal(r.data.issues[0].code, code)
     assert(r.data.issues[0].verify.length > 10)
   }

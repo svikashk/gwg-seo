@@ -108,26 +108,24 @@ test('catalog lists all ai reports with requirements', () => {
   const ai = listReports().filter((r) => r.category === 'ai')
   const ids = new Set(ai.map((r) => r.id))
   for (const id of [
-    'ai.agent-readiness',
-    'ai.content-optimization',
-    'ai.entity-readiness',
-    'ai.generate-llms-txt',
-    'ai.geo-gaps',
-    'ai.llms-txt-audit',
-    'ai.mention-research',
-    'ai.prompt-observations',
-    'ai.readiness',
-    'ai.search-scorecard',
+    'ai.crawlability',
+    'ai.query-coverage',
+    'ai.entity-signals',
+    'ai.llms-txt-draft',
+    'ai.competitor-gaps',
+    'ai.llms-txt-check',
+    'ai.prompt-run',
+    'ai.prompt-changes',
+    'ai.answerability',
+    'ai.visibility-score',
   ])
     assert(ids.has(id), id)
-  assert(
-    ai.find((r) => r.id === 'ai.mention-research').requires.includes('llm'),
-  )
+  assert(ai.find((r) => r.id === 'ai.prompt-run').requires.includes('llm'))
 })
 
 test('agent readiness reports AI crawler rules, llms.txt, markdown, and raw HTML content', async () => {
   const r = await runReport(
-    'ai.agent-readiness',
+    'ai.crawlability',
     { url: `${base}/`, maxPages: 2 },
     network,
   )
@@ -146,7 +144,7 @@ test('agent readiness reports AI crawler rules, llms.txt, markdown, and raw HTML
   assert(r.coverage.reasons.some((x) => x.includes('JavaScript')))
 
   const spa = await runReport(
-    'ai.agent-readiness',
+    'ai.crawlability',
     { url: `${base}/spa`, maxPages: 0 },
     network,
   )
@@ -155,7 +153,7 @@ test('agent readiness reports AI crawler rules, llms.txt, markdown, and raw HTML
 
 test('readiness measures answerability signals', async () => {
   const r = await runReport(
-    'ai.readiness',
+    'ai.answerability',
     { url: `${base}/`, urls: [`${base}/guide`] },
     network,
   )
@@ -171,7 +169,7 @@ test('readiness measures answerability signals', async () => {
 })
 
 test('llms.txt audit validates structure and linked URLs', async () => {
-  const r = await runReport('ai.llms-txt-audit', { url: base }, network)
+  const r = await runReport('ai.llms-txt-check', { url: base }, network)
   assert.equal(r.data.structure.h1[0], 'Acme')
   assert.equal(r.data.structure.summary, 'Acme builds calculators.')
   assert.equal(r.data.structure.sections.length, 2)
@@ -185,7 +183,7 @@ test('llms.txt audit validates structure and linked URLs', async () => {
 })
 
 test('generate llms.txt drafts grouped sections from the sitemap', async () => {
-  const r = await runReport('ai.generate-llms-txt', { url: base }, network)
+  const r = await runReport('ai.llms-txt-draft', { url: base }, network)
   assert.equal(r.data.source, 'sitemap')
   assert(r.data.llmsTxt.startsWith('# Acme\n\n> Acme builds calculators.'))
   assert(r.data.llmsTxt.includes(`## Guide\n\n- [Acme guide](${base}/guide)`))
@@ -194,7 +192,7 @@ test('generate llms.txt drafts grouped sections from the sitemap', async () => {
 
 test('entity readiness finds schema, profiles, and name inconsistencies', async () => {
   const r = await runReport(
-    'ai.entity-readiness',
+    'ai.entity-signals',
     { url: base, name: 'Acme' },
     network,
   )
@@ -233,7 +231,7 @@ test('content optimization compares page text with its Search Console queries', 
     },
   }
   const r = await runReport(
-    'ai.content-optimization',
+    'ai.query-coverage',
     {
       url: `${base}/guide`,
       site: 'sc-domain:example.com',
@@ -289,12 +287,12 @@ const research = {
 
 test('mention research requires paid confirmation and credentials', async () => {
   await assert.rejects(
-    runReport('ai.mention-research', research, { env, fetch: llmFetch }),
+    runReport('ai.prompt-run', research, { env, fetch: llmFetch }),
     (e) => e.code === 'PAID_CONFIRMATION',
   )
   await assert.rejects(
     runReport(
-      'ai.mention-research',
+      'ai.prompt-run',
       { ...research, allowPaid: true },
       { env: {}, fetch: llmFetch },
     ),
@@ -302,7 +300,7 @@ test('mention research requires paid confirmation and credentials', async () => 
   )
   await assert.rejects(
     runReport(
-      'ai.mention-research',
+      'ai.prompt-run',
       { ...research, providers: ['anthropic'], allowPaid: true },
       { env: { OPENAI_API_KEY: 'x' }, fetch: llmFetch },
     ),
@@ -310,7 +308,7 @@ test('mention research requires paid confirmation and credentials', async () => 
   )
   await assert.rejects(
     runReport(
-      'ai.mention-research',
+      'ai.prompt-run',
       { brand: 'Acme', allowPaid: true },
       {
         env,
@@ -324,7 +322,7 @@ test('mention research requires paid confirmation and credentials', async () => 
 test('mention research records mentions, positions, and citations per provider', async () => {
   calls.length = 0
   const r = await runReport(
-    'ai.mention-research',
+    'ai.prompt-run',
     { ...research, allowPaid: true },
     { env, fetch: llmFetch },
   )
@@ -343,7 +341,7 @@ test('mention research records mentions, positions, and citations per provider',
   assert(r.findings.some((f) => f.code === 'brand-not-mentioned'))
 
   const generated = await runReport(
-    'ai.mention-research',
+    'ai.prompt-run',
     {
       brand: 'Acme',
       category: 'budgeting calculator',
@@ -362,7 +360,7 @@ test('prompt observations snapshot and compare runs; scorecard and gaps reuse sn
   const ctx = { env, fetch: llmFetch, store }
   openaiText = 'Top picks: Rival and Acme. https://review.example/best'
   const first = await runReport(
-    'ai.prompt-observations',
+    'ai.prompt-changes',
     { ...research, allowPaid: true },
     ctx,
   )
@@ -371,7 +369,7 @@ test('prompt observations snapshot and compare runs; scorecard and gaps reuse sn
   await new Promise((r) => setTimeout(r, 5))
   openaiText = 'Rival is the best choice.'
   const second = await runReport(
-    'ai.prompt-observations',
+    'ai.prompt-changes',
     { ...research, allowPaid: true },
     ctx,
   )
@@ -383,7 +381,7 @@ test('prompt observations snapshot and compare runs; scorecard and gaps reuse sn
 
   calls.length = 0
   const score = await runReport(
-    'ai.search-scorecard',
+    'ai.visibility-score',
     { snapshot: first.data.savedSnapshot },
     ctx,
   )
@@ -398,7 +396,7 @@ test('prompt observations snapshot and compare runs; scorecard and gaps reuse sn
   assert(score.findings.some((f) => f.code === 'share-of-voice-behind'))
 
   const gaps = await runReport(
-    'ai.geo-gaps',
+    'ai.competitor-gaps',
     { snapshot: second.data.savedSnapshot },
     ctx,
   )
@@ -407,7 +405,7 @@ test('prompt observations snapshot and compare runs; scorecard and gaps reuse sn
   assert(gaps.findings.every((f) => f.code === 'geo-gap'))
 
   await assert.rejects(
-    runReport('ai.geo-gaps', { snapshot: 'snapshot-missing-1' }, ctx),
+    runReport('ai.competitor-gaps', { snapshot: 'snapshot-missing-1' }, ctx),
     (e) => e.code === 'SNAPSHOT_MISSING',
   )
 })

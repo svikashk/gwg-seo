@@ -4,7 +4,7 @@ import { failure } from '../model.js'
 import { providerJson } from '../providers/http.js'
 
 /**
- * How each crawler family (as named by site.server-logs) can be verified.
+ * How each crawler family (as named by site.access-logs) can be verified.
  * Range lists are the vendors' own published JSON files; hostname suffixes are
  * the vendors' documented reverse-DNS domains (forward-confirmed).
  */

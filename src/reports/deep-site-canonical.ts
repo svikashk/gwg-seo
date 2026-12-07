@@ -244,7 +244,7 @@ export async function canonicalReport(
   const counts: Record<string, number> = {}
   for (const r of rows) counts[r.status] = (counts[r.status] ?? 0) + 1
   const result = report(
-    'site.canonical-consistency',
+    'site.canonicals',
     {
       start: acquired.start,
       pagesFetched: pages.length,

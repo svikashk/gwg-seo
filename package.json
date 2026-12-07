@@ -16,8 +16,7 @@
     "node": ">=22.19.0"
   },
   "bin": {
-    "gwg-seo": "dist/cli.js",
-    "seo": "dist/cli.js"
+    "gwg-seo": "dist/cli.js"
   },
   "exports": {
     ".": {

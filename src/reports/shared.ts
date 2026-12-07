@@ -126,7 +126,7 @@ export function pctChange(before: number, after: number) {
   return before ? round(((after - before) / before) * 100, 1) : null
 }
 
-/** One entry in the site.explain-issue catalog. */
+/** One entry in the site.finding-guide catalog. */
 export type IssueEntry = {
   code: string
   meaning: string

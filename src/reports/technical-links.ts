@@ -611,7 +611,7 @@ export async function linkRecovery(
       'Confirm a suggested page serves the same intent before adding a 301; otherwise fix or remove the internal links.',
   }))
   return report(
-    'site.link-recovery',
+    'site.broken-url-redirects',
     {
       start: data.start,
       pagesCrawled: data.pages.length,
@@ -775,5 +775,5 @@ export async function redirectTrace(
     )
   if (!traces.length)
     throw new GwgError('INVALID_INPUT', 'Provide at least one URL.')
-  return report('site.redirect-trace', { traces }, reasons, findings)
+  return report('site.redirects', { traces }, reasons, findings)
 }

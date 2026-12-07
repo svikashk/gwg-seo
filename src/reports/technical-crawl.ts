@@ -107,7 +107,7 @@ export async function loadCrawl(ctx: RunContext, id: string) {
   if (!/^crawl-[a-f0-9]{12}-\d+-[a-z0-9]+$/.test(id))
     throw new GwgError(
       'SNAPSHOT_ID',
-      'Provide a saved crawl ID from site.crawl-history.',
+      'Provide a saved crawl ID from site.crawl-list.',
     )
   const value = await storeOf(ctx).read<CrawlRecord>(id)
   if (value?.kind !== 'gwg-crawl' || !Array.isArray(value.pages))

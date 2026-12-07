@@ -208,7 +208,7 @@ export async function coveragePlan(input: IndexInput, ctx: RunContext) {
       urls: (buckets.get(id) ?? []).sort().slice(0, 100),
     }))
   const result = report(
-    'index.coverage-plan',
+    'index.action-plan',
     { site: input.site, inspected: results.length, plan, failures },
     reasons,
     findings,
@@ -285,7 +285,7 @@ export async function indexWatch(input: IndexInput, ctx: RunContext) {
     ? await saveRecord(ctx, 'index', input.site, record)
     : null
   const result = report(
-    'index.watch',
+    'index.changes',
     {
       site: input.site,
       savedAs: id,
@@ -432,10 +432,10 @@ export async function setupCheck(
       severity: 'error' as const,
       url: url ?? site ?? 'local',
       observation: c.detail,
-      verify: 'Fix the configuration and rerun setup.check.',
+      verify: 'Fix the configuration and rerun setup.status.',
     }))
   return report(
-    'setup.check',
+    'setup.status',
     { checks, credentials },
     [
       'Credential entries report presence only; values are never read into the report or validated except Google access.',

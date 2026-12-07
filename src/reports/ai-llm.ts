@@ -70,7 +70,7 @@ const snapshotField = {
     .regex(/^snapshot-[a-z0-9-]+$/i)
     .optional()
     .describe(
-      'Reuse a saved ai.mention-research or ai.prompt-observations snapshot instead of paying for new calls',
+      'Reuse a saved ai.prompt-run or ai.prompt-changes snapshot instead of paying for new calls',
     ),
 }
 
@@ -286,7 +286,7 @@ async function loadSnapshot(id: string, ctx: RunContext): Promise<Research> {
   const saved = await ctx.store.read<Report<Research>>(id)
   if (
     !saved ||
-    !['ai.mention-research', 'ai.prompt-observations'].includes(saved.id) ||
+    !['ai.prompt-run', 'ai.prompt-changes'].includes(saved.id) ||
     !Array.isArray(saved.data?.answers)
   )
     throw new GwgError(
@@ -322,7 +322,7 @@ function mentionFindings(r: Research) {
 }
 
 const mentionResearch = define({
-  id: 'ai.mention-research',
+  id: 'ai.prompt-run',
   category: 'ai',
   requires: ['llm'],
   description:
@@ -331,7 +331,7 @@ const mentionResearch = define({
   run: async (input, ctx) => {
     const { research, reasons } = await runResearch(input, ctx)
     const result = report(
-      'ai.mention-research',
+      'ai.prompt-run',
       research,
       [SAMPLE_NOTE, ...reasons],
       mentionFindings(research),
@@ -352,11 +352,11 @@ function pairs(r: Research): Map<string, Pair> {
 }
 
 const promptObservations = define({
-  id: 'ai.prompt-observations',
+  id: 'ai.prompt-changes',
   category: 'ai',
   requires: ['llm', 'snapshots'],
   description:
-    'Run (or load) a mention-research prompt set, save it as a local snapshot, and compare it with the previous saved run of the same prompt set: gained and lost brand mentions, brand citations, and competitor mentions.',
+    'Run (or load) an ai.prompt-run prompt set, save it as a local snapshot, and compare it with the previous saved run of the same prompt set: gained and lost brand mentions, brand citations, and competitor mentions.',
   schema: z.strictObject({ ...researchFields, ...snapshotField }),
   run: async (input, ctx) => {
     if (!ctx.store)
@@ -374,7 +374,7 @@ const promptObservations = define({
         .read<Report<Research>>(id)
         .catch(() => undefined)
       if (
-        saved?.id === 'ai.prompt-observations' &&
+        saved?.id === 'ai.prompt-changes' &&
         saved.data?.promptSetKey === research.promptSetKey
       ) {
         previousId = id
@@ -441,7 +441,7 @@ const promptObservations = define({
         'Re-run the prompt several times; treat a single change as noise until it repeats.',
     }))
     const result = report(
-      'ai.prompt-observations',
+      'ai.prompt-changes',
       { ...research, previousSnapshot: previousId, changes },
       [SAMPLE_NOTE, ...reasons],
       findings,
@@ -483,11 +483,11 @@ function rates(
 }
 
 const scorecard = define({
-  id: 'ai.search-scorecard',
+  id: 'ai.visibility-score',
   category: 'ai',
   requires: ['llm', 'snapshots'],
   description:
-    'Share-of-voice scorecard from a mention-research run (new or saved): mention rate, citation rate, and average mention position per provider for the brand and each competitor.',
+    'Share-of-voice scorecard from an ai.prompt-run run (new or saved): mention rate, citation rate, and average mention position per provider for the brand and each competitor.',
   schema: z.strictObject({ ...researchFields, ...snapshotField }),
   run: async (input, ctx) => {
     const { research, reasons } = await obtain(input, ctx)
@@ -524,10 +524,10 @@ const scorecard = define({
         url: research.brand.domain ? `https://${research.brand.domain}/` : '',
         observation: `${leader.name} was mentioned in ${leader.mentions} answers vs ${brandRow.mentions} for ${brandRow.name}.`,
         verify:
-          'Run ai.geo-gaps to see which prompts and cited sources favour the competitor; repeat runs before drawing conclusions.',
+          'Run ai.competitor-gaps to see which prompts and cited sources favour the competitor; repeat runs before drawing conclusions.',
       })
     const result = report(
-      'ai.search-scorecard',
+      'ai.visibility-score',
       {
         brand: research.brand,
         promptSetKey: research.promptSetKey,
@@ -548,11 +548,11 @@ const scorecard = define({
 })
 
 const geoGaps = define({
-  id: 'ai.geo-gaps',
+  id: 'ai.competitor-gaps',
   category: 'ai',
   requires: ['llm', 'snapshots'],
   description:
-    'From a mention-research run (new or saved), list prompts where competitors are mentioned or cited but the brand is not, with the domains and URLs those answers cited as sources to review.',
+    'From an ai.prompt-run run (new or saved), list prompts where competitors are mentioned or cited but the brand is not, with the domains and URLs those answers cited as sources to review.',
   schema: z.strictObject({ ...researchFields, ...snapshotField }),
   run: async (input, ctx) => {
     const { research, reasons } = await obtain(input, ctx)
@@ -600,7 +600,7 @@ const geoGaps = define({
       verify: `Read the cited sources${g.citedDomains.length ? ` (${g.citedDomains.slice(0, 5).join(', ')})` : ''} and check whether your brand is absent or misdescribed there; re-run to confirm the pattern.`,
     }))
     const result = report(
-      'ai.geo-gaps',
+      'ai.competitor-gaps',
       {
         brand: research.brand,
         promptSetKey: research.promptSetKey,
