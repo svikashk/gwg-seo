@@ -34,7 +34,9 @@ export class CrawlSession {
         const response = await this.network.get(
           endpoint,
           512_000,
-          async (target) => new URL(target).origin === origin,
+          // Follow robots.txt redirects like major crawlers (bounded to five
+          // hops; Network still validates every destination address).
+          async () => true,
         )
         if (response.status === 404 || response.status === 410)
           return robotsParser(endpoint, '')

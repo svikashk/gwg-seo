@@ -278,7 +278,11 @@ export async function internalLinks(
     seedSitemaps: input.seedSitemaps ?? true,
     ...ctx.network,
   })
-  const data = crawl.result.data as { start: string; pages: Page[] }
+  const data = crawl.result.data as {
+    start: string
+    pages: Page[]
+    remaining: number
+  }
   const reasons = [...crawl.result.coverage.reasons]
   const alias = aliasMap(data.pages)
   const resolve = (u: string) => alias.get(u) ?? u
@@ -343,7 +347,15 @@ export async function internalLinks(
     if (r.url !== startFinal && r.inlinks === 0) orphanSet.add(r.url)
   const orphans = [...orphanSet].sort()
   const findings: Finding[] = []
-  for (const u of orphans.slice(0, 500))
+  // Zero inlinks only means "orphan" when every discovered page was crawled;
+  // in a sampled crawl the linking page may simply not have been visited.
+  const exhaustive =
+    data.remaining === 0 && data.pages.length >= crawl.sitemapUrls.length
+  if (!exhaustive && orphans.length)
+    reasons.push(
+      'Crawl was not exhaustive, so URLs without observed inlinks are listed as orphan candidates without findings. Raise maxPages to cover the whole site before treating them as orphans.',
+    )
+  for (const u of exhaustive ? orphans.slice(0, 500) : [])
     findings.push({
       code: 'orphan-page',
       severity: 'review',
@@ -397,6 +409,7 @@ export async function internalLinks(
         sitemapUrls: crawl.sitemapUrls.length,
       },
       pages: rows.slice(0, 500),
+      orphansConfirmed: exhaustive,
       orphans: orphans.slice(0, 500),
     },
     reasons,

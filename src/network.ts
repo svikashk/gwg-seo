@@ -141,7 +141,7 @@ export class Network {
         {
           method,
           headers: {
-            'User-Agent': 'GWG-SEO/0.1',
+            'User-Agent': 'GWG-SEO/0.2',
             Accept: 'text/html,application/xml,text/plain,application/json',
             'Accept-Encoding': 'identity',
           },

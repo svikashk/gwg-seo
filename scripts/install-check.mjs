@@ -182,7 +182,7 @@ try {
     [
       '--input-type=module',
       '--eval',
-      "const m=await import('@getwickedgrowth/seo'); if(m.listReports().length !== 8) throw Error('catalog'); const s=await import('@getwickedgrowth/seo/mcp'); await s.createMcpServer().close();",
+      "const m=await import('@getwickedgrowth/seo'); if(m.listReports().length !== 74) throw Error('catalog'); const s=await import('@getwickedgrowth/seo/mcp'); await s.createMcpServer().close();",
     ],
     consumer,
   )
