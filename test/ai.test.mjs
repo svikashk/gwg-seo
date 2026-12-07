@@ -1,0 +1,411 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { LocalStore, listReports, runReport } from '../dist/index.js'
+
+let server, base, dir
+const network = { network: { allowPrivate: true } }
+const page = (head, body) =>
+  `<!doctype html><html lang="en"><head>${head}</head><body>${body}</body></html>`
+const ld = (value) =>
+  `<script type="application/ld+json">${JSON.stringify(value)}</script>`
+
+before(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'gwg-ai-'))
+  server = createServer((req, res) => {
+    const path = new URL(req.url, 'http://localhost').pathname
+    const html = (body, status = 200) => {
+      res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(body)
+    }
+    const textBody = (body, type = 'text/plain') => {
+      res.writeHead(200, { 'Content-Type': type })
+      res.end(body)
+    }
+    switch (path) {
+      case '/robots.txt':
+        return textBody(
+          `User-agent: GPTBot\nDisallow: /\n\nUser-agent: *\nAllow: /\n\nSitemap: ${base}/sitemap.xml`,
+        )
+      case '/sitemap.xml':
+        return textBody(
+          `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${base}/guide</loc></url><url><loc>${base}/about</loc></url></urlset>`,
+          'application/xml',
+        )
+      case '/':
+        return html(
+          page(
+            `<title>Acme | Home</title><meta name="description" content="Acme builds calculators."><meta property="og:site_name" content="Acme"><link rel="alternate" type="text/markdown" href="/index.md">${ld(
+              {
+                '@context': 'https://schema.org',
+                '@graph': [
+                  {
+                    '@type': 'Organization',
+                    name: 'Acme',
+                    url: base,
+                    logo: `${base}/logo.png`,
+                    sameAs: ['https://www.linkedin.com/company/acme'],
+                  },
+                  { '@type': 'WebSite', name: 'Acme', url: base },
+                ],
+              },
+            )}`,
+            `<main><h1>Acme</h1><p>${'word '.repeat(120)}</p><a href="/guide">Guide</a><a href="/about">About us</a><a href="/contact">Contact</a></main>`,
+          ),
+        )
+      case '/guide':
+        return html(
+          page(
+            `<title>Acme guide</title><meta name="description" content="How Acme works."><meta name="author" content="Jane Doe">${ld(
+              {
+                '@type': 'FAQPage',
+                mainEntity: [{ '@type': 'Question', name: 'What is Acme?' }],
+              },
+            )}${ld({ '@type': 'Article', datePublished: '2026-11-01' })}`,
+            `<main><h1>Guide</h1><h2>What is Acme?</h2><p>Acme is a pricing tool that helps small teams plan budgets every single month.</p><ul><li>a</li></ul><table><tr><td>1</td></tr></table><a href="https://example.org/source">Source</a><p>${'pricing '.repeat(100)}</p></main>`,
+          ),
+        )
+      case '/about':
+        return html(
+          page(
+            `<title>About Acme</title>${ld({ '@type': 'Organization', name: 'Acme Inc' })}`,
+            `<h1>About</h1><p>${'about '.repeat(100)}</p>`,
+          ),
+        )
+      case '/contact':
+        return html(
+          page('<title>Contact</title>', '<h1>Contact</h1><p>Email us.</p>'),
+        )
+      case '/spa':
+        return html(
+          page(
+            '<title>App</title>',
+            '<div id="root"></div><script src="/a.js"></script><script src="/b.js"></script><script src="/c.js"></script>',
+          ),
+        )
+      case '/llms.txt':
+        return textBody(
+          `# Acme\n\n> Acme builds calculators.\n\n## Docs\n\n- [Guide](/guide): how it works\n- [Gone](/missing)\n\n## Empty\n`,
+        )
+      case '/index.md':
+        return textBody('# Acme', 'text/markdown')
+      default:
+        return html(page('<title>Missing</title>', '<h1>404</h1>'), 404)
+    }
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  base = `http://127.0.0.1:${server.address().port}`
+})
+after(async () => {
+  server.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+test('catalog lists all ai reports with requirements', () => {
+  const ai = listReports().filter((r) => r.category === 'ai')
+  assert.deepEqual(ai.map((r) => r.id).sort(), [
+    'ai.agent-readiness',
+    'ai.content-optimization',
+    'ai.entity-readiness',
+    'ai.generate-llms-txt',
+    'ai.geo-gaps',
+    'ai.llms-txt-audit',
+    'ai.mention-research',
+    'ai.prompt-observations',
+    'ai.readiness',
+    'ai.search-scorecard',
+  ])
+  assert(
+    ai.find((r) => r.id === 'ai.mention-research').requires.includes('llm'),
+  )
+})
+
+test('agent readiness reports AI crawler rules, llms.txt, markdown, and raw HTML content', async () => {
+  const r = await runReport(
+    'ai.agent-readiness',
+    { url: `${base}/`, maxPages: 2 },
+    network,
+  )
+  const gpt = r.data.crawlers.find((c) => c.userAgent === 'GPTBot')
+  assert.equal(gpt.homepageAllowed, false)
+  assert.equal(
+    r.data.crawlers.find((c) => c.userAgent === 'ClaudeBot').homepageAllowed,
+    true,
+  )
+  assert(r.findings.some((f) => f.code === 'ai-crawler-blocked'))
+  assert.equal(r.data.llmsTxt.present, true)
+  assert.equal(r.data.markdownHome.status, 200)
+  assert.equal(r.data.pages.length, 3)
+  assert.equal(r.data.pages[0].likelyClientRendered, false)
+  assert.equal(r.coverage.status, 'partial')
+  assert(r.coverage.reasons.some((x) => x.includes('JavaScript')))
+
+  const spa = await runReport(
+    'ai.agent-readiness',
+    { url: `${base}/spa`, maxPages: 0 },
+    network,
+  )
+  assert(spa.findings.some((f) => f.code === 'client-rendered-shell'))
+})
+
+test('readiness measures answerability signals', async () => {
+  const r = await runReport(
+    'ai.readiness',
+    { url: `${base}/`, urls: [`${base}/guide`] },
+    network,
+  )
+  assert.equal(r.data.pages.length, 1)
+  const g = r.data.pages[0]
+  assert.equal(g.questionHeadings, 1)
+  assert.equal(g.directAnswers, 1)
+  assert.equal(g.faqSchema, true)
+  assert.equal(g.author, 'Jane Doe')
+  assert.equal(g.datePublished, '2026-11-01')
+  assert.deepEqual(g.outboundDomains, ['example.org'])
+  assert(!r.findings.some((f) => f.code === 'author-missing'))
+})
+
+test('llms.txt audit validates structure and linked URLs', async () => {
+  const r = await runReport('ai.llms-txt-audit', { url: base }, network)
+  assert.equal(r.data.structure.h1[0], 'Acme')
+  assert.equal(r.data.structure.summary, 'Acme builds calculators.')
+  assert.equal(r.data.structure.sections.length, 2)
+  assert(r.findings.some((f) => f.code === 'llms-txt-empty-section'))
+  assert(
+    r.findings.some(
+      (f) => f.code === 'llms-txt-broken-link' && f.url.endsWith('/missing'),
+    ),
+  )
+  assert.equal(r.data.files[1].present, false)
+})
+
+test('generate llms.txt drafts grouped sections from the sitemap', async () => {
+  const r = await runReport('ai.generate-llms-txt', { url: base }, network)
+  assert.equal(r.data.source, 'sitemap')
+  assert(r.data.llmsTxt.startsWith('# Acme\n\n> Acme builds calculators.'))
+  assert(r.data.llmsTxt.includes(`## Guide\n\n- [Acme guide](${base}/guide)`))
+  assert(r.data.llmsTxt.includes('## About'))
+})
+
+test('entity readiness finds schema, profiles, and name inconsistencies', async () => {
+  const r = await runReport(
+    'ai.entity-readiness',
+    { url: base, name: 'Acme' },
+    network,
+  )
+  assert.equal(r.data.aboutPage, `${base}/about`)
+  assert.equal(r.data.contactPage, `${base}/contact`)
+  assert.deepEqual(r.data.sameAs, ['https://www.linkedin.com/company/acme'])
+  assert.equal(r.data.logo, `${base}/logo.png`)
+  assert(r.findings.some((f) => f.code === 'entity-name-inconsistent'))
+  assert(!r.findings.some((f) => f.code === 'entity-schema-missing'))
+})
+
+test('content optimization compares page text with its Search Console queries', async () => {
+  let body
+  const google = {
+    accessToken: 'test-only',
+    fetch: async (_url, options) => {
+      body = JSON.parse(options.body)
+      return Response.json({
+        rows: [
+          {
+            keys: ['acme pricing calculator'],
+            clicks: 3,
+            impressions: 400,
+            ctr: 0.0075,
+            position: 9.2,
+          },
+          {
+            keys: ['what is acme'],
+            clicks: 5,
+            impressions: 100,
+            ctr: 0.05,
+            position: 4,
+          },
+        ],
+      })
+    },
+  }
+  const r = await runReport(
+    'ai.content-optimization',
+    {
+      url: `${base}/guide`,
+      site: 'sc-domain:example.com',
+      startDate: '2026-11-01',
+      endDate: '2026-11-28',
+    },
+    { ...network, google },
+  )
+  assert.equal(
+    body.dimensionFilterGroups[0].filters[0].expression,
+    `${base}/guide`,
+  )
+  assert.equal(r.data.queries[0].query, 'acme pricing calculator')
+  assert.deepEqual(r.data.queries[0].missingFromBody, ['calculator'])
+  assert.equal(r.data.queries[1].bodyCoverage, 1)
+  assert.equal(r.data.missingTerms[0].term, 'calculator')
+  assert(r.findings.some((f) => f.code === 'query-term-missing'))
+})
+
+// ---------------------------------------------------------------- LLM reports
+const env = {
+  OPENAI_API_KEY: 'x',
+  ANTHROPIC_API_KEY: 'y',
+  PERPLEXITY_API_KEY: 'z',
+}
+let openaiText =
+  'Top picks: Rival and Acme (acme.com). See https://review.example/best.'
+const calls = []
+const llmFetch = async (url, options) => {
+  const body = JSON.parse(options.body)
+  calls.push({ url, body, headers: options.headers })
+  if (url.includes('api.openai.com'))
+    return Response.json({
+      choices: [{ message: { content: openaiText } }],
+    })
+  if (url.includes('api.anthropic.com'))
+    return Response.json({
+      content: [{ type: 'text', text: 'I recommend Rival for most teams.' }],
+    })
+  if (url.includes('api.perplexity.ai'))
+    return Response.json({
+      choices: [{ message: { content: 'Rival is popular [1].' } }],
+      citations: ['https://rival.com/pricing', 'https://g2.example/list'],
+    })
+  return new Response('no', { status: 404 })
+}
+const research = {
+  brand: 'Acme',
+  domain: 'acme.com',
+  competitors: [{ name: 'Rival', domain: 'rival.com' }],
+  prompts: ['What is the best budgeting calculator?'],
+}
+
+test('mention research requires paid confirmation and credentials', async () => {
+  await assert.rejects(
+    runReport('ai.mention-research', research, { env, fetch: llmFetch }),
+    (e) => e.code === 'PAID_CONFIRMATION',
+  )
+  await assert.rejects(
+    runReport(
+      'ai.mention-research',
+      { ...research, allowPaid: true },
+      { env: {}, fetch: llmFetch },
+    ),
+    (e) => e.code === 'CREDENTIAL_MISSING',
+  )
+  await assert.rejects(
+    runReport(
+      'ai.mention-research',
+      { ...research, providers: ['anthropic'], allowPaid: true },
+      { env: { OPENAI_API_KEY: 'x' }, fetch: llmFetch },
+    ),
+    (e) => e.code === 'CREDENTIAL_MISSING',
+  )
+  await assert.rejects(
+    runReport(
+      'ai.mention-research',
+      { brand: 'Acme', allowPaid: true },
+      {
+        env,
+        fetch: llmFetch,
+      },
+    ),
+    (e) => e.code === 'INVALID_INPUT',
+  )
+})
+
+test('mention research records mentions, positions, and citations per provider', async () => {
+  calls.length = 0
+  const r = await runReport(
+    'ai.mention-research',
+    { ...research, allowPaid: true },
+    { env, fetch: llmFetch },
+  )
+  assert.equal(calls.length, 3)
+  const anthropicCall = calls.find((c) => c.url.includes('anthropic'))
+  assert.equal(anthropicCall.body.model, 'claude-sonnet-5-5')
+  assert.equal(anthropicCall.headers['x-api-key'], 'y')
+  const by = Object.fromEntries(r.data.answers.map((a) => [a.provider, a]))
+  assert.equal(by.openai.brand.mentioned, true)
+  assert.equal(by.openai.brand.position, 2)
+  assert.equal(by.openai.competitors.Rival.position, 1)
+  assert.deepEqual(by.openai.citedDomains, ['review.example'])
+  assert.equal(by.anthropic.brand.mentioned, false)
+  assert.equal(by.perplexity.competitors.Rival.cited, true)
+  assert.equal(r.coverage.status, 'partial')
+  assert(r.findings.some((f) => f.code === 'brand-not-mentioned'))
+
+  const generated = await runReport(
+    'ai.mention-research',
+    {
+      brand: 'Acme',
+      category: 'budgeting calculator',
+      competitors: ['Rival'],
+      providers: ['openai'],
+      allowPaid: true,
+    },
+    { env, fetch: llmFetch },
+  )
+  assert.equal(generated.data.prompts.length, 5)
+  assert(generated.data.prompts.every((p) => p.generated))
+})
+
+test('prompt observations snapshot and compare runs; scorecard and gaps reuse snapshots', async () => {
+  const store = new LocalStore(join(dir, 'store'))
+  const ctx = { env, fetch: llmFetch, store }
+  openaiText = 'Top picks: Rival and Acme. https://review.example/best'
+  const first = await runReport(
+    'ai.prompt-observations',
+    { ...research, allowPaid: true },
+    ctx,
+  )
+  assert.equal(first.data.previousSnapshot, '')
+  assert(first.data.savedSnapshot.startsWith('snapshot-'))
+  await new Promise((r) => setTimeout(r, 5))
+  openaiText = 'Rival is the best choice.'
+  const second = await runReport(
+    'ai.prompt-observations',
+    { ...research, allowPaid: true },
+    ctx,
+  )
+  assert.equal(second.data.previousSnapshot, first.data.savedSnapshot)
+  assert.deepEqual(second.data.changes.brandMentionLost, [
+    { prompt: research.prompts[0], provider: 'openai' },
+  ])
+  assert(second.findings.some((f) => f.code === 'brand-mention-lost'))
+
+  calls.length = 0
+  const score = await runReport(
+    'ai.search-scorecard',
+    { snapshot: first.data.savedSnapshot },
+    ctx,
+  )
+  assert.equal(calls.length, 0)
+  const all = score.data.scorecard[0]
+  assert.equal(all.provider, 'all')
+  const acme = all.entities.find((e) => e.name === 'Acme')
+  const rival = all.entities.find((e) => e.name === 'Rival')
+  assert.equal(acme.mentions, 1)
+  assert.equal(rival.mentions, 3)
+  assert.equal(rival.shareOfVoice, 0.75)
+  assert(score.findings.some((f) => f.code === 'share-of-voice-behind'))
+
+  const gaps = await runReport(
+    'ai.geo-gaps',
+    { snapshot: second.data.savedSnapshot },
+    ctx,
+  )
+  assert.equal(gaps.data.gaps.length, 3)
+  assert.equal(gaps.data.citedSources[0].domain, 'g2.example')
+  assert(gaps.findings.every((f) => f.code === 'geo-gap'))
+
+  await assert.rejects(
+    runReport('ai.geo-gaps', { snapshot: 'snapshot-missing-1' }, ctx),
+    (e) => e.code === 'SNAPSHOT_MISSING',
+  )
+})
