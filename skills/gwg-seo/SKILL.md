@@ -23,7 +23,18 @@ Pick reports by question:
 - Indexing: `index.inspect`, `index.coverage-plan` (URL Inspection quota is small).
 - AI visibility: `ai.agent-readiness`, `ai.readiness`, `ai.llms-txt-audit`,
   `ai.entity-readiness`, `search.ai-referrals`; prompt tests via `ai.mention-research`.
-- Keywords: `keywords.*` (DataForSEO) and `bing.overview`.
+- Keywords and links: `keywords.*`, `links.*` (DataForSEO), `bing.overview`,
+  `keywords.ai-overview`.
+- Deeper technical: `site.schema-validate`, `site.hreflang`,
+  `site.canonical-consistency`, `site.freshness`, `site.link-suggestions`,
+  `site.render-compare` (needs Playwright).
+- AI crawlers in logs: `site.server-logs` with `verify`, `site.ai-bot-coverage`.
+- Agent traffic: run `search.agent-queries` first on sites with heavy zero-click
+  impressions; pass `"audience": "human"` to other search reports to analyze
+  people only. Citations over time: `ai.citations`, `reporting.share-of-voice`.
+
+`site.indexnow` is the only report that writes to an outside service. Run it as a
+dry run and get the user's explicit approval before setting `submit: true`.
 Run `setup.check` first when access is unclear.
 
 Reports whose input has `allowPaid` call paid providers. Never set it to true
