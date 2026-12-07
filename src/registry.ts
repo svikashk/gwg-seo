@@ -2,6 +2,10 @@ import { z } from 'zod'
 import { encoded, GwgError, type Report } from './model.js'
 import { reports as ai } from './reports/ai.js'
 import { reports as core } from './reports/core.js'
+import { reports as deepOffsite } from './reports/deep-offsite.js'
+import { reports as deepRender } from './reports/deep-render.js'
+import { reports as deepSearch } from './reports/deep-search.js'
+import { reports as deepSite } from './reports/deep-site.js'
 import { reports as keywords } from './reports/keywords.js'
 import { reports as search } from './reports/search.js'
 import type { ReportDefinition, RunContext } from './reports/shared.js'
@@ -17,6 +21,10 @@ for (const definition of [
   ...search,
   ...ai,
   ...keywords,
+  ...deepSearch,
+  ...deepSite,
+  ...deepOffsite,
+  ...deepRender,
 ]) {
   if (catalog.has(definition.id))
     throw new Error(`Duplicate report id ${definition.id}`)

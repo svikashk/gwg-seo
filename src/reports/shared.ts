@@ -125,3 +125,12 @@ export const ratio = (a: number, b: number) => (b ? a / b : 0)
 export function pctChange(before: number, after: number) {
   return before ? round(((after - before) / before) * 100, 1) : null
 }
+
+/** One entry in the site.explain-issue catalog. */
+export type IssueEntry = {
+  code: string
+  meaning: string
+  whyItMatters: string
+  verify: string
+  falsePositives: string
+}

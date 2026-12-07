@@ -1,12 +1,10 @@
 import { GwgError, report } from '../model.js'
+import { issues as deepOffsite } from './deep-offsite-issues.js'
+import { issues as deepRender } from './deep-render-issues.js'
+import { issues as deepSearch } from './deep-search-issues.js'
+import { issues as deepSite } from './deep-site-issues.js'
+import type { IssueEntry as Entry } from './shared.js'
 
-type Entry = {
-  code: string
-  meaning: string
-  whyItMatters: string
-  verify: string
-  falsePositives: string
-}
 const row = (
   code: string,
   meaning: string,
@@ -16,7 +14,7 @@ const row = (
 ): Entry => ({ code, meaning, whyItMatters, verify, falsePositives })
 
 /** Every finding code emitted by the package's reports. */
-export const ISSUES: Entry[] = [
+const BASE: Entry[] = [
   row(
     'http-error',
     'The page returned a 4xx or 5xx status.',
@@ -684,6 +682,13 @@ export const ISSUES: Entry[] = [
     'Open Crawl information in Bing Webmaster Tools.',
     'Errors already fixed but not yet recrawled.',
   ),
+]
+export const ISSUES: Entry[] = [
+  ...BASE,
+  ...deepSearch,
+  ...deepSite,
+  ...deepOffsite,
+  ...deepRender,
 ].sort((a, b) => a.code.localeCompare(b.code))
 
 export async function explainIssue(input: { code?: string }) {
