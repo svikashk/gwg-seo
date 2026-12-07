@@ -1,3 +1,359 @@
-import type { ReportDefinition } from './shared.js'
+import { z } from 'zod'
+import { type Finding, report } from '../model.js'
+import {
+  type Audience,
+  CLASSIFIER_DEFAULTS,
+  classifyQuery,
+  SIGNALS,
+} from './deep-search-classify.js'
+import { buildTopics } from './deep-search-topics.js'
+import { cmp, fetchRows, finding, pct, type Row, totals } from './search-lib.js'
+import {
+  define,
+  type ReportDefinition,
+  resolveWindow,
+  round,
+  site,
+  window,
+} from './shared.js'
 
-export const reports: ReportDefinition[] = []
+const rowCap = z
+  .number()
+  .int()
+  .min(1)
+  .max(10000)
+  .optional()
+  .describe('Search Console query+page rows to read (default 5000)')
+const searchType = z.enum(['web', 'image', 'video', 'news']).optional()
+const base = { site, ...window, maxRows: rowCap, searchType }
+const limit = z.number().int().min(1).max(500).optional()
+const minImpressions = z.number().int().min(1).max(1_000_000_000).optional()
+
+type QueryAgg = {
+  query: string
+  clicks: number
+  impressions: number
+  weighted: number
+  pages: Map<string, { clicks: number; impressions: number }>
+}
+function byQuery(rows: Row[]) {
+  const map = new Map<string, QueryAgg>()
+  for (const r of rows) {
+    const q = r.query ?? ''
+    const a = map.get(q) ?? {
+      query: q,
+      clicks: 0,
+      impressions: 0,
+      weighted: 0,
+      pages: new Map(),
+    }
+    a.clicks += r.clicks
+    a.impressions += r.impressions
+    a.weighted += r.position * r.impressions
+    if (r.page) {
+      const p = a.pages.get(r.page) ?? { clicks: 0, impressions: 0 }
+      p.clicks += r.clicks
+      p.impressions += r.impressions
+      a.pages.set(r.page, p)
+    }
+    map.set(q, a)
+  }
+  return [...map.values()]
+}
+
+const agentQueries = define({
+  id: 'search.agent-queries',
+  category: 'search',
+  requires: ['google-search-console'],
+  description:
+    'Split Search Console queries into human, AI-agent and uncertain using explainable signals (length, prompt grammar, operators, enumerations, zero-click patterns). Shows what agents research and which pages they hit, plus human-only totals.',
+  schema: z.strictObject({
+    ...base,
+    limit,
+    minImpressions: minImpressions.describe(
+      'Minimum page impressions for the agent-share page table (default 50)',
+    ),
+    agentThreshold: z.number().min(0).max(20).optional(),
+    humanThreshold: z.number().min(-10).max(20).optional(),
+  }),
+  run: async (input, ctx) => {
+    const w = resolveWindow(input, ctx)
+    const top = input.limit ?? 50
+    const minImpr = input.minImpressions ?? 50
+    const options = {
+      agentThreshold:
+        input.agentThreshold ?? CLASSIFIER_DEFAULTS.agentThreshold,
+      humanThreshold:
+        input.humanThreshold ?? CLASSIFIER_DEFAULTS.humanThreshold,
+    }
+    const { rows, reasons } = await fetchRows(ctx, {
+      site: input.site,
+      window: w,
+      dimensions: ['query', 'page'],
+      maxRows: input.maxRows,
+      searchType: input.searchType,
+    })
+    const queries = byQuery(rows).map((q) => ({
+      ...q,
+      verdict: classifyQuery(
+        q.query,
+        { clicks: q.clicks, impressions: q.impressions },
+        options,
+      ),
+    }))
+    const audiences: Audience[] = ['human', 'uncertain', 'agent']
+    const byAudience = Object.fromEntries(
+      audiences.map((a) => {
+        const list = queries.filter((q) => q.verdict.audience === a)
+        const clicks = list.reduce((s, q) => s + q.clicks, 0)
+        const impressions = list.reduce((s, q) => s + q.impressions, 0)
+        return [
+          a,
+          {
+            queries: list.length,
+            clicks: round(clicks),
+            impressions: round(impressions),
+            ctr: round(impressions ? clicks / impressions : 0, 4),
+          },
+        ]
+      }),
+    ) as Record<
+      Audience,
+      { queries: number; clicks: number; impressions: number; ctr: number }
+    >
+    const all = totals(rows)
+    const agentShare = all.impressions
+      ? byAudience.agent.impressions / all.impressions
+      : 0
+    const signalCounts = new Map<string, number>()
+    for (const q of queries)
+      for (const s of q.verdict.signals)
+        signalCounts.set(s.id, (signalCounts.get(s.id) ?? 0) + 1)
+
+    const topAgent = queries
+      .filter((q) => q.verdict.audience === 'agent')
+      .sort((a, b) => b.impressions - a.impressions || cmp(a.query, b.query))
+      .slice(0, top)
+      .map((q) => ({
+        query: q.query.slice(0, 500),
+        score: q.verdict.score,
+        signals: q.verdict.signals.map((s) => s.id),
+        clicks: round(q.clicks),
+        impressions: round(q.impressions),
+        position: round(q.impressions ? q.weighted / q.impressions : 0),
+        pages: [...q.pages]
+          .sort(
+            (a, b) => b[1].impressions - a[1].impressions || cmp(a[0], b[0]),
+          )
+          .slice(0, 5)
+          .map(([page, m]) => ({ page, impressions: round(m.impressions) })),
+      }))
+    const topUncertain = queries
+      .filter((q) => q.verdict.audience === 'uncertain')
+      .sort((a, b) => b.impressions - a.impressions || cmp(a.query, b.query))
+      .slice(0, Math.min(top, 25))
+      .map((q) => ({
+        query: q.query.slice(0, 500),
+        score: q.verdict.score,
+        signals: q.verdict.signals.map((s) => s.id),
+        impressions: round(q.impressions),
+      }))
+
+    const verdictOf = new Map(queries.map((q) => [q.query, q.verdict.audience]))
+    const pageMap = new Map<
+      string,
+      {
+        impressions: number
+        agent: number
+        clicks: number
+        agentQueries: number
+      }
+    >()
+    for (const r of rows) {
+      if (!r.page) continue
+      const p = pageMap.get(r.page) ?? {
+        impressions: 0,
+        agent: 0,
+        clicks: 0,
+        agentQueries: 0,
+      }
+      p.impressions += r.impressions
+      p.clicks += r.clicks
+      if (verdictOf.get(r.query ?? '') === 'agent') {
+        p.agent += r.impressions
+        p.agentQueries++
+      }
+      pageMap.set(r.page, p)
+    }
+    const pages = [...pageMap]
+      .filter(([, p]) => p.impressions >= minImpr && p.agent > 0)
+      .map(([page, p]) => ({
+        page,
+        impressions: round(p.impressions),
+        agentImpressions: round(p.agent),
+        agentShare: round(p.agent / p.impressions, 3),
+        agentQueries: p.agentQueries,
+        clicks: round(p.clicks),
+      }))
+      .sort(
+        (a, b) =>
+          b.agentShare - a.agentShare ||
+          b.agentImpressions - a.agentImpressions ||
+          cmp(a.page, b.page),
+      )
+      .slice(0, top)
+
+    const findings: Finding[] = []
+    if (all.impressions && agentShare >= 0.5)
+      findings.push(
+        finding(
+          'agent-traffic-dominant',
+          input.site,
+          `${pct(agentShare)} of impressions in the read rows come from queries classified as AI-agent (${byAudience.agent.queries} queries, ${byAudience.agent.clicks} clicks).`,
+          'Spot-check the top agent queries below. If the split holds, rerun growth reports (quick wins, CTR gaps, decay) with audience "human" so agent impressions do not distort CTR and position.',
+        ),
+      )
+    for (const p of pages.filter((x) => x.agentShare >= 0.8).slice(0, 25))
+      findings.push(
+        finding(
+          'agent-research-page',
+          p.page,
+          `${pct(p.agentShare)} of this page's ${p.impressions} impressions come from ${p.agentQueries} AI-agent queries.`,
+          'AI agents research this page. Check that its facts, prices and dates are current and stated plainly in the HTML, since assistants may quote it.',
+        ),
+      )
+
+    const result = report(
+      'search.agent-queries',
+      {
+        site: input.site,
+        startDate: w.startDate,
+        endDate: w.endDate,
+        thresholds: options,
+        signalCatalog: SIGNALS,
+        totals: { all, ...byAudience },
+        agentImpressionShare: round(agentShare, 3),
+        humanOnly: {
+          ...byAudience.human,
+          note: 'Human-only totals exclude agent and uncertain queries.',
+        },
+        signalFrequency: [...signalCounts]
+          .sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]))
+          .map(([signal, queries]) => ({ signal, queries })),
+        topAgentQueries: topAgent,
+        topUncertainQueries: topUncertain,
+        pagesByAgentShare: pages,
+      },
+      [
+        ...reasons,
+        'Classification is a heuristic built from query wording and click patterns; Google does not label automated queries. Review uncertain queries before acting.',
+        'Rows are query+page pairs, so anonymized queries are not included in these totals.',
+      ],
+      findings,
+    )
+    if (!rows.length) result.coverage.status = 'unavailable'
+    return result
+  },
+})
+
+const topicMap = define({
+  id: 'search.topic-map',
+  category: 'search',
+  requires: ['google-search-console'],
+  description:
+    'Cluster Search Console queries and pages into topics (TF-IDF over query words and page paths, deterministic). Per topic: pages, queries, clicks, impressions, position. Flags thin topics, demand without a dedicated page, and topics split across pages.',
+  schema: z.strictObject({
+    ...base,
+    limit,
+    minImpressions: minImpressions.describe(
+      'Minimum topic impressions before a topic is flagged (default 100)',
+    ),
+    similarity: z
+      .number()
+      .min(0.1)
+      .max(0.95)
+      .optional()
+      .describe('Cosine similarity needed to join a topic (default 0.35)'),
+    maxQueries: z
+      .number()
+      .int()
+      .min(10)
+      .max(3000)
+      .optional()
+      .describe('Queries clustered, by impressions (default 1500)'),
+  }),
+  run: async (input, ctx) => {
+    const w = resolveWindow(input, ctx)
+    const { rows, reasons } = await fetchRows(ctx, {
+      site: input.site,
+      window: w,
+      dimensions: ['query', 'page'],
+      maxRows: input.maxRows,
+      searchType: input.searchType,
+    })
+    const built = buildTopics(rows, {
+      similarity: input.similarity ?? 0.35,
+      maxQueries: input.maxQueries ?? 1500,
+      minImpressions: input.minImpressions ?? 100,
+    })
+    const top = input.limit ?? 100
+    const findings: Finding[] = []
+    for (const t of built.topics) {
+      const url = t.pages[0]?.page ?? input.site
+      if (t.flags.includes('thin'))
+        findings.push(
+          finding(
+            'topic-thin',
+            url,
+            `Topic "${t.label}" has ${t.impressions} impressions served by one page averaging position ${t.position}.`,
+            'Check whether that page fully covers the topic queries listed, and whether supporting pages or internal links would help.',
+          ),
+        )
+      if (t.flags.includes('no-dedicated-page'))
+        findings.push(
+          finding(
+            'topic-without-page',
+            url,
+            `Topic "${t.label}" has ${t.impressions} impressions, but no ranking page's URL matches it (best page fit ${t.bestPageFit}).`,
+            'Search the topic queries yourself. If the ranking page only mentions the topic in passing, consider a dedicated page.',
+          ),
+        )
+      if (t.flags.includes('split'))
+        findings.push(
+          finding(
+            'topic-split',
+            url,
+            `Topic "${t.label}" splits impressions across ${t.pages.filter((p) => p.share >= 0.2).length} pages with 20%+ share each.`,
+            'Compare intent of the competing pages. Merge, differentiate, or link them so one page clearly owns the topic.',
+          ),
+        )
+    }
+    const result = report(
+      'search.topic-map',
+      {
+        site: input.site,
+        startDate: w.startDate,
+        endDate: w.endDate,
+        method: built.method,
+        summary: built.summary,
+        topics: built.topics.slice(0, top),
+      },
+      [
+        ...reasons,
+        ...built.reasons,
+        'Topics come from shared words in queries and URL paths, so synonyms can land in separate topics. Labels are the most weighted terms, not editorial names.',
+      ],
+      findings.slice(0, 300),
+    )
+    if (built.topics.length > top)
+      result.coverage.reasons.push(
+        `Showing ${top} of ${built.topics.length} topics (sorted by impressions).`,
+      )
+    if (!rows.length) result.coverage.status = 'unavailable'
+    else if (result.coverage.status === 'complete')
+      result.coverage.status = 'partial'
+    return result
+  },
+})
+
+export const reports: ReportDefinition[] = [agentQueries, topicMap]

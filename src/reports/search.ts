@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { ga4Rows, type SearchFilter } from '../google.js'
 import { type Finding, GwgError, type Report, report } from '../model.js'
 import { LocalStore } from '../store.js'
+import { withAudienceInput } from './deep-search-audience.js'
 import {
   cannibalization,
   ctrGaps,
@@ -467,7 +468,7 @@ const shapeRow = (r: Row) => ({
   position: round(r.position, 2),
 })
 
-export const reports = [
+const definitions = [
   define({
     id: 'search.overview',
     category: 'search',
@@ -2275,3 +2276,22 @@ export const reports = [
     },
   }),
 ]
+
+const AUDIENCE_REPORTS = new Set([
+  'search.overview',
+  'search.quick-wins',
+  'search.striking-distance',
+  'search.second-page',
+  'search.ctr-gaps',
+  'search.cannibalization',
+  'search.decay',
+  'search.query-clusters',
+  'search.page-opportunities',
+  'search.refresh-priorities',
+  'reporting.top-fixes',
+  'reporting.monthly-report',
+  'reporting.narrative',
+])
+export const reports = definitions.map((d) =>
+  AUDIENCE_REPORTS.has(d.id) ? withAudienceInput(d) : d,
+)

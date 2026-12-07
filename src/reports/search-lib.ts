@@ -1,5 +1,6 @@
 import { type SearchFilter, searchConsole } from '../google.js'
 import type { Finding } from '../model.js'
+import { audienceState, filterByAudience } from './deep-search-audience.js'
 import { type RunContext, ratio, round } from './shared.js'
 
 export type Dimension = 'query' | 'page' | 'date' | 'country' | 'device'
@@ -34,31 +35,68 @@ export async function fetchRows(
     searchType?: 'web' | 'image' | 'video' | 'news'
   },
 ) {
+  const audience = audienceState(ctx)
+  const needsQuery = !!audience && !options.dimensions.includes('query')
+  const dimensions: Dimension[] = needsQuery
+    ? [...options.dimensions, 'query']
+    : options.dimensions
+  if (audience && needsQuery) audience.addedQueryDimension = true
   const result = await searchConsole(
     {
       site: options.site,
       startDate: options.window.startDate,
       endDate: options.window.endDate,
-      dimensions: options.dimensions,
-      maxRows: options.maxRows ?? 5000,
+      dimensions,
+      maxRows: needsQuery
+        ? Math.min(10000, (options.maxRows ?? 5000) * 2)
+        : (options.maxRows ?? 5000),
       filters: options.filters,
       searchType: options.searchType,
     },
     ctx.google,
   )
-  const rows: Row[] = result.data.rows.map((r) => {
+  let rows: Row[] = result.data.rows.map((r) => {
     const row: Row = {
       clicks: r.clicks,
       impressions: r.impressions,
       ctr: r.ctr,
       position: r.position,
     }
-    options.dimensions.forEach((d, i) => {
+    dimensions.forEach((d, i) => {
       row[d] = r.keys[i] ?? ''
     })
     return row
   })
+  if (audience) {
+    rows = filterByAudience(rows, audience)
+    if (needsQuery) rows = regroup(rows, options.dimensions)
+  }
   return { rows, reasons: result.coverage.reasons }
+}
+
+/** Re-aggregate rows to the given dimensions (impression-weighted position). */
+function regroup(rows: Row[], dimensions: Dimension[]): Row[] {
+  const groups = new Map<string, { row: Row; weighted: number }>()
+  for (const r of rows) {
+    const key = JSON.stringify(dimensions.map((d) => r[d] ?? ''))
+    let g = groups.get(key)
+    if (!g) {
+      const row: Row = { clicks: 0, impressions: 0, ctr: 0, position: 0 }
+      for (const d of dimensions) row[d] = r[d] ?? ''
+      g = { row, weighted: 0 }
+      groups.set(key, g)
+    }
+    g.row.clicks += r.clicks
+    g.row.impressions += r.impressions
+    g.weighted += r.position * r.impressions
+  }
+  return [...groups.values()]
+    .map(({ row, weighted }) => ({
+      ...row,
+      ctr: row.impressions ? row.clicks / row.impressions : 0,
+      position: row.impressions ? weighted / row.impressions : 0,
+    }))
+    .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions)
 }
 
 /** Sum clicks and impressions; position is impression-weighted. */
