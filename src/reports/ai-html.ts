@@ -1,0 +1,238 @@
+import { setTimeout as pause } from 'node:timers/promises'
+import { parseHTML } from 'linkedom'
+import { CrawlSession } from '../crawl.js'
+import { failure, GwgError, webUrl } from '../model.js'
+import type { NetworkOptions, ResponseData } from '../network.js'
+
+/** Raw-HTML acquisition shared by the ai.* reports. Robots rules apply. */
+export class AiFetcher {
+  readonly session: CrawlSession
+  private last = new Map<string, number>()
+  constructor(options: NetworkOptions = {}) {
+    this.session = new CrawlSession({
+      ...options,
+      maxRequests: options.maxRequests ?? 120,
+    })
+  }
+  async get(
+    url: string,
+    maxBody = 2_000_000,
+  ): Promise<{ response: ResponseData; ms: number }> {
+    const target = webUrl(url)
+    if (!(await this.session.allowed(target)))
+      throw new GwgError(
+        'ROBOTS_DISALLOWED',
+        'The URL is disallowed for GWG-SEO in robots.txt.',
+      )
+    const origin = new URL(target).origin
+    await pause(Math.max(0, (this.last.get(origin) ?? 0) + 200 - Date.now()))
+    this.last.set(origin, Date.now())
+    const started = Date.now()
+    const response = await this.session.network.get(
+      target,
+      maxBody,
+      async (next) =>
+        new URL(next).origin === origin && (await this.session.allowed(next)),
+    )
+    return { response, ms: Date.now() - started }
+  }
+  /** Fetch without throwing; returns status 0 and an error code on failure. */
+  async probe(url: string, maxBody = 512_000) {
+    try {
+      const { response, ms } = await this.get(url, maxBody)
+      return { url, status: response.status, ms, response, error: '' }
+    } catch (error) {
+      return {
+        url,
+        status: 0,
+        ms: 0,
+        response: undefined,
+        error: failure(error).code,
+      }
+    }
+  }
+}
+
+export const text = (value: string | null | undefined, max = 500) =>
+  (value ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
+
+export function isHtml(response: ResponseData) {
+  return /^(text\/html|application\/xhtml\+xml)(;|$)/i.test(
+    response.headers['content-type'] ?? '',
+  )
+}
+
+export type JsonLdNode = Record<string, unknown> & { types: string[] }
+
+/** Parsed view of a fetched HTML document, bounded. */
+export function parsePage(response: ResponseData) {
+  const { document } = parseHTML(response.body)
+  const base = response.url
+  const abs = (href: string | null | undefined) => {
+    try {
+      return href ? webUrl(href, base) : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const jsonLd: JsonLdNode[] = []
+  let invalidJsonLd = 0
+  for (const s of Array.from(
+    document.querySelectorAll('script[type="application/ld+json"]'),
+  ).slice(0, 30)) {
+    try {
+      const queue: unknown[] = [JSON.parse(s.textContent ?? '')]
+      let visited = 0
+      while (queue.length && visited++ < 500 && jsonLd.length < 200) {
+        const v = queue.shift()
+        if (Array.isArray(v)) queue.push(...v.slice(0, 50))
+        else if (v && typeof v === 'object') {
+          const o = v as Record<string, unknown>
+          const t = o['@type']
+          const types = (Array.isArray(t) ? t : [t]).filter(
+            (x): x is string => typeof x === 'string',
+          )
+          if (types.length) jsonLd.push({ ...o, types })
+          if (o['@graph']) queue.push(o['@graph'])
+          for (const key of [
+            'mainEntity',
+            'publisher',
+            'author',
+            'itemListElement',
+          ])
+            if (o[key] && typeof o[key] === 'object') queue.push(o[key])
+        }
+      }
+    } catch {
+      invalidJsonLd++
+    }
+  }
+  const scripts = document.querySelectorAll('script').length
+  const headings = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6'))
+    .slice(0, 300)
+    .map((h) => ({
+      level: Number(h.tagName.slice(1)),
+      text: text(h.textContent, 200),
+      element: h,
+    }))
+  const meta = (selector: string) =>
+    text(document.querySelector(selector)?.getAttribute('content'))
+  const links = Array.from(document.querySelectorAll('a[href]'))
+    .slice(0, 1000)
+    .flatMap((a) => {
+      const url = abs(a.getAttribute('href'))
+      return url ? [{ url, text: text(a.textContent, 120), element: a }] : []
+    })
+  const alternates = Array.from(
+    document.querySelectorAll('link[rel~="alternate" i][href]'),
+  ).map((l) => ({
+    type: text(l.getAttribute('type'), 100).toLowerCase(),
+    url: abs(l.getAttribute('href')) ?? '',
+  }))
+  const main = document.querySelector('main,article,[role="main"]')
+  for (const el of document.querySelectorAll('script,style,noscript,template'))
+    el.remove()
+  const words = (value: string | null | undefined) =>
+    text(value, 400_000).split(/\s+/).filter(Boolean).length
+  return {
+    document,
+    url: response.url,
+    status: response.status,
+    title: text(document.querySelector('title')?.textContent),
+    description: meta('meta[name="description" i]'),
+    siteName: meta('meta[property="og:site_name" i]'),
+    language: text(document.documentElement?.getAttribute('lang'), 40),
+    canonical:
+      abs(
+        document
+          .querySelector('link[rel~="canonical" i]')
+          ?.getAttribute('href'),
+      ) ?? '',
+    headings,
+    links,
+    alternates,
+    jsonLd,
+    invalidJsonLd,
+    scripts,
+    wordCount: words(document.body?.textContent),
+    mainWordCount: main ? words(main.textContent) : 0,
+    hasMain: !!main,
+    meta,
+    abs,
+    main,
+  }
+}
+export type ParsedPage = ReturnType<typeof parsePage>
+
+/** Same-origin page links from a parsed page, excluding files and fragments. */
+export function pageLinks(page: ParsedPage, origin: string, limit: number) {
+  const out: string[] = []
+  for (const l of page.links) {
+    const u = new URL(l.url)
+    u.search = ''
+    if (
+      u.origin !== origin ||
+      /\.(pdf|jpe?g|png|gif|svg|webp|avif|zip|mp4|mp3|xml|txt|css|js)$/i.test(
+        u.pathname,
+      )
+    )
+      continue
+    const href = u.href
+    if (href === `${origin}/` || out.includes(href)) continue
+    out.push(href)
+    if (out.length >= limit) break
+  }
+  return out
+}
+
+/** Resolve a start page plus up to `count` additional same-origin pages. */
+export async function collectPages(
+  fetcher: AiFetcher,
+  start: string,
+  extra: string[] | undefined,
+  count: number,
+  reasons: string[],
+) {
+  const origin = new URL(start).origin
+  const pages: (ParsedPage & { ms: number })[] = []
+  const failures: { url: string; code: string }[] = []
+  const load = async (url: string) => {
+    try {
+      const { response, ms } = await fetcher.get(url)
+      if (!isHtml(response)) {
+        failures.push({ url, code: 'NOT_HTML' })
+        return undefined
+      }
+      const page = { ...parsePage(response), ms }
+      pages.push(page)
+      return page
+    } catch (error) {
+      failures.push({ url, code: failure(error).code })
+      return undefined
+    }
+  }
+  const home = await load(start)
+  let targets = (extra ?? []).map((u) => webUrl(u))
+  if (extra === undefined && home) targets = pageLinks(home, origin, count)
+  for (const url of targets.slice(0, count)) await load(url)
+  if (extra && extra.length > count)
+    reasons.push(`Only the first ${count} supplied URLs were inspected.`)
+  if (failures.length)
+    reasons.push('Some pages could not be fetched; see failures.')
+  return { pages, failures }
+}
+
+export function hostOf(value: string) {
+  try {
+    return new URL(value.includes('://') ? value : `https://${value}`).hostname
+      .toLowerCase()
+      .replace(/^www\./, '')
+  } catch {
+    return value.toLowerCase().replace(/^www\./, '')
+  }
+}
+
+export const FETCHED_HTML_ONLY =
+  'Fetched HTML only; JavaScript was not executed, so client-rendered content is not observed.'
+export const NO_VISIBILITY_CLAIM =
+  'These observations describe what crawlers can read. They do not measure or guarantee inclusion or citation by any AI system.'
