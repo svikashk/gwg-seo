@@ -14,6 +14,7 @@ export type CrawlOptions = NetworkOptions & {
   url: string
   maxPages?: number
   maxDepth?: number
+  seedSitemaps?: boolean
 }
 export class CrawlSession {
   readonly network: Network
@@ -102,14 +103,17 @@ export async function auditPage(options: CrawlOptions) {
 export async function crawlSite(options: CrawlOptions) {
   const start = webUrl(options.url),
     origin = new URL(start).origin
-  const maxPages = integer(options.maxPages, 20, 200, 'maxPages')
+  const maxPages = integer(options.maxPages, 20, 500, 'maxPages')
   const maxDepth = options.maxDepth ?? 3
   if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 10)
     throw new GwgError(
       'INVALID_INPUT',
       'maxDepth must be an integer from 0 to 10.',
     )
-  const session = new CrawlSession(options)
+  const session = new CrawlSession({
+    ...options,
+    maxRequests: options.maxRequests ?? Math.min(5000, maxPages * 2 + 50),
+  })
   const queue = [{ url: start, depth: 0 }],
     discovered = new Set([start]),
     completed = new Set<string>()
@@ -121,6 +125,14 @@ export async function crawlSite(options: CrawlOptions) {
   let attempted = 0,
     depthExcluded = 0,
     discoveryCapped = false
+  const sitemapSeeds = options.seedSitemaps
+    ? await seedFromSitemaps(session, start, origin, reasons)
+    : { sitemaps: [] as string[], urls: [] as string[] }
+  for (const seed of sitemapSeeds.urls)
+    if (!discovered.has(seed) && discovered.size < 2000) {
+      discovered.add(seed)
+      queue.push({ url: seed, depth: 1 })
+    }
   while (queue.length && attempted < maxPages) {
     const item = queue.shift()
     if (!item) break
@@ -189,6 +201,10 @@ export async function crawlSite(options: CrawlOptions) {
     {
       start,
       limits: { maxPages, maxDepth },
+      sitemapSeeds: {
+        sitemaps: sitemapSeeds.sitemaps,
+        urls: sitemapSeeds.urls.length,
+      },
       attempted,
       discovered: discovered.size,
       remaining: queue.length,
@@ -232,6 +248,20 @@ export async function inspectSitemap(
       'SITEMAP_HTTP',
       `Sitemap returned HTTP ${response.status}.`,
     )
+  const { entries, reasons, total, root } = parseSitemap(response.body, maxUrls)
+  if (total > maxUrls)
+    reasons.push(`Retained at most ${maxUrls} of ${total} entries.`)
+  if (root === 'sitemapindex')
+    reasons.push('Child sitemaps are listed, not recursively fetched.')
+  reasons.push('Listed URLs were not fetched or checked for indexing.')
+  return report(
+    'site.sitemap',
+    { url: response.url, type: root, total, entries },
+    reasons,
+  )
+}
+
+export function parseSitemap(body: string, maxUrls: number) {
   const entries: { url: string; kind: 'page' | 'sitemap' }[] = [],
     reasons: string[] = []
   const parser = new SaxesParser({ xmlns: true }),
@@ -280,7 +310,7 @@ export async function inspectSitemap(
     stack.pop()
   })
   try {
-    parser.write(response.body).close()
+    parser.write(body).close()
   } catch (error) {
     if (error instanceof GwgError) throw error
     throw new GwgError('XML_INVALID', 'The sitemap could not be parsed as XML.')
@@ -290,14 +320,72 @@ export async function inspectSitemap(
       'SITEMAP_FORMAT',
       'Expected a urlset or sitemapindex root element.',
     )
-  if (total > maxUrls)
-    reasons.push(`Retained at most ${maxUrls} of ${total} entries.`)
-  if (root === 'sitemapindex')
-    reasons.push('Child sitemaps are listed, not recursively fetched.')
-  reasons.push('Listed URLs were not fetched or checked for indexing.')
-  return report(
-    'site.sitemap',
-    { url: response.url, type: root, total, entries },
-    reasons,
-  )
+  return { entries, reasons, total, root }
+}
+
+/**
+ * Collect same-origin page URLs from sitemaps declared in robots.txt (falling
+ * back to /sitemap.xml). Follows one level of sitemap index. Bounded to 10
+ * sitemap documents and 2000 URLs; gaps are recorded as coverage reasons.
+ */
+export async function seedFromSitemaps(
+  session: CrawlSession,
+  start: string,
+  origin: string,
+  reasons: string[],
+) {
+  let declared: string[] = []
+  try {
+    declared = (await session.policy(start)).getSitemaps()
+  } catch {
+    reasons.push(
+      'robots.txt was unavailable, so declared sitemaps were not read.',
+    )
+  }
+  const queue = (declared.length ? declared : [`${origin}/sitemap.xml`])
+      .slice(0, 10)
+      .map((u) => ({ url: u, level: 0 })),
+    fetched: string[] = [],
+    urls = new Set<string>()
+  while (queue.length && fetched.length < 10 && urls.size < 2000) {
+    const item = queue.shift()
+    if (!item) break
+    let target: string
+    try {
+      target = webUrl(item.url)
+    } catch {
+      reasons.push('A declared sitemap URL was invalid.')
+      continue
+    }
+    try {
+      const response = await session.network.get(target, 8_000_000)
+      fetched.push(target)
+      if (response.status !== 200) {
+        reasons.push(`Sitemap ${target} returned HTTP ${response.status}.`)
+        continue
+      }
+      const parsed = parseSitemap(response.body, 5000)
+      for (const entry of parsed.entries) {
+        if (entry.kind === 'sitemap') {
+          if (item.level === 0) queue.push({ url: entry.url, level: 1 })
+          else
+            reasons.push(
+              'Nested sitemap indexes beyond one level were skipped.',
+            )
+        } else if (new URL(entry.url).origin === origin && urls.size < 2000)
+          urls.add(entry.url)
+      }
+      if (parsed.total > 5000)
+        reasons.push(
+          `Sitemap ${target} listed more than 5000 entries; extra entries were skipped.`,
+        )
+    } catch (error) {
+      reasons.push(
+        `Sitemap ${target} could not be read (${failure(error).code}).`,
+      )
+    }
+  }
+  if (queue.length) reasons.push('Sitemap seeding stopped at 10 documents.')
+  if (urls.size >= 2000) reasons.push('Sitemap seeding stopped at 2000 URLs.')
+  return { sitemaps: fetched, urls: [...urls] }
 }

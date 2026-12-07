@@ -94,7 +94,7 @@ test('real MCP stdio handshake, discovery, schemas, and errors are clean JSON-RP
     assert.equal(
       JSON.parse(schema.content[0].text).inputSchema.properties.maxPages
         .maximum,
-      200,
+      500,
     )
     const bad = await client.callTool({
       name: 'seo_run',
