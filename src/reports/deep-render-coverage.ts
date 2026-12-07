@@ -1,0 +1,272 @@
+import { CrawlSession, seedFromSitemaps } from '../crawl.js'
+import { type Finding, report, webUrl } from '../model.js'
+import {
+  AI_FAMILIES,
+  ClaimTracker,
+  ROBOTS_TOKENS,
+  readLog,
+} from './deep-render-logs.js'
+import { verifyCrawlers } from './deep-render-verify.js'
+import type { RunContext } from './shared.js'
+
+export type CoverageInput = {
+  file: string
+  url: string
+  maxBytes?: number
+  verify?: boolean
+  maxPages?: number
+}
+
+const pathKey = (path: string) => {
+  let p = path
+  try {
+    p = decodeURI(p)
+  } catch {}
+  return p.length > 1 ? p.replace(/\/+$/, '') : p
+}
+
+type Hit = { hits: number; lastDay: string; statuses: Map<string, number> }
+
+export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
+  const start = webUrl(input.url),
+    origin = new URL(start).origin
+  const reasons: string[] = []
+  // Read the log first: it fails fast on permissions and bad files.
+  const tracker = new ClaimTracker()
+  const raw: {
+    family: string
+    ip: string
+    path: string
+    day: string
+    status: string
+  }[] = []
+  let rawCapped = false
+  const read = await readLog(input.file, input.maxBytes, ctx, (e) => {
+    if (!e.family || !AI_FAMILIES.includes(e.family)) return
+    if (raw.length >= 2_000_000) {
+      rawCapped = true
+      return
+    }
+    raw.push({
+      family: e.family,
+      ip: e.ip,
+      path: e.path,
+      day: e.day,
+      status: e.status,
+    })
+    if (input.verify) tracker.add(e.family, e.ip)
+  })
+  reasons.push(...read.reasons)
+  if (rawCapped)
+    reasons.push('Only the first 2,000,000 AI-crawler requests were analyzed.')
+  let verdicts: Map<string, Map<string, string>> | undefined
+  if (input.verify) {
+    const v = await verifyCrawlers(tracker.claims, { fetch: ctx.fetch })
+    verdicts = v.verdicts
+    reasons.push(
+      ...v.reasons,
+      'Only verified requests count as fetches. Families with no published ranges or reverse-DNS domain (for example Anthropic, Common Crawl, Meta, ByteDance) cannot be verified and are excluded; rerun without verify to include their claimed requests.',
+    )
+  } else
+    reasons.push(
+      'User agents were not verified; spoofed requests may be counted. Use verify: true for verified-only coverage.',
+    )
+  const session = new CrawlSession(ctx.network)
+  const seeds = await seedFromSitemaps(session, start, origin, reasons)
+  const maxPages = input.maxPages ?? 2000
+  const sitemapPaths = new Map<string, string>()
+  for (const u of seeds.urls.slice(0, maxPages))
+    sitemapPaths.set(pathKey(new URL(u).pathname), u)
+  if (seeds.urls.length > maxPages)
+    reasons.push(`Compared the first ${maxPages} sitemap URLs.`)
+  let policy: Awaited<ReturnType<CrawlSession['policy']>> | undefined
+  try {
+    policy = await session.policy(start)
+  } catch {
+    reasons.push(
+      'robots.txt could not be read, so robots comparisons are omitted.',
+    )
+  }
+  const byFamily = new Map<
+    string,
+    {
+      requests: number
+      pages: Map<string, Hit>
+      statuses: Map<string, number>
+      lastDay: string
+      disallowedHits: number
+      disallowedSample: Set<string>
+    }
+  >()
+  let counted = 0,
+    excluded = 0
+  for (const r of raw) {
+    if (verdicts && verdicts.get(r.family)?.get(r.ip) !== 'verified') {
+      excluded++
+      continue
+    }
+    counted++
+    const f = byFamily.get(r.family) ?? {
+      requests: 0,
+      pages: new Map(),
+      statuses: new Map(),
+      lastDay: '',
+      disallowedHits: 0,
+      disallowedSample: new Set<string>(),
+    }
+    f.requests++
+    f.statuses.set(r.status, (f.statuses.get(r.status) ?? 0) + 1)
+    if (r.day > f.lastDay) f.lastDay = r.day
+    const key = pathKey(r.path)
+    if (sitemapPaths.has(key)) {
+      const h = f.pages.get(key) ?? {
+        hits: 0,
+        lastDay: '',
+        statuses: new Map(),
+      }
+      h.hits++
+      if (r.day > h.lastDay) h.lastDay = r.day
+      h.statuses.set(r.status, (h.statuses.get(r.status) ?? 0) + 1)
+      f.pages.set(key, h)
+    }
+    if (policy) {
+      const tokens = ROBOTS_TOKENS[r.family] ?? []
+      let target: string | undefined
+      try {
+        target = new URL(r.path, origin).href
+      } catch {}
+      if (
+        target &&
+        tokens.some((t) => policy?.isAllowed(target as string, t) === false)
+      ) {
+        f.disallowedHits++
+        if (f.disallowedSample.size < 10) f.disallowedSample.add(r.path)
+      }
+    }
+    byFamily.set(r.family, f)
+  }
+  if (verdicts && excluded)
+    reasons.push(
+      `${excluded} AI-crawler requests were excluded because they were spoofed or unverifiable.`,
+    )
+  const findings: Finding[] = []
+  const families = AI_FAMILIES.map((family) => {
+    const f = byFamily.get(family)
+    const tokens = ROBOTS_TOKENS[family] ?? []
+    const robots = policy
+      ? Object.fromEntries(
+          tokens.map((t) => [
+            t,
+            policy?.isAllowed(start, t) !== false ? 'allowed' : 'disallowed',
+          ]),
+        )
+      : {}
+    if (!f)
+      return {
+        family,
+        requests: 0,
+        sitemapPagesFetched: 0,
+        coverage: 0,
+        lastDay: '',
+        statuses: {},
+        robotsForStart: robots,
+      }
+    const errors = [...f.statuses]
+      .filter(([s]) => s === '401' || s === '403' || s === '429' || s >= '500')
+      .reduce((a, [, n]) => a + n, 0)
+    const coverage = sitemapPaths.size ? f.pages.size / sitemapPaths.size : 0
+    if (f.requests >= 5 && errors / f.requests >= 0.2)
+      findings.push({
+        code: 'ai-bot-errors',
+        severity: 'error',
+        url: start,
+        observation: `${errors} of ${f.requests} ${family} requests got 401/403/429/5xx responses.`,
+        verify:
+          'Check CDN, firewall and bot-protection rules for this crawler; decide whether the block is intended.',
+      })
+    if (f.disallowedHits)
+      findings.push({
+        code: 'ai-bot-ignores-robots',
+        severity: 'review',
+        url: start,
+        observation: `${f.disallowedHits} ${family} requests fetched paths robots.txt disallows for ${tokens.join('/')} (e.g. ${[...f.disallowedSample].slice(0, 3).join(', ')}).`,
+        verify:
+          'Confirm the requests are verified (rerun with verify: true), that robots.txt was in place at the time, and that the path rules match; then report or block at the CDN.',
+      })
+    return {
+      family,
+      requests: f.requests,
+      sitemapPagesFetched: f.pages.size,
+      coverage: Math.round(coverage * 1000) / 1000,
+      lastDay: f.lastDay,
+      statuses: Object.fromEntries(
+        [...f.statuses].sort((a, b) => b[1] - a[1]).slice(0, 10),
+      ),
+      robotsForStart: robots,
+      disallowedHits: f.disallowedHits,
+    }
+  })
+  const pages = [...sitemapPaths]
+    .map(([key, url]) => {
+      const fetchedBy = AI_FAMILIES.flatMap((family) => {
+        const h = byFamily.get(family)?.pages.get(key)
+        return h
+          ? [
+              {
+                family,
+                hits: h.hits,
+                lastDay: h.lastDay,
+                statuses: Object.fromEntries(h.statuses),
+              },
+            ]
+          : []
+      })
+      return { url, fetchedBy }
+    })
+    .sort(
+      (a, b) =>
+        a.fetchedBy.length - b.fetchedBy.length || a.url.localeCompare(b.url),
+    )
+  const never = pages.filter((p) => !p.fetchedBy.length)
+  if (sitemapPaths.size && never.length)
+    findings.push({
+      code: 'ai-bot-never-fetched',
+      severity: 'review',
+      url: start,
+      observation: `${never.length} of ${sitemapPaths.size} sitemap pages were not fetched by any AI crawler in this log (e.g. ${never
+        .slice(0, 3)
+        .map((p) => p.url)
+        .join(', ')}).`,
+      verify:
+        'Check the log covers enough days, that these pages are linked and allowed in robots.txt, and that they render without JavaScript.',
+    })
+  const result = report(
+    'site.ai-bot-coverage',
+    {
+      start,
+      log: {
+        lines: read.lines,
+        parsed: read.parsed,
+        aiRequests: raw.length,
+        counted,
+      },
+      verified: input.verify === true,
+      sitemap: { sitemaps: seeds.sitemaps, pages: sitemapPaths.size },
+      families,
+      neverFetched: {
+        count: never.length,
+        sample: never.slice(0, 200).map((p) => p.url),
+      },
+      pages: pages.filter((p) => p.fetchedBy.length).slice(0, 500),
+    },
+    [
+      'A log only shows requests that reached this server; CDN-cached or edge-blocked requests may be missing.',
+      ...reasons,
+    ],
+    findings,
+  )
+  if (!read.parsed || !sitemapPaths.size) result.coverage.status = 'unavailable'
+  if (pages.filter((p) => p.fetchedBy.length).length > 500)
+    result.coverage.reasons.push('Page table capped at 500 fetched pages.')
+  return result
+}
