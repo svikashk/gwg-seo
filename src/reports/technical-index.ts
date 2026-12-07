@@ -1,0 +1,445 @@
+import { CrawlSession, parseSitemap } from '../crawl.js'
+import { googleSites, inspectUrl, type UrlInspection } from '../google.js'
+import { type Finding, failure, GwgError, report, webUrl } from '../model.js'
+import type { RunContext } from './shared.js'
+import { recordIds, saveRecord, storeOf } from './technical-crawl.js'
+
+type IndexInput = {
+  site: string
+  urls?: string[]
+  sitemap?: string
+  maxUrls?: number
+}
+const QUOTA =
+  'The URL Inspection API allows about 2,000 inspections per day and 600 per minute per property; results reflect Google’s last crawl, not a live test.'
+
+async function targets(input: IndexInput, ctx: RunContext, reasons: string[]) {
+  const max = input.maxUrls ?? 25
+  const list = (input.urls ?? []).map((u) => webUrl(u))
+  const fromSitemap = new Set<string>()
+  if (input.sitemap) {
+    const session = new CrawlSession({ ...ctx.network, maxRequests: 5 })
+    const r = await session.network.get(webUrl(input.sitemap), 8_000_000)
+    if (r.status !== 200)
+      throw new GwgError('SITEMAP_HTTP', `Sitemap returned HTTP ${r.status}.`)
+    const parsed = parseSitemap(r.body, 10000)
+    if (parsed.root === 'sitemapindex')
+      reasons.push(
+        'The sitemap is an index; pass a child sitemap to inspect its pages.',
+      )
+    for (const e of parsed.entries)
+      if (e.kind === 'page') {
+        fromSitemap.add(e.url)
+        list.push(e.url)
+      }
+  }
+  const unique = [...new Set(list)]
+  if (!unique.length)
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Provide urls or a sitemap with page URLs.',
+    )
+  if (unique.length > max)
+    reasons.push(
+      `Inspected ${max} of ${unique.length} URLs; raise maxUrls (up to 100) or run again for the rest.`,
+    )
+  return { urls: unique.slice(0, max), fromSitemap }
+}
+
+export async function inspectAll(input: IndexInput, ctx: RunContext) {
+  const reasons = [QUOTA]
+  const { urls, fromSitemap } = await targets(input, ctx, reasons)
+  const results: (UrlInspection & { inSitemap: boolean })[] = [],
+    failures: { url: string; code: string; message: string }[] = []
+  for (const url of urls) {
+    try {
+      results.push({
+        ...(await inspectUrl(input.site, url, ctx.google)),
+        inSitemap: fromSitemap.has(url),
+      })
+    } catch (error) {
+      const f = failure(error)
+      failures.push({ url, ...f })
+      if (f.code === 'GOOGLE_AUTH') break
+    }
+  }
+  if (failures.length)
+    reasons.push('Some URLs could not be inspected; see failures.')
+  return { results, failures, reasons }
+}
+
+export async function indexInspect(input: IndexInput, ctx: RunContext) {
+  const { results, failures, reasons } = await inspectAll(input, ctx)
+  const findings: Finding[] = results
+    .filter((r) => r.verdict !== 'PASS')
+    .map((r) => ({
+      code: 'not-indexed',
+      severity: 'review' as const,
+      url: r.url,
+      observation: `${r.verdict || 'UNKNOWN'}: ${r.coverageState || 'no coverage state'}.`,
+      verify:
+        'Open URL Inspection in Search Console and run a live test before changing the page.',
+    }))
+  const result = report(
+    'index.inspect',
+    { site: input.site, results, failures },
+    reasons,
+    findings,
+  )
+  if (!results.length) result.coverage.status = 'unavailable'
+  return result
+}
+
+const BUCKETS: {
+  id: string
+  test: (r: UrlInspection & { inSitemap: boolean }) => boolean
+  action: string
+  severity: Finding['severity']
+}[] = [
+  {
+    id: 'blocked-by-robots',
+    test: (r) =>
+      r.robotsTxtState === 'DISALLOWED' || /robots\.txt/i.test(r.coverageState),
+    action:
+      'Allow the URL in robots.txt if it should be indexed, or drop it from sitemaps if not.',
+    severity: 'error',
+  },
+  {
+    id: 'noindex',
+    test: (r) =>
+      /noindex/i.test(r.coverageState) ||
+      r.indexingState.startsWith('BLOCKED_BY_META') ||
+      r.indexingState.startsWith('BLOCKED_BY_HTTP'),
+    action:
+      'Remove the noindex directive if the page should rank; otherwise remove it from sitemaps.',
+    severity: 'error',
+  },
+  {
+    id: 'fetch-failed',
+    test: (r) =>
+      !!r.pageFetchState &&
+      !['SUCCESSFUL', 'PAGE_FETCH_STATE_UNSPECIFIED'].includes(
+        r.pageFetchState,
+      ),
+    action:
+      'Fix the server response (404, soft 404, 5xx, redirect) and request reindexing.',
+    severity: 'error',
+  },
+  {
+    id: 'canonical-mismatch',
+    test: (r) =>
+      !!r.googleCanonical &&
+      !!r.userCanonical &&
+      r.googleCanonical !== r.userCanonical,
+    action:
+      'Google chose a different canonical. Consolidate duplicate content or strengthen signals (internal links, sitemaps) to the preferred URL.',
+    severity: 'review',
+  },
+  {
+    id: 'crawled-not-indexed',
+    test: (r) => /crawled.*not indexed/i.test(r.coverageState),
+    action:
+      'Improve the page’s unique value and internal links, then request indexing.',
+    severity: 'review',
+  },
+  {
+    id: 'discovered-not-crawled',
+    test: (r) => /discovered.*not indexed/i.test(r.coverageState),
+    action:
+      'Add internal links from crawled pages and check server capacity; Google has not fetched it yet.',
+    severity: 'review',
+  },
+  {
+    id: 'unknown-to-google',
+    test: (r) => /unknown to google/i.test(r.coverageState),
+    action:
+      'Add the URL to a submitted sitemap and link to it from indexed pages.',
+    severity: 'review',
+  },
+  {
+    id: 'duplicate-or-alternate',
+    test: (r) => /duplicate|alternate/i.test(r.coverageState),
+    action: 'Confirm the canonical target is the version you want indexed.',
+    severity: 'review',
+  },
+  {
+    id: 'redirect',
+    test: (r) => /redirect/i.test(r.coverageState),
+    action:
+      'Replace this URL with its destination in sitemaps and internal links.',
+    severity: 'review',
+  },
+  {
+    id: 'indexed',
+    test: (r) => r.verdict === 'PASS',
+    action: 'No action.',
+    severity: 'review',
+  },
+]
+
+export async function coveragePlan(input: IndexInput, ctx: RunContext) {
+  const { results, failures, reasons } = await inspectAll(input, ctx)
+  const buckets = new Map<string, string[]>()
+  const findings: Finding[] = []
+  for (const r of results) {
+    const b = BUCKETS.find((x) => x.test(r)) ?? {
+      id: 'other',
+      action: 'Inspect manually in Search Console.',
+      severity: 'review' as const,
+    }
+    buckets.set(b.id, [...(buckets.get(b.id) ?? []), r.url])
+    if (b.id !== 'indexed')
+      findings.push({
+        code: `index-${b.id}`,
+        severity: r.inSitemap && b.id !== 'redirect' ? 'error' : b.severity,
+        url: r.url,
+        observation: `${r.coverageState || r.verdict}${r.inSitemap ? ' (listed in the sitemap)' : ''}.`,
+        verify: b.action,
+      })
+  }
+  const plan = [...BUCKETS.map((b) => b.id), 'other']
+    .filter((id) => buckets.has(id))
+    .map((id) => ({
+      bucket: id,
+      action:
+        BUCKETS.find((b) => b.id === id)?.action ??
+        'Inspect manually in Search Console.',
+      count: buckets.get(id)?.length ?? 0,
+      urls: (buckets.get(id) ?? []).sort().slice(0, 100),
+    }))
+  const result = report(
+    'index.coverage-plan',
+    { site: input.site, inspected: results.length, plan, failures },
+    reasons,
+    findings,
+  )
+  if (!results.length) result.coverage.status = 'unavailable'
+  return result
+}
+
+type IndexRecord = {
+  kind: 'gwg-index'
+  site: string
+  generatedAt: string
+  results: Pick<
+    UrlInspection,
+    'url' | 'verdict' | 'coverageState' | 'googleCanonical' | 'lastCrawlTime'
+  >[]
+}
+export async function indexWatch(input: IndexInput, ctx: RunContext) {
+  const { results, failures, reasons } = await inspectAll(input, ctx)
+  const store = storeOf(ctx)
+  const previousId = (await recordIds(ctx, 'index', input.site))[0]
+  const previous = previousId
+    ? await store.read<IndexRecord>(previousId)
+    : undefined
+  const record: IndexRecord = {
+    kind: 'gwg-index',
+    site: input.site,
+    generatedAt: new Date().toISOString(),
+    results: results
+      .map((r) => ({
+        url: r.url,
+        verdict: r.verdict,
+        coverageState: r.coverageState,
+        googleCanonical: r.googleCanonical,
+        lastCrawlTime: r.lastCrawlTime,
+      }))
+      .sort((a, b) => a.url.localeCompare(b.url)),
+  }
+  const findings: Finding[] = []
+  const changes: {
+    url: string
+    field: string
+    before: string
+    after: string
+  }[] = []
+  if (previous?.kind === 'gwg-index') {
+    const old = new Map(previous.results.map((r) => [r.url, r]))
+    for (const r of record.results) {
+      const o = old.get(r.url)
+      if (!o) continue
+      for (const field of [
+        'verdict',
+        'coverageState',
+        'googleCanonical',
+      ] as const)
+        if (o[field] !== r[field]) {
+          changes.push({ url: r.url, field, before: o[field], after: r[field] })
+          if (field === 'verdict' && o.verdict === 'PASS')
+            findings.push({
+              code: 'index-dropped',
+              severity: 'error',
+              url: r.url,
+              observation: `Verdict changed from PASS to ${r.verdict || 'unknown'} (${r.coverageState}).`,
+              verify:
+                'Run a live URL Inspection test and compare with recent deploys.',
+            })
+        }
+    }
+  } else
+    reasons.push(
+      'No previous index snapshot for this property; this run is the baseline.',
+    )
+  const id = results.length
+    ? await saveRecord(ctx, 'index', input.site, record)
+    : null
+  const result = report(
+    'index.watch',
+    {
+      site: input.site,
+      savedAs: id,
+      previous: previousId ?? null,
+      inspected: results.length,
+      changes,
+      results: record.results,
+      failures,
+    },
+    reasons,
+    findings,
+  )
+  if (!results.length) result.coverage.status = 'unavailable'
+  return result
+}
+
+const ENV = [
+  'GWG_GOOGLE_ACCESS_TOKEN',
+  'GOOGLE_APPLICATION_CREDENTIALS',
+  'PAGESPEED_API_KEY',
+  'BING_WEBMASTER_API_KEY',
+  'DATAFORSEO_LOGIN',
+  'DATAFORSEO_PASSWORD',
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+  'PERPLEXITY_API_KEY',
+]
+export async function setupCheck(
+  input: {
+    project?: string
+    url?: string
+    site?: string
+    checkGoogle?: boolean
+  },
+  ctx: RunContext,
+) {
+  const checks: {
+    check: string
+    status: 'ok' | 'warning' | 'failed' | 'skipped'
+    detail: string
+  }[] = []
+  let url = input.url,
+    site = input.site
+  if (input.project) {
+    try {
+      const p = await storeOf(ctx).project(input.project)
+      url ??= p.url
+      site ??= p.searchConsoleSite
+      checks.push({
+        check: 'project',
+        status: 'ok',
+        detail: `Loaded project ${p.name}.`,
+      })
+    } catch (error) {
+      checks.push({
+        check: 'project',
+        status: 'failed',
+        detail: failure(error).message,
+      })
+    }
+  }
+  if (input.checkGoogle !== false) {
+    try {
+      const r = await googleSites(ctx.google)
+      const sites = (
+        r.data.sites as { siteUrl?: string; permissionLevel?: string }[]
+      ).map((s) => s.siteUrl ?? '')
+      checks.push({
+        check: 'google-access',
+        status: sites.length ? 'ok' : 'warning',
+        detail: `${sites.length} Search Console properties visible.`,
+      })
+      if (site)
+        checks.push({
+          check: 'search-console-property',
+          status: sites.includes(site) ? 'ok' : 'failed',
+          detail: sites.includes(site)
+            ? `${site} is accessible.`
+            : `${site} is not among the accessible properties. Check the exact property string.`,
+        })
+    } catch (error) {
+      checks.push({
+        check: 'google-access',
+        status: 'failed',
+        detail: failure(error).message,
+      })
+    }
+  } else
+    checks.push({
+      check: 'google-access',
+      status: 'skipped',
+      detail: 'checkGoogle=false',
+    })
+  if (url) {
+    const session = new CrawlSession({ ...ctx.network, maxRequests: 10 })
+    try {
+      const policy = await session.policy(webUrl(url))
+      const allowed = policy.isAllowed(webUrl(url), 'GWG-SEO') !== false
+      checks.push({
+        check: 'robots',
+        status: allowed ? 'ok' : 'warning',
+        detail: allowed
+          ? 'robots.txt reachable; start URL allowed.'
+          : 'Start URL is disallowed for GWG-SEO.',
+      })
+      const maps = policy.getSitemaps()
+      const first = maps[0] ?? `${new URL(webUrl(url)).origin}/sitemap.xml`
+      try {
+        const r = await session.network.get(webUrl(first), 8_000_000)
+        const parsed = r.status === 200 ? parseSitemap(r.body, 10) : undefined
+        checks.push({
+          check: 'sitemap',
+          status: parsed ? 'ok' : 'warning',
+          detail: parsed
+            ? `${first} parsed (${parsed.root}, ${parsed.total} entries).${maps.length ? '' : ' Not declared in robots.txt.'}`
+            : `${first} returned HTTP ${r.status}.`,
+        })
+      } catch (error) {
+        checks.push({
+          check: 'sitemap',
+          status: 'warning',
+          detail: `${first}: ${failure(error).code}`,
+        })
+      }
+    } catch (error) {
+      checks.push({
+        check: 'robots',
+        status: 'failed',
+        detail: failure(error).message,
+      })
+    }
+  } else
+    checks.push({
+      check: 'robots',
+      status: 'skipped',
+      detail: 'No url or project supplied.',
+    })
+  const env = ctx.env ?? process.env
+  const credentials = Object.fromEntries(ENV.map((k) => [k, !!env[k]]))
+  const findings: Finding[] = checks
+    .filter((c) => c.status === 'failed')
+    .map((c) => ({
+      code: `setup-${c.check}`,
+      severity: 'error' as const,
+      url: url ?? site ?? 'local',
+      observation: c.detail,
+      verify: 'Fix the configuration and rerun setup.check.',
+    }))
+  return report(
+    'setup.check',
+    { checks, credentials },
+    [
+      'Credential entries report presence only; values are never read into the report or validated except Google access.',
+    ],
+    findings,
+  )
+}

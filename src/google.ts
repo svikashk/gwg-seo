@@ -278,6 +278,19 @@ export type SearchOptions = {
   dimensions?: ('query' | 'page' | 'date' | 'country' | 'device')[]
   maxRows?: number
   searchType?: 'web' | 'image' | 'video' | 'news'
+  filters?: SearchFilter[]
+  dataState?: 'final' | 'all'
+}
+export type SearchFilter = {
+  dimension: 'query' | 'page' | 'country' | 'device'
+  operator:
+    | 'equals'
+    | 'notEquals'
+    | 'contains'
+    | 'notContains'
+    | 'includingRegex'
+    | 'excludingRegex'
+  expression: string
 }
 export async function searchConsole(
   options: SearchOptions,
@@ -321,7 +334,21 @@ export async function searchConsole(
         endDate: options.endDate,
         dimensions,
         type: options.searchType ?? 'web',
-        dataState: 'final',
+        dataState: options.dataState ?? 'final',
+        ...(options.filters?.length
+          ? {
+              dimensionFilterGroups: [
+                {
+                  groupType: 'and',
+                  filters: options.filters.slice(0, 10).map((f) => ({
+                    dimension: f.dimension,
+                    operator: f.operator,
+                    expression: f.expression.slice(0, 4096),
+                  })),
+                },
+              ],
+            }
+          : {}),
         rowLimit: requested,
         startRow: rows.length,
       },
@@ -374,6 +401,7 @@ export async function searchConsole(
       endDate: options.endDate,
       dimensions,
       searchType: options.searchType ?? 'web',
+      filters: options.filters ?? [],
       requests,
       rows,
     },
@@ -484,4 +512,98 @@ export function searchOpportunities(
       'This is a prioritization heuristic, not a forecast. Average position can hide variation across queries, countries, and devices.',
     ],
   )
+}
+export type Ga4Request = {
+  dateRanges: { startDate: string; endDate: string }[]
+  dimensions: { name: string }[]
+  metrics: { name: string }[]
+  dimensionFilter?: unknown
+  orderBys?: unknown[]
+  limit: number
+}
+/** Run a bounded GA4 Data API report and return validated header/value rows. */
+export async function ga4Rows(
+  property: string,
+  request: Ga4Request,
+  context: GoogleContext = {},
+) {
+  if (!/^\d{1,20}$/.test(property))
+    throw new GwgError('INVALID_PROPERTY', 'Use the numeric GA4 property ID.')
+  for (const r of request.dateRanges) dateRange(r.startDate, r.endDate)
+  const limit = integer(request.limit, 1000, 10000, 'maxRows')
+  const data = await googleJson(
+    `https://analyticsdata.googleapis.com/v1beta/properties/${property}:runReport`,
+    { ...request, limit },
+    context,
+  )
+  if (data.rows !== undefined && !Array.isArray(data.rows))
+    throw new GwgError('GOOGLE_RESPONSE', 'Analytics rows were not an array.')
+  const dims = request.dimensions.map((d) => d.name),
+    mets = request.metrics.map((m) => m.name)
+  const rows = ((data.rows ?? []) as unknown[]).slice(0, limit).map((raw) => {
+    const r = raw as {
+      dimensionValues?: { value?: string }[]
+      metricValues?: { value?: string }[]
+    }
+    const out: Record<string, string | number> = {}
+    dims.forEach((d, i) => {
+      out[d] = String(r.dimensionValues?.[i]?.value ?? '').slice(0, 4096)
+    })
+    mets.forEach((m, i) => {
+      const n = Number(r.metricValues?.[i]?.value ?? 0)
+      out[m] = Number.isFinite(n) ? n : 0
+    })
+    return out
+  })
+  return {
+    rows,
+    totalRows: typeof data.rowCount === 'number' ? data.rowCount : rows.length,
+  }
+}
+export type UrlInspection = {
+  url: string
+  verdict: string
+  coverageState: string
+  indexingState: string
+  robotsTxtState: string
+  pageFetchState: string
+  lastCrawlTime: string
+  googleCanonical: string
+  userCanonical: string
+  crawledAs: string
+  sitemaps: string[]
+  referringUrls: string[]
+}
+/** Google URL Inspection API: index status as Google last recorded it. */
+export async function inspectUrl(
+  site: string,
+  url: string,
+  context: GoogleContext = {},
+): Promise<UrlInspection> {
+  const data = await googleJson(
+    'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect',
+    { inspectionUrl: url, siteUrl: site },
+    context,
+  )
+  const result = (data.inspectionResult ?? {}) as {
+    indexStatusResult?: Record<string, unknown>
+  }
+  const s = result.indexStatusResult ?? {}
+  const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 4096) : '')
+  const list = (v: unknown) =>
+    Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 20) : []
+  return {
+    url,
+    verdict: str(s.verdict),
+    coverageState: str(s.coverageState),
+    indexingState: str(s.indexingState),
+    robotsTxtState: str(s.robotsTxtState),
+    pageFetchState: str(s.pageFetchState),
+    lastCrawlTime: str(s.lastCrawlTime),
+    googleCanonical: str(s.googleCanonical),
+    userCanonical: str(s.userCanonical),
+    crawledAs: str(s.crawlingUserAgent),
+    sitemaps: list(s.sitemap),
+    referringUrls: list(s.referringUrls),
+  }
 }

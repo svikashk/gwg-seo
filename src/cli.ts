@@ -33,10 +33,11 @@ Report options:
   --project <name>  --params <json>  --url <url>
   --site <Search Console property>  --property <GA4 property ID>
   --start-date YYYY-MM-DD  --end-date YYYY-MM-DD
-  --max-pages <1..200>  --max-depth <0..10>  --max-rows <1..10000>
+  --max-pages <1..500>  --max-depth <0..10>  --max-rows <1..10000>
   --max-urls <1..10000>  --dimensions query,page
   --format json|html|markdown  --output <new-file>  --save
   --allow-private  Explicitly permit private/local network addresses
+  --allow-files    (mcp serve) let MCP clients run reports that read local files
 
 Reports are JSON by default. Errors are JSON on stderr with a nonzero exit.
 --save stores a local snapshot. Output files are created without overwriting.
@@ -65,6 +66,7 @@ async function main() {
       output: { type: 'string' },
       save: { type: 'boolean' },
       'allow-private': { type: 'boolean' },
+      'allow-files': { type: 'boolean' },
       to: { type: 'string' },
       client: { type: 'string' },
     },
@@ -162,6 +164,8 @@ async function main() {
       await runReport(id, params, {
         network: { allowPrivate: flags['allow-private'] },
         google: { store },
+        store,
+        allowFiles: true,
       }),
       true,
     )
@@ -346,6 +350,8 @@ async function main() {
       await serveMcp({
         network: { allowPrivate: flags['allow-private'] },
         google: { store },
+        store,
+        allowFiles: flags['allow-files'] === true,
       })
       return
     }

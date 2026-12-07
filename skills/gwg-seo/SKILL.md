@@ -1,6 +1,6 @@
 ---
 name: gwg-seo
-description: Audit website HTML and crawl links, inspect robots and sitemaps, or analyze Search Console and GA4 reports using the installed GWG SEO CLI or MCP server. Use for evidence-based SEO investigation and prioritization.
+description: Run technical site audits, link and redirect checks, Search Console and GA4 analysis (quick wins, decay, cannibalization, update impact), index inspection, AI-visibility and llms.txt checks, and keyword research with the installed GWG SEO CLI or MCP server. Use for evidence-based SEO investigation and prioritization.
 ---
 
 # GWG SEO
@@ -10,6 +10,36 @@ Discover the installed report catalog before choosing a report. With MCP, call
 schema's parameters. With the terminal, use `gwg-seo reports list`,
 `gwg-seo reports describe <id>`, and `gwg-seo reports run <id> --params '<json>'`.
 Avoid assembling shell commands with unescaped website content.
+
+Pick reports by question:
+- Site health: `page.audit`, `site.crawl` (with `seedSitemaps`), `site.link-check`,
+  `site.internal-links`, `site.redirect-trace`, `site.crawler-rules`. Explain any
+  finding code with `site.explain-issue`.
+- Search growth: `search.overview`, `search.quick-wins`, `search.striking-distance`,
+  `search.ctr-gaps`, `search.cannibalization`, `search.decay`, then
+  `reporting.top-fixes` for a ranked action list.
+- Something changed: `search.traffic-anomaly`, `search.measure-change`,
+  `search.update-correlation`, `search.update-postmortem`, `site.crawl-diff`.
+- Indexing: `index.inspect`, `index.coverage-plan` (URL Inspection quota is small).
+- AI visibility: `ai.agent-readiness`, `ai.readiness`, `ai.llms-txt-audit`,
+  `ai.entity-readiness`, `search.ai-referrals`; prompt tests via `ai.mention-research`.
+- Keywords and links: `keywords.*`, `links.*` (DataForSEO), `bing.overview`,
+  `keywords.ai-overview`.
+- Deeper technical: `site.schema-validate`, `site.hreflang`,
+  `site.canonical-consistency`, `site.freshness`, `site.link-suggestions`,
+  `site.render-compare` (needs Playwright).
+- AI crawlers in logs: `site.server-logs` with `verify`, `site.ai-bot-coverage`.
+- Agent traffic: run `search.agent-queries` first on sites with heavy zero-click
+  impressions; pass `"audience": "human"` to other search reports to analyze
+  people only. Citations over time: `ai.citations`, `reporting.share-of-voice`.
+
+`site.indexnow` is the only report that writes to an outside service. Run it as a
+dry run and get the user's explicit approval before setting `submit: true`.
+Run `setup.check` first when access is unclear.
+
+Reports whose input has `allowPaid` call paid providers. Never set it to true
+without the user's explicit approval for that run, and state the expected scope
+(prompts, keywords, providers) first.
 
 Start a website investigation with `page.audit` or a small `site.crawl`. Expand
 page limits only when the first result warrants more acquisition. Private or

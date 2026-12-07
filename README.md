@@ -11,7 +11,7 @@ Requires Node.js 22.19 or newer. Website reports need no account or API key.
 Install in the project where you want to use the CLI, library, or MCP server:
 
 ```sh
-npm install @getwickedgrowth/seo@0.1.0
+npm install @getwickedgrowth/seo@0.2.0
 npx --no-install gwg-seo --help
 npx --no-install gwg-seo audit https://www.example.com/
 ```
@@ -20,7 +20,7 @@ For an MCP client, run `npx --no-install gwg-seo mcp config` from that project.
 It prints the configuration for this installed copy. The package is local stdio
 MCP, not a hosted URL. See the MCP section below for tools and agent setup.
 
-For a global terminal command, use `npm install --global @getwickedgrowth/seo@0.1.0`.
+For a global terminal command, use `npm install --global @getwickedgrowth/seo@0.2.0`.
 The package supplies `gwg-seo` and `seo`. If another package owns either command,
 use the project-local installation. Do not force an overwrite. Nothing in the
 package automatically edits your agent configuration or installs a global link.
@@ -39,7 +39,7 @@ npm pack
 Install the resulting archive in another project:
 
 ```sh
-npm install /absolute/path/to/getwickedgrowth-seo-0.1.0.tgz
+npm install /absolute/path/to/getwickedgrowth-seo-0.2.0.tgz
 npx --no-install gwg-seo --help
 npx --no-install gwg-seo audit https://www.example.com/
 ```
@@ -82,23 +82,140 @@ is not proof of a fix when the set of acquired pages changed.
 
 ## Implemented reports
 
-| ID | Evidence |
-| --- | --- |
-| `page.audit` | HTTP status, title, description, H1 headings, canonical links, robots directives, links, image alt attributes, JSON-LD syntax and types |
-| `site.crawl` | Same-origin HTML link discovery, per-page observations, duplicate titles, failures and acquisition limits |
-| `site.robots` | Rules for GWG-SEO on the supplied URL and declared sitemaps |
-| `site.sitemap` | One XML sitemap or index, with bounded URL entries |
-| `google.sites` | Accessible Search Console properties |
-| `google.search` | Search Console rows for explicit dates, dimensions and search type |
-| `google.analytics` | GA4 organic-search landing pages, sessions, engaged sessions and key events |
-| `search.opportunities` | Search rows with average position 4-20 and an impression threshold |
+92 reports in six groups. `Needs` lists what a report uses: `web` (public
+HTTP fetches, no key), `google-search-console` / `google-analytics` (your Google
+identity), `bing-webmaster`, `dataforseo`, `llm` and `pagespeed` (your own provider
+keys), `snapshots` (local storage) and `local-file` (operator-approved file reads).
+`gwg-seo reports list` prints the same catalog as JSON.
+
+### Site and crawl (28)
+
+| ID | Needs | What it does |
+| --- | --- | --- |
+| `page.audit` | web | Inspect fetched HTML for titles, headings, canonicals, directives, links, images, and JSON-LD. Does not render JavaScript. |
+| `setup.check` | none | Check setup: Google access and property, saved project, robots.txt and sitemap reachability, and which provider credentials are present (presence only). |
+| `site.affected-urls` | web, snapshots | List the exact URLs behind one finding code, from a saved crawl snapshot or a fresh crawl. |
+| `site.ai-bot-coverage` | local-file, web | From a local access log and the site sitemap: which pages each AI crawler actually fetched, pages no AI crawler fetched, recency, error statuses served to AI bots, and fetches of robots-disallowed paths. Optional IP verification. |
+| `site.audit-urls` | web | Audit a list of up to 100 URLs (titles, canonicals, directives, headings, images, JSON-LD) with robots and per-host pacing. Fetched HTML only. |
+| `site.canonical-consistency` | web | Find canonical chains and loops, canonicals to redirected, noindex, error, or robots-blocked URLs, protocol/host/trailing-slash mismatches, non-canonical sitemap URLs, and internal links to non-canonical URLs. |
+| `site.crawl` | web | Crawl same-origin HTML links under page, depth, robots, request, and byte limits. Optionally seeds from sitemaps declared in robots.txt. Includes duplicate-title observations. |
+| `site.crawl-diff` | snapshots | Compare two saved crawls: added/removed pages, status, title, canonical, and indexing changes, plus new and absent findings. Pass two IDs, or a url to compare its latest two. |
+| `site.crawl-history` | snapshots | List saved crawl snapshots for a start URL, newest first. |
+| `site.crawl-snapshot` | web, snapshots | Crawl a site and save a compact local snapshot for later comparison with site.crawl-diff. |
+| `site.crawler-rules` | web | Evaluate robots.txt for major search and AI crawlers (Googlebot, Bingbot, GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, Google-Extended, and more) across chosen paths. |
+| `site.explain-issue` | none | Explain a finding code: what it means, why it matters, how to verify it, and common false positives. Omit code to list all. |
+| `site.freshness` | web | Compare visible dates, JSON-LD datePublished/dateModified, sitemap lastmod, and HTTP Last-Modified. Flags stale pages, conflicting or future dates, generated sitemap lastmod, outdated title years, and old pages with time-sensitive wording. |
+| `site.hreflang` | web | Validate hreflang in HTML and sitemaps: language/region codes, self references, return links, x-default, conflicts, and targets that redirect, error, are noindex, or canonicalize elsewhere. |
+| `site.indexnow` | web | Prepare an IndexNow notification for changed URLs (a list, or sitemap URLs with lastmod since a date) and verify the key file. Dry run by default; only submit: true sends it. This is the package's only write action. |
+| `site.internal-links` | web | Map the internal link graph: inlinks per page, click depth, orphan sitemap URLs, dead ends, and anchor text summary. |
+| `site.link-check` | web | Verify every internal and external link and image target found in a crawl. Separates broken (404/410) from redirected, erroring, and blocked or unverifiable targets. |
+| `site.link-recovery` | web | Find broken internal URLs (from a crawl and, optionally, Search Console pages with impressions) and suggest redirect targets among live pages. |
+| `site.link-suggestions` | web, google-search-console | Suggest internal links (source page, target page, anchor text) from TF-IDF content similarity across a crawl, skipping pairs already linked. Optional Search Console demand boosts targets with impressions. Search Console is optional. |
+| `site.performance` | pagespeed | PageSpeed Insights lab metrics and Chrome UX Report field Core Web Vitals for up to 5 URLs, mobile and desktop. Optional PAGESPEED_API_KEY. |
+| `site.pseo-audit` | web | Audit programmatic (templated) pages: group by URL template, detect near-duplicate text, thin pages, duplicate descriptions, and missing canonicals. |
+| `site.redirect-trace` | web | Trace redirect chains for URLs and their http/https, www/non-www, and trailing-slash variants. Flags loops, long chains, temporary redirects, and unconsolidated variants. |
+| `site.render-compare` | web | Compare raw HTML with the browser-rendered DOM (optional Playwright): title, description, canonical, robots, H1, word count, internal links and JSON-LD. Flags content and links that only exist after JavaScript runs. |
+| `site.robots` | web | Evaluate a URL against robots.txt for GWG-SEO and list declared sitemaps. |
+| `site.schema-validate` | web | Check JSON-LD against Google rich-result required and recommended properties for common types (Article, FAQPage, HowTo, Product/Offer, BreadcrumbList, Organization, LocalBusiness, Person, Event, Recipe, VideoObject, SoftwareApplication, Review/AggregateRating). Presence and format checks, not eligibility. |
+| `site.server-logs` | local-file | Summarize a local common/combined access log by crawler family: hits, status codes, top paths, and crawl frequency. With verify, checks claimed crawlers against published IP ranges and reverse DNS and counts spoofed requests. |
+| `site.sitemap` | web | Parse a single XML sitemap or index with bounded entries. Does not fetch listed URLs. |
+| `site.technical-watch` | web, snapshots | Crawl, compare with the latest saved crawl of the same start URL (status regressions, new noindex, canonical changes, new findings), and save the new crawl. |
+
+### Index (URL Inspection) (3)
+
+| ID | Needs | What it does |
+| --- | --- | --- |
+| `index.coverage-plan` | google-search-console | Inspect URLs and bucket them into concrete actions: blocked, noindex, fetch failures, canonical mismatch, crawled or discovered not indexed, unknown to Google. |
+| `index.inspect` | google-search-console | Google URL Inspection for up to 100 URLs (listed or from a sitemap): verdict, coverage state, canonicals, last crawl. |
+| `index.watch` | google-search-console, snapshots | Inspect URLs, save the results locally, and report verdict, coverage, and canonical changes since the previous run for the same property. |
+
+### Search Console, GA4 and Bing (29)
+
+| ID | Needs | What it does |
+| --- | --- | --- |
+| `bing.overview` | bing-webmaster | Bing Webmaster Tools overview for a verified site: daily clicks and impressions, top queries, top pages, crawl stats, and crawl issues. Free API; needs BING_WEBMASTER_API_KEY. |
+| `google.analytics` | google-analytics | Read GA4 organic-search landing pages with sessions, engaged sessions, and key events. |
+| `google.search` | google-search-console | Read bounded Search Console rows for explicit dates and dimensions. |
+| `google.sites` | google-search-console | List Search Console properties accessible to the configured Google identity. |
+| `search.agent-queries` | google-search-console | Split Search Console queries into human, AI-agent and uncertain using explainable signals (length, prompt grammar, operators, enumerations, zero-click patterns). Shows what agents research and which pages they hit, plus human-only totals. |
+| `search.ai-queries` | google-search-console | Turns your top search queries into conversational prompts grouped by intent, for testing in AI assistants. Template based; no model is called. |
+| `search.ai-referrals` | google-analytics | GA4 sessions referred by AI assistants (ChatGPT, Perplexity, Claude, Gemini, Copilot and others), by assistant and landing page, versus the previous window. |
+| `search.cannibalization` | google-search-console | Queries where two or more of your pages each take a meaningful share of impressions. Optional audience filter separates human from AI-agent queries. |
+| `search.community-intent` | google-search-console | Queries looking for community proof: reddit, forums, reviews, comparisons, best-of lists, alternatives, and first-hand experience. |
+| `search.ctr-gaps` | google-search-console | Builds this site’s CTR-by-position curve, then lists query and page pairs whose CTR is below a fraction of it. Optional audience filter separates human from AI-agent queries. |
+| `search.decay` | google-search-console | Pages losing clicks versus the previous equal window, and optionally versus the same window a year earlier. Optional audience filter separates human from AI-agent queries. |
+| `search.local-demand` | google-search-console | Queries with local modifiers (near me, open now, postcodes, "in <place>", and your own place list), grouped by modifier and place. |
+| `search.measure-change` | google-search-console | Before and after a change date for a list of URLs or a page regex, using equal windows that exclude the change day. |
+| `search.opportunities` | google-search-console | Prioritize Search Console rows with average positions 4-20 and a minimum impression threshold. No traffic forecasts. |
+| `search.overview` | google-search-console | Clicks, impressions, CTR, and position for a window versus the previous equal window, with top queries, top pages, and the biggest movers. Optional audience filter separates human from AI-agent queries. |
+| `search.page-opportunities` | google-search-console | For one page, splits its queries into current wins (top 3), striking distance (4-20), and CTR gaps against the site curve. Optional audience filter separates human from AI-agent queries. |
+| `search.pseo-opportunities` | google-search-console | Groups pages into URL templates (for example /tools/*), totals each template, and flags templates where most pages earn no clicks. |
+| `search.query-clusters` | google-search-console | Groups queries by their most common shared term (stopwords removed, light stemming) and totals each cluster. Optional audience filter separates human from AI-agent queries. |
+| `search.quick-wins` | google-search-console | Query and page pairs at average positions 4-10 whose CTR is below this site’s own median CTR for that position. Optional audience filter separates human from AI-agent queries. |
+| `search.rank-tracking` | google-search-console, snapshots | Search Console positions for a saved keyword list (keywords-<list> in local storage), optionally saved and compared with the previous saved run. |
+| `search.ranking-pages` | google-search-console | Which of your pages rank for a query (exact) or a query regex, with each page’s metrics. |
+| `search.refresh-priorities` | google-search-console | Scores pages for a content refresh from lost clicks, striking-distance impressions, and CTR shortfall, and explains each score. Optional audience filter separates human from AI-agent queries. |
+| `search.second-page` | google-search-console | Pages whose impression-weighted average position is 10-20, with the queries that drive their impressions. Optional audience filter separates human from AI-agent queries. |
+| `search.segment-impact` | google-search-console | Compares a window with the previous one by URL segment (first directory or your regexes), device, and country. |
+| `search.striking-distance` | google-search-console | Query and page pairs ranking just off page one (default average position 11-20) with meaningful impressions. Optional audience filter separates human from AI-agent queries. |
+| `search.topic-map` | google-search-console | Cluster Search Console queries and pages into topics (TF-IDF over query words and page paths, deterministic). Per topic: pages, queries, clicks, impressions, position. Flags thin topics, demand without a dedicated page, and topics split across pages. |
+| `search.traffic-anomaly` | google-search-console | Daily clicks or impressions with anomalies flagged against a rolling median and median absolute deviation. |
+| `search.update-correlation` | google-search-console | Sitewide clicks, impressions, CTR, and position before and after a search update date you supply, with the daily series and devices. |
+| `search.update-postmortem` | google-search-console | Page and segment winners and losers around an update date, with patterns by segment and starting position band. |
+
+### Reporting (5)
+
+| ID | Needs | What it does |
+| --- | --- | --- |
+| `reporting.monthly-action-plan` | google-search-console | Lays the top fixes out as four weekly batches for a month, with a measurement step for each batch. |
+| `reporting.monthly-report` | google-search-console | A calendar month versus the previous month and the same month a year earlier: totals, page and query movers, devices, and segments. Optional audience filter separates human from AI-agent queries. |
+| `reporting.narrative` | google-search-console | A plain-language summary of the overview (totals, change, biggest movers) written from the numbers by fixed rules. No model is called. Optional audience filter separates human from AI-agent queries. |
+| `reporting.share-of-voice` | snapshots | Weekly share-of-voice trend per topic group, combining saved rank snapshots (search.rank-tracking, keywords.rank-check), saved AI mention runs, and optionally Search Console clicks. Uses whichever sources are saved and names the missing ones. The score formula is in the output. |
+| `reporting.top-fixes` | google-search-console | One ranked action list combining quick wins, CTR gaps, decaying pages, and cannibalization, each with its evidence and a verification step. Optional audience filter separates human from AI-agent queries. |
+
+### AI visibility (11)
+
+| ID | Needs | What it does |
+| --- | --- | --- |
+| `ai.agent-readiness` | web | Check whether AI crawlers and agents can read a site: robots rules per AI crawler, llms.txt, sitemaps, content present in raw HTML, structured data, markdown alternates, heading structure, and response times for the homepage plus up to 5 pages. |
+| `ai.citations` | llm, snapshots | URL-level citation ledger from saved AI mention runs: which of your pages AI answers cite, for which prompts and providers, first/last seen and trend, plus competitor URLs cited for the same prompts. Optionally joins GA4 AI-assistant referral sessions per landing page. A fresh run needs allowPaid: true. |
+| `ai.content-optimization` | web, google-search-console | Compare one page with the Search Console queries it already appears for: which query terms are missing from the title, H1, subheadings, or body text. Term coverage is a review aid, not a ranking formula. |
+| `ai.entity-readiness` | web | Check how clearly a site identifies its organization or person: Organization/Person/WebSite JSON-LD, logo, sameAs profiles, name consistency across pages, and discoverable about and contact pages. |
+| `ai.generate-llms-txt` | web | Draft an llms.txt from sitemap (or homepage link) titles and descriptions, grouped by top-level path section. A draft for human editing, not a finished file. |
+| `ai.geo-gaps` | llm, snapshots | From a mention-research run (new or saved), list prompts where competitors are mentioned or cited but the brand is not, with the domains and URLs those answers cited as sources to review. |
+| `ai.llms-txt-audit` | web | Fetch /llms.txt and /llms-full.txt, check the proposed structure (H1 title, blockquote summary, H2 sections of markdown link lists), and verify the HTTP status of up to N linked URLs. llms.txt is optional; absence is an observation. |
+| `ai.mention-research` | llm | Ask OpenAI, Anthropic, and/or Perplexity a set of prompts (supplied, or generated from a category and competitors) and record whether the brand, its domain, and each competitor are mentioned or cited. Paid calls on your keys; requires allowPaid: true. Max 25 prompts. |
+| `ai.prompt-observations` | llm, snapshots | Run (or load) a mention-research prompt set, save it as a local snapshot, and compare it with the previous saved run of the same prompt set: gained and lost brand mentions, brand citations, and competitor mentions. |
+| `ai.readiness` | web | Assess whether up to 5 pages are easy to quote as answers: question-style headings with direct answers, lists and tables, FAQ/HowTo schema, author and dates, outbound citations, and entity schema. |
+| `ai.search-scorecard` | llm, snapshots | Share-of-voice scorecard from a mention-research run (new or saved): mention rate, citation rate, and average mention position per provider for the brand and each competitor. |
+
+### Keywords, SERP and backlinks (DataForSEO) (16)
+
+| ID | Needs | What it does |
+| --- | --- | --- |
+| `keywords.ai-overview` | dataforseo | For each keyword, a live Google SERP with AI Overview data: whether an AI Overview appeared, whether your domain is cited in it, which domains are cited, and your organic position. Paid per keyword; requires allowPaid: true. |
+| `keywords.competitor-gap` | dataforseo | Keywords one or more competitors rank for where the target domain does not rank (DataForSEO Labs domain intersection). One paid request per competitor; requires allowPaid: true. |
+| `keywords.domain-overview` | dataforseo | Estimated organic and paid visibility for a domain plus its top organic competitors (DataForSEO Labs). Two paid requests; requires allowPaid: true. |
+| `keywords.metrics` | dataforseo | Google Ads search volume, CPC, and competition for up to 1000 keywords via DataForSEO. Paid; requires allowPaid: true. |
+| `keywords.opportunities` | dataforseo, google-search-console | Keyword ideas the site does not yet receive Search Console impressions for, scored as volume × (100 − difficulty) / 100. Paid; requires allowPaid: true. site is optional. |
+| `keywords.rank-check` | dataforseo, snapshots | Live Google organic position of a domain for a saved keyword list or explicit keywords (one paid SERP request per keyword, max 100). Requires allowPaid: true. |
+| `keywords.ranked` | dataforseo | Keywords a domain ranks for in Google organic results (DataForSEO Labs), with position, URL, and estimated traffic. Paid; requires allowPaid: true. |
+| `keywords.research` | dataforseo | Keyword ideas for seed terms from DataForSEO Labs with estimated volume, CPC, competition, difficulty, and search intent. Paid; requires allowPaid: true. |
+| `keywords.saved` | snapshots | Manage locally saved keyword lists (list, show, add, remove, delete). Lists feed keywords.rank-check and other keyword reports. No network calls. |
+| `keywords.serp` | dataforseo | Live Google organic results for one keyword (DataForSEO SERP API) with SERP features present. Paid; requires allowPaid: true. |
+| `keywords.serp-competitors` | dataforseo | Domains that most often rank across a keyword set (DataForSEO Labs SERP competitors), with average position and estimated traffic. Paid; requires allowPaid: true. |
+| `links.anchors` | dataforseo | Anchor text distribution of backlinks to a domain, with referring domains per anchor and branded / URL / generic / other classification. Paid; requires allowPaid: true. |
+| `links.gap` | dataforseo | Referring domains that link to one or more competitors but not to your domain (DataForSEO domain intersection). Paid; requires allowPaid: true. |
+| `links.lost` | dataforseo, web | Backlinks lost in a date window, grouped by the page they pointed to, with a live status probe of each target so links to now-broken pages surface as recovery candidates. Paid; requires allowPaid: true. |
+| `links.overview` | dataforseo | Backlink profile summary for a domain from the DataForSEO Backlinks API: rank, backlinks, referring domains, broken links, and monthly new vs lost backlinks and referring domains. Paid; requires allowPaid: true. |
+| `links.referring-domains` | dataforseo | Top referring domains for a domain with rank, backlink count, nofollow share, first seen, and spam score (DataForSEO Backlinks API). Paid; requires allowPaid: true. |
 
 Use `reports describe <id>` for the exact input schema. `reports run <id>
 --params '<json>'` supports every declared input. Unknown properties are rejected.
 
 ## Google data
 
-Google integrations are a preview in 0.1.0. Automated fixtures verify requests,
+Google integrations, including URL Inspection, remain a preview in 0.2.0. Automated fixtures verify requests,
 pagination, errors, and OAuth callback handling; a live Google-account smoke test
 has not been completed for this release. Verify access against your own property
 before relying on these reports.
@@ -145,6 +262,57 @@ data limitations. Do not equate Search Console clicks with Analytics sessions.
 Official API references:
 [Search Console](https://developers.google.com/webmaster-tools/v1/searchanalytics/query),
 [Analytics](https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/properties/runReport).
+
+## Third-party providers
+
+Optional reports use your own provider accounts. Keys are read from the
+environment, sent only to that provider in request headers, and never written
+into reports. `setup.check` shows which keys are present without printing them.
+
+| Variable | Provider | Reports | Cost |
+| --- | --- | --- | --- |
+| `PAGESPEED_API_KEY` | Google PageSpeed Insights | `site.performance` | Free; the keyless quota is often exhausted, so set a key |
+| `BING_WEBMASTER_API_KEY` | Bing Webmaster Tools | `bing.overview` | Free |
+| `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD` | DataForSEO | `keywords.*` (except `keywords.saved`) and `links.*` | Paid per request |
+| `INDEXNOW_KEY` | IndexNow | `site.indexnow` | Free; key file must be hosted on your site |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `PERPLEXITY_API_KEY` | AI assistants | `ai.mention-research`, `ai.prompt-observations`, `ai.search-scorecard`, `ai.geo-gaps` | Paid per request |
+
+Paid reports refuse to run unless the input includes `"allowPaid": true`, and
+they cap requests per run. DataForSEO responses report their cost in `costUsd`.
+Provider metrics such as search volume and difficulty are estimates. AI answers
+vary between runs, models, and users; treat mention rates as samples, not
+measurements of visibility. `site.server-logs` reads a local file and runs from
+the CLI; an MCP server only allows it when started with `mcp serve --allow-files`.
+
+## Browser rendering (optional)
+
+`site.render-compare` compares raw HTML with the DOM after JavaScript runs. It
+needs Playwright, which is not installed with this package:
+
+```sh
+npm install playwright && npx playwright install chromium
+```
+
+Rendering uses a fresh headless Chromium profile, blocks private network
+destinations unless `--allow-private` is set, respects robots.txt for the page,
+and caps time, requests, and pages. Without Playwright the report returns
+`RENDERER_MISSING`.
+
+## Human vs agent search queries
+
+A growing share of Search Console impressions comes from AI agents running
+prompt-like searches that rarely click. `search.agent-queries` classifies each
+query as human, agent, or uncertain with explainable signals (length, prompt
+grammar, operators, enumerations, zero-click patterns). Most Search Console
+analysis reports accept `"audience": "human"` or `"agent"` to analyze one side.
+The classifier is a heuristic; its signals are listed in every report and the
+library exports `classifyQuery` for your own use.
+
+## The one write action
+
+`site.indexnow` is a dry run by default. It sends URLs to IndexNow only with
+`"submit": true`, after verifying the key file on your site. No other report
+changes anything outside your machine.
 
 ## CSV imports
 
@@ -203,7 +371,9 @@ refuses to replace an existing `gwg-seo` skill directory.
 ## Acquisition limits and interpretation
 
 - Default crawl: 20 attempted pages, depth 3, 250 requests, and 32 MB total.
-  Maximum page count: 200; maximum depth: 10; discovery queue: 2,000 URLs.
+  Maximum page count: 500; maximum depth: 10; discovery queue: 2,000 URLs.
+  The request budget scales with the page limit. `seedSitemaps` also queues up
+  to 2,000 same-origin URLs from sitemaps declared in robots.txt (10 documents).
 - Each page is capped at 2 MB, each request including DNS at 15 seconds, and
   redirects at five. Library `NetworkOptions` can set bounded budgets.
 - Private, loopback, link-local and special-use addresses are blocked by default.
@@ -223,8 +393,10 @@ refuses to replace an existing `gwg-seo` skill directory.
   evidence exceeds that cap. Complete status applies only to the stated report
   scope, never to a claim that all SEO conditions have been checked.
 
-Browser rendering, backlink databases, keyword-volume providers, automated site
-edits, rank tracking, and scheduled monitoring are not implemented. No report
+Automated site edits and a built-in scheduler are not implemented. Rendering
+is optional (Playwright) and backlink data comes from DataForSEO. Watch reports (`site.technical-watch`,
+`index.watch`, `ai.prompt-observations`) compare against the previous saved run
+when you invoke them; schedule them with your own cron or agent. No report
 claims to simulate a search engine's index or ranking algorithm.
 
 ## Development and release

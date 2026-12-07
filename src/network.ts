@@ -64,9 +64,26 @@ export class Network {
     }
     throw new GwgError('REDIRECT_LIMIT', 'Redirect limit reached.')
   }
+  /**
+   * One request without following redirects, resolving on response headers.
+   * Used for link and redirect probes; the body is never read.
+   */
+  async hop(
+    input: string,
+    method: 'HEAD' | 'GET' = 'HEAD',
+  ): Promise<Omit<ResponseData, 'redirects'>> {
+    return this.once(
+      webUrl(input),
+      Math.max(0, this.byteLimit - this.bytes),
+      method,
+      true,
+    )
+  }
   private async once(
     url: string,
     limit: number,
+    method: 'GET' | 'HEAD' = 'GET',
+    statusOnly = false,
   ): Promise<Omit<ResponseData, 'redirects'>> {
     if (this.requests >= this.requestLimit || limit <= 0)
       throw new GwgError(
@@ -122,9 +139,9 @@ export class Network {
       const req = transport.request(
         u,
         {
-          method: 'GET',
+          method,
           headers: {
-            'User-Agent': 'GWG-SEO/0.1',
+            'User-Agent': 'GWG-SEO/0.2',
             Accept: 'text/html,application/xml,text/plain,application/json',
             'Accept-Encoding': 'identity',
           },
@@ -138,6 +155,17 @@ export class Network {
           for (const [key, value] of Object.entries(res.headers))
             if (value !== undefined)
               headers[key] = Array.isArray(value) ? value.join(', ') : value
+          if (statusOnly) {
+            finish(undefined, {
+              url,
+              status: res.statusCode ?? 0,
+              headers,
+              body: '',
+              bytes: 0,
+            })
+            res.destroy()
+            return
+          }
           if (
             headers['content-encoding'] &&
             headers['content-encoding'] !== 'identity'
