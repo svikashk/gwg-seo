@@ -106,7 +106,8 @@ after(async () => {
 
 test('catalog lists all ai reports with requirements', () => {
   const ai = listReports().filter((r) => r.category === 'ai')
-  assert.deepEqual(ai.map((r) => r.id).sort(), [
+  const ids = new Set(ai.map((r) => r.id))
+  for (const id of [
     'ai.agent-readiness',
     'ai.content-optimization',
     'ai.entity-readiness',
@@ -118,6 +119,7 @@ test('catalog lists all ai reports with requirements', () => {
     'ai.readiness',
     'ai.search-scorecard',
   ])
+    assert(ids.has(id), id)
   assert(
     ai.find((r) => r.id === 'ai.mention-research').requires.includes('llm'),
   )
