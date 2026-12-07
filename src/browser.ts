@@ -1,0 +1,166 @@
+import { lookup } from 'node:dns/promises'
+import ipaddr from 'ipaddr.js'
+import { GwgError } from './model.js'
+
+/** One page rendered by a real browser engine. */
+export type RenderedPage = {
+  /** URL requested. */
+  url: string
+  /** URL after redirects and client-side navigation. */
+  finalUrl: string
+  /** HTTP status of the main document (0 when unknown). */
+  status: number
+  /** Serialized DOM after rendering. */
+  html: string
+  /** Subresource requests refused by the address or budget guard. */
+  blockedRequests: number
+  /** Subresource requests issued by the page. */
+  requests: number
+  timeMs: number
+}
+export type RenderOptions = {
+  allowPrivate: boolean
+  timeoutMs: number
+  userAgent: string
+  /** Maximum subresource requests per page before further ones are aborted. */
+  maxRequests: number
+}
+export type Renderer = {
+  render(url: string, options: RenderOptions): Promise<RenderedPage>
+  close(): Promise<void>
+}
+export type RendererFactory = () => Promise<Renderer>
+
+export const RENDER_USER_AGENT =
+  'Mozilla/5.0 (compatible; GWG-SEO/0.2; +https://www.getwickedgrowth.com/seo) HeadlessChromium'
+
+let injected: RendererFactory | undefined
+/**
+ * Replace the browser engine (tests and embedders). Pass undefined to restore
+ * the default, which loads Playwright on demand.
+ */
+export function setRenderer(factory: RendererFactory | undefined) {
+  injected = factory
+}
+
+const hostChecks = new Map<string, Promise<boolean>>()
+/** True when every address the host resolves to is public unicast. */
+export async function isPublicHost(host: string): Promise<boolean> {
+  const bare = host.replace(/^\[|\]$/g, '')
+  let pending = hostChecks.get(bare)
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const addresses = await lookup(bare, { all: true, verbatim: true })
+        return (
+          addresses.length > 0 &&
+          addresses.every(
+            ({ address }) => ipaddr.process(address).range() === 'unicast',
+          )
+        )
+      } catch {
+        return false
+      }
+    })()
+    if (hostChecks.size > 5000) hostChecks.clear()
+    hostChecks.set(bare, pending)
+  }
+  return pending
+}
+
+/** Open the configured renderer, loading Playwright only now. */
+export async function openRenderer(): Promise<Renderer> {
+  if (injected) return injected()
+  // biome-ignore lint/suspicious/noExplicitAny: optional dependency without types
+  let pw: any
+  for (const name of ['playwright', 'playwright-core']) {
+    try {
+      pw = await import(name)
+      break
+    } catch {}
+  }
+  if (!pw?.chromium)
+    throw new GwgError(
+      'RENDERER_MISSING',
+      'Browser rendering needs Playwright. In the project where GWG SEO is installed run: npm install playwright && npx playwright install chromium',
+    )
+  // biome-ignore lint/suspicious/noExplicitAny: optional dependency without types
+  let browser: any
+  try {
+    browser = await pw.chromium.launch({ headless: true })
+  } catch {
+    throw new GwgError(
+      'RENDERER_MISSING',
+      'Playwright is installed but Chromium could not start. Run: npx playwright install chromium',
+    )
+  }
+  return {
+    async render(url, options) {
+      const started = Date.now()
+      // A fresh context per page: no cookies, storage, or cache carry over.
+      const context = await browser.newContext({
+        userAgent: options.userAgent,
+        serviceWorkers: 'block',
+        acceptDownloads: false,
+        bypassCSP: false,
+      })
+      let requests = 0,
+        blockedRequests = 0
+      try {
+        // biome-ignore lint/suspicious/noExplicitAny: Playwright route type
+        await context.route('**/*', async (route: any) => {
+          const target = route.request().url() as string
+          let parsed: URL
+          try {
+            parsed = new URL(target)
+          } catch {
+            blockedRequests++
+            return route.abort()
+          }
+          if (!['http:', 'https:'].includes(parsed.protocol))
+            return route.continue()
+          requests++
+          if (
+            requests > options.maxRequests ||
+            (!options.allowPrivate && !(await isPublicHost(parsed.hostname)))
+          ) {
+            blockedRequests++
+            return route.abort('blockedbyclient')
+          }
+          return route.continue()
+        })
+        const page = await context.newPage()
+        page.setDefaultTimeout(options.timeoutMs)
+        const response = await page.goto(url, {
+          waitUntil: 'load',
+          timeout: options.timeoutMs,
+        })
+        const left = options.timeoutMs - (Date.now() - started)
+        if (left > 500)
+          await page
+            .waitForLoadState('networkidle', { timeout: Math.min(5000, left) })
+            .catch(() => {})
+        return {
+          url,
+          finalUrl: page.url() as string,
+          status: (response?.status() as number | undefined) ?? 0,
+          html: (await page.content()) as string,
+          blockedRequests,
+          requests,
+          timeMs: Date.now() - started,
+        }
+      } catch (error) {
+        if (error instanceof GwgError) throw error
+        throw new GwgError(
+          'RENDER_FAILED',
+          'The browser could not load the page within its time limit.',
+        )
+      } finally {
+        await context.close().catch(() => {})
+      }
+    },
+    async close() {
+      await browser.close().catch(() => {})
+    },
+  }
+}
