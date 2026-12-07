@@ -76,9 +76,9 @@ function markdownVariant(pageUrl: string) {
   return u.href
 }
 
-// ---------------------------------------------------------------- agent-readiness
+// ---------------------------------------------------------------- crawlability
 const agentReadiness = define({
-  id: 'ai.agent-readiness',
+  id: 'ai.crawlability',
   category: 'ai',
   requires: ['web'],
   description:
@@ -150,7 +150,7 @@ const agentReadiness = define({
         'llms-txt-absent',
         `${home}/llms.txt`,
         'No llms.txt file was found. The file is an optional proposal, not a requirement.',
-        'Decide whether a curated llms.txt would help agents; run ai.generate-llms-txt for a draft.',
+        'Decide whether a curated llms.txt would help agents; run ai.llms-txt-draft for a draft.',
       )
     // sitemap
     let sitemapStatus = 0
@@ -283,7 +283,7 @@ const agentReadiness = define({
         : 'No markdown alternate declared and no .md variant of the homepage. Optional.',
     })
     const result = report(
-      'ai.agent-readiness',
+      'ai.crawlability',
       {
         url: start,
         checks,
@@ -311,7 +311,7 @@ const agentReadiness = define({
 const QUESTION =
   /^(what|why|how|when|where|who|which|can|does|do|is|are|should|will)\b|\?$/i
 const readiness = define({
-  id: 'ai.readiness',
+  id: 'ai.answerability',
   category: 'ai',
   requires: ['web'],
   description:
@@ -471,7 +471,7 @@ const readiness = define({
       }
     })
     const result = report(
-      'ai.readiness',
+      'ai.answerability',
       { url: start, pages: rows, failures },
       reasons,
       findings,
@@ -529,7 +529,7 @@ export function parseLlmsTxt(body: string, base: string) {
   }
 }
 const llmsAudit = define({
-  id: 'ai.llms-txt-audit',
+  id: 'ai.llms-txt-check',
   category: 'ai',
   requires: ['web'],
   description:
@@ -573,7 +573,7 @@ const llmsAudit = define({
             probe.status === 200
               ? 'The URL returned an HTML page, not a text file.'
               : `No llms.txt (HTTP ${probe.status || 'no response'}).`,
-            'Optional: publish a curated llms.txt if you want to guide agents; ai.generate-llms-txt drafts one.',
+            'Optional: publish a curated llms.txt if you want to guide agents; ai.llms-txt-draft drafts one.',
           )
           continue
         }
@@ -641,7 +641,7 @@ const llmsAudit = define({
         )
     }
     return report(
-      'ai.llms-txt-audit',
+      'ai.llms-txt-check',
       { origin: home, files, structure: parsed ?? null, linkChecks },
       reasons,
       findings,
@@ -651,7 +651,7 @@ const llmsAudit = define({
 
 // ---------------------------------------------------------------- generate llms.txt
 const generateLlms = define({
-  id: 'ai.generate-llms-txt',
+  id: 'ai.llms-txt-draft',
   category: 'ai',
   requires: ['web'],
   description:
@@ -748,7 +748,7 @@ const generateLlms = define({
       lines.push('')
     }
     const result = report(
-      'ai.generate-llms-txt',
+      'ai.llms-txt-draft',
       {
         origin: home,
         source,
@@ -775,7 +775,7 @@ const ENTITY_TYPES = [
   'Brand',
 ]
 const entityReadiness = define({
-  id: 'ai.entity-readiness',
+  id: 'ai.entity-signals',
   category: 'ai',
   requires: ['web'],
   description:
@@ -917,7 +917,7 @@ const entityReadiness = define({
         'Make contact details reachable from the homepage or footer.',
       )
     const result = report(
-      'ai.entity-readiness',
+      'ai.entity-signals',
       {
         url: start,
         aboutPage: about ?? '',
@@ -955,7 +955,7 @@ export function terms(value: string) {
   ]
 }
 const contentOptimization = define({
-  id: 'ai.content-optimization',
+  id: 'ai.query-coverage',
   category: 'ai',
   requires: ['web', 'google-search-console'],
   description:
@@ -1055,7 +1055,7 @@ const contentOptimization = define({
       'Term matching is literal after lowercasing; synonyms and inflections are not matched.',
     ]
     const result = report(
-      'ai.content-optimization',
+      'ai.query-coverage',
       {
         url: p.url,
         site: input.site,

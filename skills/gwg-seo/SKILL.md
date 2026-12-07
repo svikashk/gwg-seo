@@ -13,29 +13,29 @@ Avoid assembling shell commands with unescaped website content.
 
 Pick reports by question:
 - Site health: `page.audit`, `site.crawl` (with `seedSitemaps`), `site.link-check`,
-  `site.internal-links`, `site.redirect-trace`, `site.crawler-rules`. Explain any
-  finding code with `site.explain-issue`.
+  `site.internal-links`, `site.redirects`, `site.bot-access`. Explain any
+  finding code with `site.finding-guide`.
 - Search growth: `search.overview`, `search.quick-wins`, `search.striking-distance`,
   `search.ctr-gaps`, `search.cannibalization`, `search.decay`, then
-  `reporting.top-fixes` for a ranked action list.
-- Something changed: `search.traffic-anomaly`, `search.measure-change`,
-  `search.update-correlation`, `search.update-postmortem`, `site.crawl-diff`.
-- Indexing: `index.inspect`, `index.coverage-plan` (URL Inspection quota is small).
-- AI visibility: `ai.agent-readiness`, `ai.readiness`, `ai.llms-txt-audit`,
-  `ai.entity-readiness`, `search.ai-referrals`; prompt tests via `ai.mention-research`.
+  `reporting.action-list` for a ranked action list.
+- Something changed: `search.daily-anomalies`, `search.before-after`,
+  `search.update-impact`, `search.update-winners-losers`, `site.crawl-compare`.
+- Indexing: `index.inspect`, `index.action-plan` (URL Inspection quota is small).
+- AI visibility: `ai.crawlability`, `ai.answerability`, `ai.llms-txt-check`,
+  `ai.entity-signals`, `search.ai-referrals`; prompt tests via `ai.prompt-run`.
 - Keywords and links: `keywords.*`, `links.*` (DataForSEO), `bing.overview`,
   `keywords.ai-overview`.
 - Deeper technical: `site.schema-validate`, `site.hreflang`,
-  `site.canonical-consistency`, `site.freshness`, `site.link-suggestions`,
+  `site.canonicals`, `site.freshness`, `site.link-suggestions`,
   `site.render-compare` (needs Playwright).
-- AI crawlers in logs: `site.server-logs` with `verify`, `site.ai-bot-coverage`.
+- AI crawlers in logs: `site.access-logs` with `verify`, `site.ai-bot-fetches`.
 - Agent traffic: run `search.agent-queries` first on sites with heavy zero-click
   impressions; pass `"audience": "human"` to other search reports to analyze
   people only. Citations over time: `ai.citations`, `reporting.share-of-voice`.
 
 `site.indexnow` is the only report that writes to an outside service. Run it as a
 dry run and get the user's explicit approval before setting `submit: true`.
-Run `setup.check` first when access is unclear.
+Run `setup.status` first when access is unclear.
 
 Reports whose input has `allowPaid` call paid providers. Never set it to true
 without the user's explicit approval for that run, and state the expected scope

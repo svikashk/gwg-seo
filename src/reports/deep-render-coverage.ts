@@ -241,7 +241,7 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
         'Check the log covers enough days, that these pages are linked and allowed in robots.txt, and that they render without JavaScript.',
     })
   const result = report(
-    'site.ai-bot-coverage',
+    'site.ai-bot-fetches',
     {
       start,
       log: {

@@ -55,7 +55,7 @@ export const reports = [
     run: (input, ctx) => hreflangReport(input, ctx),
   }),
   define({
-    id: 'site.canonical-consistency',
+    id: 'site.canonicals',
     category: 'site',
     requires: ['web'],
     description:

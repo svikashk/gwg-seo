@@ -104,32 +104,32 @@ const ctx = () => ({ network: { allowPrivate: true }, store })
 test('catalog lists the technical reports with categories', () => {
   const ids = listReports().map((r) => r.id)
   for (const id of [
-    'site.audit-urls',
+    'site.url-batch',
     'site.internal-links',
     'site.link-check',
-    'site.link-recovery',
-    'site.redirect-trace',
-    'site.crawl-snapshot',
-    'site.crawl-history',
-    'site.crawl-diff',
-    'site.affected-urls',
-    'site.explain-issue',
-    'site.technical-watch',
-    'site.crawler-rules',
-    'site.server-logs',
-    'site.pseo-audit',
-    'site.performance',
+    'site.broken-url-redirects',
+    'site.redirects',
+    'site.crawl-save',
+    'site.crawl-list',
+    'site.crawl-compare',
+    'site.finding-urls',
+    'site.finding-guide',
+    'site.crawl-watch',
+    'site.bot-access',
+    'site.access-logs',
+    'site.template-audit',
+    'site.pagespeed',
     'index.inspect',
-    'index.coverage-plan',
-    'index.watch',
-    'setup.check',
+    'index.action-plan',
+    'index.changes',
+    'setup.status',
   ])
     assert.ok(ids.includes(id), id)
 })
 
-test('audit-urls inspects a list and records robots-blocked URLs as failures', async () => {
+test('site.url-batch inspects a list and records robots-blocked URLs as failures', async () => {
   const r = await runReport(
-    'site.audit-urls',
+    'site.url-batch',
     { urls: [`${base}/a`, `${base}/hidden`] },
     ctx(),
   )
@@ -168,7 +168,7 @@ test('internal-links finds orphans, depth, and generic anchors', async () => {
   assert.ok(r.findings.some((f) => f.code === 'orphan-page'))
 })
 
-test('link-recovery suggests a live page for a broken URL, including Search Console pages', async () => {
+test('site.broken-url-redirects suggests a live page for a broken URL, including Search Console pages', async () => {
   const fetch = async (url) => {
     assert.match(String(url), /searchAnalytics/)
     return new Response(
@@ -186,7 +186,7 @@ test('link-recovery suggests a live page for a broken URL, including Search Cons
     )
   }
   const r = await runReport(
-    'site.link-recovery',
+    'site.broken-url-redirects',
     {
       url: base,
       maxPages: 6,
@@ -204,7 +204,7 @@ test('link-recovery suggests a live page for a broken URL, including Search Cons
 
 test('redirect-trace detects chains, temporary hops, and loops', async () => {
   const r = await runReport(
-    'site.redirect-trace',
+    'site.redirects',
     { urls: [`${base}/r1`, `${base}/loop1`], variants: false },
     ctx(),
   )
@@ -217,25 +217,29 @@ test('redirect-trace detects chains, temporary hops, and loops', async () => {
     assert.ok(codes.includes(c), c)
 })
 
-test('snapshots: history, diff, affected-urls, and technical-watch', async () => {
+test('snapshots: history, diff, finding-urls, and crawl-watch', async () => {
   const opts = { url: `${base}/a`, maxPages: 3, maxDepth: 1 }
-  const first = await runReport('site.crawl-snapshot', opts, ctx())
+  const first = await runReport('site.crawl-save', opts, ctx())
   assert.match(first.data.savedAs, /^crawl-/)
   noindexA = true
-  const watch = await runReport('site.technical-watch', opts, ctx())
+  const watch = await runReport('site.crawl-watch', opts, ctx())
   noindexA = false
   assert.equal(watch.data.previous, first.data.savedAs)
   assert.ok(watch.findings.some((f) => f.code === 'noindex-added'))
   const history = await runReport(
-    'site.crawl-history',
+    'site.crawl-list',
     { url: `${base}/a` },
     ctx(),
   )
   assert.equal(history.data.crawls.length, 2)
-  const diff = await runReport('site.crawl-diff', { url: `${base}/a` }, ctx())
+  const diff = await runReport(
+    'site.crawl-compare',
+    { url: `${base}/a` },
+    ctx(),
+  )
   assert.ok(diff.data.changes.some((c) => c.field === 'indexable'))
   const affected = await runReport(
-    'site.affected-urls',
+    'site.finding-urls',
     { code: 'indexing-directive', snapshot: watch.data.savedAs },
     ctx(),
   )
@@ -244,13 +248,13 @@ test('snapshots: history, diff, affected-urls, and technical-watch', async () =>
     [`${base}/a`],
   )
   await assert.rejects(
-    runReport('site.crawl-diff', { url: `${base}/never` }, ctx()),
+    runReport('site.crawl-compare', { url: `${base}/never` }, ctx()),
     /Fewer than two/,
   )
 })
 
-test('explain-issue covers codes emitted by reports', async () => {
-  const all = await runReport('site.explain-issue', {}, ctx())
+test('site.finding-guide covers codes emitted by reports', async () => {
+  const all = await runReport('site.finding-guide', {}, ctx())
   const codes = all.data.issues.map((i) => i.code)
   for (const c of [
     'broken-link',
@@ -260,14 +264,14 @@ test('explain-issue covers codes emitted by reports', async () => {
   ])
     assert.ok(codes.includes(c), c)
   await assert.rejects(
-    runReport('site.explain-issue', { code: 'nope' }),
+    runReport('site.finding-guide', { code: 'nope' }),
     /Unknown finding/,
   )
 })
 
-test('crawler-rules evaluates AI and search crawlers separately', async () => {
+test('site.bot-access evaluates AI and search crawlers separately', async () => {
   const r = await runReport(
-    'site.crawler-rules',
+    'site.bot-access',
     { url: base, paths: ['/', '/a'] },
     ctx(),
   )
@@ -293,11 +297,11 @@ test('server-logs requires permission and summarizes crawler families', async ()
   )
   await writeFile(file, lines.join('\n'))
   await assert.rejects(
-    runReport('site.server-logs', { file }, ctx()),
+    runReport('site.access-logs', { file }, ctx()),
     /disabled/,
   )
   const r = await runReport(
-    'site.server-logs',
+    'site.access-logs',
     { file },
     { ...ctx(), allowFiles: true },
   )
@@ -312,9 +316,9 @@ test('server-logs requires permission and summarizes crawler families', async ()
   assert.equal(r.coverage.status, 'partial')
 })
 
-test('pseo-audit groups templates and flags near-duplicates and thin pages', async () => {
+test('site.template-audit groups templates and flags near-duplicates and thin pages', async () => {
   const r = await runReport(
-    'site.pseo-audit',
+    'site.template-audit',
     { url: base, maxPages: 15 },
     ctx(),
   )
@@ -346,7 +350,7 @@ test('performance reads PSI lab and field data through the provider client', asy
     )
   }
   const r = await runReport(
-    'site.performance',
+    'site.pagespeed',
     { urls: ['https://example.com/'], strategies: ['mobile'] },
     { fetch, env: { PAGESPEED_API_KEY: 'k' } },
   )
@@ -358,7 +362,7 @@ test('performance reads PSI lab and field data through the provider client', asy
     r.findings.some((f) => f.code === 'cwv-field' && f.severity === 'error'),
   )
   const failed = await runReport(
-    'site.performance',
+    'site.pagespeed',
     { urls: ['https://example.com/'], strategies: ['desktop'] },
     { fetch: async () => new Response('no', { status: 429 }), env: {} },
   )
@@ -422,7 +426,7 @@ test('index inspect, coverage plan, and watch', async () => {
     inspected.coverage.reasons.some((r) => r.includes('Inspected 3 of 7')),
   )
   const plan = await runReport(
-    'index.coverage-plan',
+    'index.action-plan',
     { site, sitemap: `${base}/sitemap.xml` },
     { ...ctx(), google },
   )
@@ -438,14 +442,14 @@ test('index inspect, coverage plan, and watch', async () => {
   )
   const urls = [`${base}/`, `${base}/b`]
   const w1 = await runReport(
-    'index.watch',
+    'index.changes',
     { site, urls },
     { ...ctx(), google },
   )
   assert.equal(w1.data.previous, null)
   state['/b'] = inspection('NEUTRAL', 'Excluded by noindex tag')
   const w2 = await runReport(
-    'index.watch',
+    'index.changes',
     { site, urls },
     { ...ctx(), google },
   )
@@ -457,9 +461,9 @@ test('index inspect, coverage plan, and watch', async () => {
   )
 })
 
-test('setup.check reports access and credential presence without values', async () => {
+test('setup.status reports access and credential presence without values', async () => {
   const r = await runReport(
-    'setup.check',
+    'setup.status',
     { url: base, site: `${base}/` },
     {
       ...ctx(),
@@ -478,7 +482,7 @@ test('setup.check reports access and credential presence without values', async 
   assert.equal(r.data.credentials.OPENAI_API_KEY, false)
   assert.ok(!JSON.stringify(r).includes('secret-value'))
   const bad = await runReport(
-    'setup.check',
+    'setup.status',
     { site: 'sc-domain:other.com' },
     { ...ctx(), google: { accessToken: 't', fetch: googleFake({}) }, env: {} },
   )

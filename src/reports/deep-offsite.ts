@@ -20,7 +20,7 @@ import {
   site,
 } from './shared.js'
 
-const AI_RUN_IDS = ['ai.mention-research', 'ai.prompt-observations']
+const AI_RUN_IDS = ['ai.prompt-run', 'ai.prompt-changes']
 const SCAN_LIMIT = 300
 
 function requireStore(ctx: RunContext): LocalStore {
@@ -93,7 +93,7 @@ export function weekOf(timestamp: string) {
 }
 
 const promptObservations = llmReports.find(
-  (r) => r.id === 'ai.prompt-observations',
+  (r) => r.id === 'ai.prompt-changes',
 ) as ReportDefinition
 
 const competitorInput = z.union([
@@ -121,7 +121,7 @@ const citations = define({
       .max(100)
       .optional()
       .describe(
-        'Saved ai.mention-research / ai.prompt-observations snapshots; default: all saved runs',
+        'Saved ai.prompt-run / ai.prompt-changes snapshots; default: all saved runs',
       ),
     fresh: z
       .strictObject({
@@ -137,9 +137,7 @@ const citations = define({
           .optional(),
       })
       .optional()
-      .describe(
-        'Run ai.prompt-observations first (paid, saved) and include it',
-      ),
+      .describe('Run ai.prompt-changes first (paid, saved) and include it'),
     allowPaid: z.boolean().optional(),
     property: property.optional().describe('GA4 property for referral join'),
     startDate: day.optional().describe('GA4 window start (default 28 days)'),
@@ -382,7 +380,7 @@ const citations = define({
     }
     if (!usable.length)
       reasons.push(
-        'No saved AI mention runs were found. Run ai.prompt-observations (saves automatically) or pass fresh with allowPaid: true.',
+        'No saved AI mention runs were found. Run ai.prompt-changes (saves automatically) or pass fresh with allowPaid: true.',
       )
     const result = report(
       'ai.citations',
@@ -428,7 +426,7 @@ const shareOfVoice = define({
   category: 'reporting',
   requires: ['snapshots'],
   description:
-    'Weekly share-of-voice trend per topic group, combining saved rank snapshots (search.rank-tracking, keywords.rank-check), saved AI mention runs, and optionally Search Console clicks. Uses whichever sources are saved and names the missing ones. The score formula is in the output.',
+    'Weekly share-of-voice trend per topic group, combining saved rank snapshots (search.rank-tracking, keywords.live-rank), saved AI mention runs, and optionally Search Console clicks. Uses whichever sources are saved and names the missing ones. The score formula is in the output.',
   schema: z.strictObject({
     groups: z
       .array(
@@ -483,7 +481,7 @@ const shareOfVoice = define({
     const rankRuns = await savedReports<{
       rows?: RankPoint[]
       keywords?: RankPoint[]
-    }>(store, ['search.rank-tracking', 'keywords.rank-check'])
+    }>(store, ['search.rank-tracking', 'keywords.live-rank'])
     const rankByWeek = new Map<string, Map<string, number | null>>()
     for (const r of rankRuns) {
       const w = weekOf(r.report.generatedAt)
@@ -620,7 +618,7 @@ const shareOfVoice = define({
       .map(([k]) => k)
     if (missing.length)
       reasons.push(
-        `Missing sources: ${missing.join(', ')}. Save rank results (search.rank-tracking with save, or keywords.rank-check with --save) and run ai.prompt-observations to fill them.`,
+        `Missing sources: ${missing.join(', ')}. Save rank results (search.rank-tracking with save, or keywords.live-rank with --save) and run ai.prompt-changes to fill them.`,
       )
     reasons.push(
       'Weeks with no saved snapshot have no score; gaps are not zero visibility. Components are only comparable week to week when the same keywords and prompts were measured.',

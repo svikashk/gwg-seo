@@ -197,7 +197,7 @@ test('audience filter changes results of existing Search Console reports', async
   const schema = describeReport('search.quick-wins').inputSchema
   assert.deepEqual(schema.properties.audience.enum, ['all', 'human', 'agent'])
   assert.equal(
-    describeReport('search.traffic-anomaly').inputSchema.properties.audience,
+    describeReport('search.daily-anomalies').inputSchema.properties.audience,
     undefined,
   )
 
@@ -226,7 +226,7 @@ test('audience filter changes results of existing Search Console reports', async
   // Page-level reads gain the query dimension so they can be filtered.
   requests.length = 0
   const second = await runReport(
-    'search.second-page',
+    'search.page-two',
     { site, audience: 'human', minImpressions: 1 },
     ctx,
   )
@@ -311,7 +311,7 @@ test('every deep-search finding code is explained', async () => {
     'topic-without-page',
     'topic-split',
   ]) {
-    const r = await runReport('site.explain-issue', { code }, {})
+    const r = await runReport('site.finding-guide', { code }, {})
     assert.equal(r.data.issue?.code ?? r.data.code ?? code, code)
   }
 })

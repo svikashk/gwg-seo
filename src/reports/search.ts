@@ -401,7 +401,7 @@ async function computeTopFixes(input: FixInput, ctx: RunContext, max: number) {
       action:
         'Rewrite the title and meta description to answer this query directly.',
       verify:
-        'Search the query, compare the live snippet with competitors, then measure CTR after 28 days with search.measure-change.',
+        'Search the query, compare the live snippet with competitors, then measure CTR after 28 days with search.before-after.',
     })
   }
   for (const r of ctrGaps(qp.rows, min, 0.5, 200).rows) {
@@ -427,7 +427,7 @@ async function computeTopFixes(input: FixInput, ctx: RunContext, max: number) {
       action:
         'Review the page for outdated content and compare it with pages now ranking above it.',
       verify:
-        'Run search.page-opportunities for this URL to see which queries dropped.',
+        'Run search.page-queries for this URL to see which queries dropped.',
     })
   for (const r of cannibalization(qp.rows, 0.2, min * 2, 100).rows)
     actions.push({
@@ -492,7 +492,7 @@ const definitions = [
               'page-clicks-down',
               x.key,
               `Clicks fell by ${Math.abs(x.change.clicks)} versus the previous window.`,
-              'Open the page and run search.page-opportunities to see which queries moved.',
+              'Open the page and run search.page-queries to see which queries moved.',
             ),
           ),
         o.empty,
@@ -601,7 +601,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'search.second-page',
+    id: 'search.page-two',
     category: 'search',
     requires: ['google-search-console'],
     description:
@@ -642,7 +642,7 @@ const definitions = [
             .map(shapeRow),
         }))
       return done(
-        'search.second-page',
+        'search.page-two',
         { site: input.site, window: windowMeta(w), rows },
         [
           ...pages.reasons,
@@ -652,7 +652,7 @@ const definitions = [
           .slice(0, 25)
           .map((r) =>
             finding(
-              'second-page',
+              'page-two',
               r.page,
               `Average position ${r.position} across ${r.impressions} impressions.`,
               'Compare the page with the top three results for its main query and note what they cover that it does not.',
@@ -845,7 +845,7 @@ const definitions = [
               'page-decay',
               r.page,
               `Clicks fell ${r.dropPct}% (${r.before.clicks} to ${r.after.clicks}).`,
-              'Run search.page-opportunities for this URL and check whether rankings, impressions, or CTR moved first.',
+              'Run search.page-queries for this URL and check whether rankings, impressions, or CTR moved first.',
             ),
           ),
         !c.rows.length && !b.rows.length,
@@ -928,7 +928,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'search.ranking-pages',
+    id: 'search.query-pages',
     category: 'search',
     requires: ['google-search-console'],
     description:
@@ -981,7 +981,7 @@ const definitions = [
         .sort((a, b) => b.impressions - a.impressions || cmp(a.query, b.query))
         .slice(0, input.limit ?? 100)
       return done(
-        'search.ranking-pages',
+        'search.query-pages',
         { site: input.site, window: windowMeta(w), filter, rows },
         [
           ...f.reasons,
@@ -993,7 +993,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'search.page-opportunities',
+    id: 'search.page-queries',
     category: 'search',
     requires: ['google-search-console'],
     description:
@@ -1039,7 +1039,7 @@ const definitions = [
             : []
         })
       return done(
-        'search.page-opportunities',
+        'search.page-queries',
         {
           site: input.site,
           page: input.page,
@@ -1069,7 +1069,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'search.refresh-priorities',
+    id: 'search.refresh-queue',
     category: 'search',
     requires: ['google-search-console'],
     description:
@@ -1128,7 +1128,7 @@ const definitions = [
         .sort((a, b) => b.score - a.score || cmp(a.page, b.page))
         .slice(0, input.limit ?? 50)
       return done(
-        'search.refresh-priorities',
+        'search.refresh-queue',
         {
           site: input.site,
           window: windowMeta(w),
@@ -1152,7 +1152,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'search.traffic-anomaly',
+    id: 'search.daily-anomalies',
     category: 'search',
     requires: ['google-search-console'],
     description:
@@ -1233,7 +1233,7 @@ const definitions = [
           'The window is not longer than the lookback, so no day could be scored.',
         )
       return done(
-        'search.traffic-anomaly',
+        'search.daily-anomalies',
         {
           site: input.site,
           window: windowMeta(w),
@@ -1257,7 +1257,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'search.segment-impact',
+    id: 'search.segment-trends',
     category: 'search',
     requires: ['google-search-console'],
     description:
@@ -1278,7 +1278,7 @@ const definitions = [
       const max = input.limit ?? 50
       const segs = compare(pp.rows, pc.rows, (r) => seg(r.page)).slice(0, max)
       return done(
-        'search.segment-impact',
+        'search.segment-trends',
         {
           site: input.site,
           window: windowMeta(w),
@@ -1307,7 +1307,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'search.measure-change',
+    id: 'search.before-after',
     category: 'search',
     requires: ['google-search-console'],
     description:
@@ -1363,7 +1363,7 @@ const definitions = [
           `${unseen.length} URLs had no rows in either window (no impressions, or not exact matches).`,
         )
       return done(
-        'search.measure-change',
+        'search.before-after',
         {
           site: input.site,
           changeDate: input.changeDate,
@@ -1380,7 +1380,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'search.update-correlation',
+    id: 'search.update-impact',
     category: 'search',
     requires: ['google-search-console'],
     description:
@@ -1413,7 +1413,7 @@ const definitions = [
         )
       const c = change(pre, post)
       return done(
-        'search.update-correlation',
+        'search.update-impact',
         {
           site: input.site,
           update: { date: input.updateDate, name: input.updateName ?? null },
@@ -1442,7 +1442,7 @@ const definitions = [
                 c.clicks < 0 ? 'update-loss' : 'update-gain',
                 input.site,
                 `Clicks ${c.clicks < 0 ? 'fell' : 'rose'} ${Math.abs(c.clicksPct)}% in the ${e.days} days after ${input.updateDate}.`,
-                'Run search.update-postmortem to see which pages and segments moved, then compare with the same dates last year.',
+                'Run search.update-winners-losers to see which pages and segments moved, then compare with the same dates last year.',
               ),
             ]
           : [],
@@ -1451,7 +1451,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'search.update-postmortem',
+    id: 'search.update-winners-losers',
     category: 'search',
     requires: ['google-search-console'],
     description:
@@ -1508,7 +1508,7 @@ const definitions = [
         ),
       })
       return done(
-        'search.update-postmortem',
+        'search.update-winners-losers',
         {
           site: input.site,
           updateDate: input.updateDate,
@@ -1536,7 +1536,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'search.local-demand',
+    id: 'search.local-queries',
     category: 'search',
     requires: ['google-search-console'],
     description:
@@ -1611,7 +1611,7 @@ const definitions = [
           .sort((a, b) => b.impressions - a.impressions || cmp(a.key, b.key))
       }
       return done(
-        'search.local-demand',
+        'search.local-queries',
         {
           site: input.site,
           window: windowMeta(w),
@@ -1630,7 +1630,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'search.community-intent',
+    id: 'search.forum-queries',
     category: 'search',
     requires: ['google-search-console'],
     description:
@@ -1676,7 +1676,7 @@ const definitions = [
         }
       }).filter((x) => x.queries)
       return done(
-        'search.community-intent',
+        'search.forum-queries',
         {
           site: input.site,
           window: windowMeta(w),
@@ -1703,7 +1703,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'search.ai-queries',
+    id: 'search.prompt-drafts',
     category: 'search',
     requires: ['google-search-console'],
     description:
@@ -1740,7 +1740,7 @@ const definitions = [
         }))
         .sort((a, b) => b.count - a.count || cmp(a.intent, b.intent))
       return done(
-        'search.ai-queries',
+        'search.prompt-drafts',
         { site: input.site, window: windowMeta(w), byIntent },
         [
           ...f.reasons,
@@ -1752,7 +1752,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'search.pseo-opportunities',
+    id: 'search.template-performance',
     category: 'search',
     requires: ['google-search-console'],
     description:
@@ -1806,7 +1806,7 @@ const definitions = [
         )
         .slice(0, input.limit ?? 100)
       return done(
-        'search.pseo-opportunities',
+        'search.template-performance',
         { site: input.site, window: windowMeta(w), minPages, templates: rows },
         [
           ...f.reasons,
@@ -1952,7 +1952,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'reporting.top-fixes',
+    id: 'reporting.action-list',
     category: 'reporting',
     requires: ['google-search-console'],
     description:
@@ -1961,7 +1961,7 @@ const definitions = [
     run: async (input, ctx) => {
       const t = await computeTopFixes(input, ctx, input.limit ?? 25)
       return done(
-        'reporting.top-fixes',
+        'reporting.action-list',
         {
           site: input.site,
           window: windowMeta(t.window),
@@ -1977,7 +1977,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'reporting.monthly-action-plan',
+    id: 'reporting.month-plan',
     category: 'reporting',
     requires: ['google-search-console'],
     description:
@@ -2008,12 +2008,12 @@ const definitions = [
           endDate: addDays(start, 6),
           actions,
           measure: actions.length
-            ? `About four weeks after shipping, run search.measure-change with changeDate set to the ship date for: ${targets.join(', ')}`
+            ? `About four weeks after shipping, run search.before-after with changeDate set to the ship date for: ${targets.join(', ')}`
             : null,
         }
       })
       return done(
-        'reporting.monthly-action-plan',
+        'reporting.month-plan',
         {
           site: input.site,
           month: planMonth,
@@ -2030,7 +2030,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'reporting.monthly-report',
+    id: 'reporting.month-review',
     category: 'reporting',
     requires: ['google-search-console'],
     description:
@@ -2096,7 +2096,7 @@ const definitions = [
       const pages = compare(pp.rows, pc.rows, (r) => r.page)
       const queries = compare(qp.rows, qc.rows, (r) => r.query)
       return done(
-        'reporting.monthly-report',
+        'reporting.month-review',
         {
           site: input.site,
           month: cur.startDate.slice(0, 7),
@@ -2130,7 +2130,7 @@ const definitions = [
     },
   }),
   define({
-    id: 'reporting.narrative',
+    id: 'reporting.summary',
     category: 'reporting',
     requires: ['google-search-console'],
     description:
@@ -2140,7 +2140,7 @@ const definitions = [
       const o = await computeOverview({ ...input, top: 5 }, ctx)
       const paragraphs = narrate(o.data)
       return done(
-        'reporting.narrative',
+        'reporting.summary',
         {
           site: input.site,
           window: o.data.window,
@@ -2281,16 +2281,16 @@ const AUDIENCE_REPORTS = new Set([
   'search.overview',
   'search.quick-wins',
   'search.striking-distance',
-  'search.second-page',
+  'search.page-two',
   'search.ctr-gaps',
   'search.cannibalization',
   'search.decay',
   'search.query-clusters',
-  'search.page-opportunities',
-  'search.refresh-priorities',
-  'reporting.top-fixes',
-  'reporting.monthly-report',
-  'reporting.narrative',
+  'search.page-queries',
+  'search.refresh-queue',
+  'reporting.action-list',
+  'reporting.month-review',
+  'reporting.summary',
 ])
 export const reports = definitions.map((d) =>
   AUDIENCE_REPORTS.has(d.id) ? withAudienceInput(d) : d,

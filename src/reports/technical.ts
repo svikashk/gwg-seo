@@ -74,7 +74,7 @@ async function crawlSnapshot(
     ? await saveRecord(ctx, 'crawl', record.start, record)
     : null
   const result = report(
-    'site.crawl-snapshot',
+    'site.crawl-save',
     { savedAs: id, ...summary(record) },
     id
       ? crawl.coverage.reasons
@@ -105,7 +105,7 @@ async function technicalWatch(
     ? await saveRecord(ctx, 'crawl', record.start, record)
     : null
   const result = report(
-    'site.technical-watch',
+    'site.crawl-watch',
     {
       savedAs: id,
       previous: previousId ?? null,
@@ -126,7 +126,7 @@ async function technicalWatch(
 
 export const reports = [
   define({
-    id: 'site.audit-urls',
+    id: 'site.url-batch',
     category: 'site',
     requires: ['web'],
     description:
@@ -159,7 +159,7 @@ export const reports = [
     run: linkCheck,
   }),
   define({
-    id: 'site.link-recovery',
+    id: 'site.broken-url-redirects',
     category: 'site',
     requires: ['web'],
     description:
@@ -180,7 +180,7 @@ export const reports = [
     run: linkRecovery,
   }),
   define({
-    id: 'site.redirect-trace',
+    id: 'site.redirects',
     category: 'site',
     requires: ['web'],
     description:
@@ -193,16 +193,16 @@ export const reports = [
     run: redirectTrace,
   }),
   define({
-    id: 'site.crawl-snapshot',
+    id: 'site.crawl-save',
     category: 'site',
     requires: ['web', 'snapshots'],
     description:
-      'Crawl a site and save a compact local snapshot for later comparison with site.crawl-diff.',
+      'Crawl a site and save a compact local snapshot for later comparison with site.crawl-compare.',
     schema: crawlInput,
     run: crawlSnapshot,
   }),
   define({
-    id: 'site.crawl-history',
+    id: 'site.crawl-list',
     category: 'site',
     requires: ['snapshots'],
     description: 'List saved crawl snapshots for a start URL, newest first.',
@@ -220,18 +220,16 @@ export const reports = [
       for (const id of ids)
         crawls.push({ id, ...summary(await loadCrawl(ctx, id)) })
       return report(
-        'site.crawl-history',
+        'site.crawl-list',
         { start, crawls },
         crawls.length
           ? []
-          : [
-              'No saved crawls for this start URL. Run site.crawl-snapshot first.',
-            ],
+          : ['No saved crawls for this start URL. Run site.crawl-save first.'],
       )
     },
   }),
   define({
-    id: 'site.crawl-diff',
+    id: 'site.crawl-compare',
     category: 'site',
     requires: ['snapshots'],
     description:
@@ -273,7 +271,7 @@ export const reports = [
           'At least one crawl was partial; differences may reflect coverage, not site changes.',
         )
       return report(
-        'site.crawl-diff',
+        'site.crawl-compare',
         { beforeId: before, afterId: after, ...diff },
         reasons,
         diffFindings(diff),
@@ -281,7 +279,7 @@ export const reports = [
     },
   }),
   define({
-    id: 'site.affected-urls',
+    id: 'site.finding-urls',
     category: 'site',
     requires: ['web', 'snapshots'],
     description:
@@ -329,7 +327,7 @@ export const reports = [
         .sort((a, b) => a.url.localeCompare(b.url))
       if (urls.length > 2000) reasons.push('URL list capped at 2000.')
       return report(
-        'site.affected-urls',
+        'site.finding-urls',
         {
           code: input.code,
           source,
@@ -341,7 +339,7 @@ export const reports = [
     },
   }),
   define({
-    id: 'site.explain-issue',
+    id: 'site.finding-guide',
     category: 'site',
     requires: [],
     description:
@@ -350,7 +348,7 @@ export const reports = [
     run: explainIssue,
   }),
   define({
-    id: 'site.technical-watch',
+    id: 'site.crawl-watch',
     category: 'site',
     requires: ['web', 'snapshots'],
     description:
@@ -359,7 +357,7 @@ export const reports = [
     run: technicalWatch,
   }),
   define({
-    id: 'site.crawler-rules',
+    id: 'site.bot-access',
     category: 'site',
     requires: ['web'],
     description:
@@ -371,7 +369,7 @@ export const reports = [
     run: crawlerRules,
   }),
   define({
-    id: 'site.server-logs',
+    id: 'site.access-logs',
     category: 'site',
     requires: ['local-file'],
     description:
@@ -389,7 +387,7 @@ export const reports = [
     run: serverLogs,
   }),
   define({
-    id: 'site.pseo-audit',
+    id: 'site.template-audit',
     category: 'site',
     requires: ['web'],
     description:
@@ -403,7 +401,7 @@ export const reports = [
     run: pseoAudit,
   }),
   define({
-    id: 'site.performance',
+    id: 'site.pagespeed',
     category: 'site',
     requires: ['pagespeed'],
     description:
@@ -428,7 +426,7 @@ export const reports = [
     run: indexInspect,
   }),
   define({
-    id: 'index.coverage-plan',
+    id: 'index.action-plan',
     category: 'index',
     requires: ['google-search-console'],
     description:
@@ -437,7 +435,7 @@ export const reports = [
     run: coveragePlan,
   }),
   define({
-    id: 'index.watch',
+    id: 'index.changes',
     category: 'index',
     requires: ['google-search-console', 'snapshots'],
     description:
@@ -446,7 +444,7 @@ export const reports = [
     run: indexWatch,
   }),
   define({
-    id: 'setup.check',
+    id: 'setup.status',
     category: 'site',
     requires: [],
     description:

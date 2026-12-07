@@ -50,11 +50,11 @@ export function dedupe(values: string[]) {
 }
 
 export const savedReport = define({
-  id: 'keywords.saved',
+  id: 'keywords.lists',
   category: 'keywords',
   requires: ['snapshots'],
   description:
-    'Manage locally saved keyword lists (list, show, add, remove, delete). Lists feed keywords.rank-check and other keyword reports. No network calls.',
+    'Manage locally saved keyword lists (list, show, add, remove, delete). Lists feed keywords.live-rank and other keyword reports. No network calls.',
   schema: z.strictObject({
     action: z.enum(['list', 'show', 'add', 'remove', 'delete']),
     list: listName.optional(),
@@ -74,20 +74,20 @@ export const savedReport = define({
             updatedAt: value.updatedAt,
           })
       }
-      return report('keywords.saved', { action, lists })
+      return report('keywords.lists', { action, lists })
     }
     if (!list)
       throw new GwgError('INVALID_INPUT', `Provide list for action ${action}.`)
     const id = `keywords-${list}`
     if (action === 'show')
-      return report('keywords.saved', {
+      return report('keywords.lists', {
         action,
         list: await readList(store, list),
       })
     if (action === 'delete') {
       await readList(store, list)
       await store.remove(id)
-      return report('keywords.saved', { action, deleted: list })
+      return report('keywords.lists', { action, deleted: list })
     }
     if (!keywords?.length)
       throw new GwgError(
@@ -119,7 +119,7 @@ export const savedReport = define({
     }
     await store.write(id, value)
     return report(
-      'keywords.saved',
+      'keywords.lists',
       { action, list: value, changed: Math.abs(next.length - existing.length) },
       reasons,
     )

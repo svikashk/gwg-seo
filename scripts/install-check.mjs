@@ -154,7 +154,7 @@ try {
     (await run(process.execPath, [cli, '--version'], consumer)).stdout.trim(),
     version,
   )
-  for (const bin of ['gwg-seo', 'seo'])
+  for (const bin of ['gwg-seo'])
     assert.equal(
       (
         await run('npm', ['exec', '--no', '--', bin, '--version'], consumer)

@@ -226,9 +226,9 @@ test('site.hreflang finds invalid codes, missing return links, broken targets, a
   assert.ok(r.data.pagesAnnotated >= 2)
 })
 
-test('site.canonical-consistency detects chains, loops, noindex targets, protocol mismatch', async () => {
+test('site.canonicals detects chains, loops, noindex targets, protocol mismatch', async () => {
   const r = await runReport(
-    'site.canonical-consistency',
+    'site.canonicals',
     { url: `${base}/`, maxPages: 30 },
     net,
   )
@@ -375,7 +375,7 @@ test('site.indexnow dry run verifies the key and sends nothing; submit posts onc
 })
 
 test('deep-site finding codes are all explained', async () => {
-  const r = await runReport('site.explain-issue', {}, {})
+  const r = await runReport('site.finding-guide', {}, {})
   const known = new Set(r.data.issues.map((i) => i.code))
   for (const code of [
     'canonical-loop',

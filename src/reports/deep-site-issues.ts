@@ -1,6 +1,6 @@
 import type { IssueEntry } from './shared.js'
 
-/** Finding codes emitted by deep-site reports, for site.explain-issue. */
+/** Finding codes emitted by deep-site reports, for site.finding-guide. */
 export const issues: IssueEntry[] = [
   {
     code: 'canonical-chain',

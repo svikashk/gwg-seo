@@ -178,7 +178,7 @@ const matchesDomain = (host: string, target: string) =>
 
 const dataForSeoReports: ReportDefinition[] = [
   define({
-    id: 'keywords.research',
+    id: 'keywords.ideas',
     category: 'keywords',
     requires: ['dataforseo'],
     description:
@@ -196,7 +196,7 @@ const dataForSeoReports: ReportDefinition[] = [
       if (rows.length >= limit)
         reasons.push(`Row limit ${limit} reached; more ideas may exist.`)
       return report(
-        'keywords.research',
+        'keywords.ideas',
         {
           seeds: dedupe(input.seeds),
           ...paidMeta(cost, input),
@@ -207,7 +207,7 @@ const dataForSeoReports: ReportDefinition[] = [
     },
   }),
   define({
-    id: 'keywords.metrics',
+    id: 'keywords.volume',
     category: 'keywords',
     requires: ['dataforseo'],
     description:
@@ -263,14 +263,14 @@ const dataForSeoReports: ReportDefinition[] = [
           `${missing.length} keywords returned no data (not the same as zero searches).`,
         )
       return report(
-        'keywords.metrics',
+        'keywords.volume',
         { ...paidMeta(cost, input), keywords: rows, missing },
         reasons,
       )
     },
   }),
   define({
-    id: 'keywords.opportunities',
+    id: 'keywords.new-targets',
     category: 'keywords',
     requires: ['dataforseo', 'google-search-console'],
     description:
@@ -340,7 +340,7 @@ const dataForSeoReports: ReportDefinition[] = [
         }))
         .sort((a, b) => b.score - a.score || a.keyword.localeCompare(b.keyword))
       return report(
-        'keywords.opportunities',
+        'keywords.new-targets',
         {
           seeds: dedupe(input.seeds),
           site: input.site ?? null,
@@ -361,7 +361,7 @@ const dataForSeoReports: ReportDefinition[] = [
     },
   }),
   define({
-    id: 'keywords.ranked',
+    id: 'keywords.domain-rankings',
     category: 'keywords',
     requires: ['dataforseo'],
     description:
@@ -402,7 +402,7 @@ const dataForSeoReports: ReportDefinition[] = [
       if (total !== null && total > rows.length)
         reasons.push(`Returned ${rows.length} of ${total} ranked keywords.`)
       return report(
-        'keywords.ranked',
+        'keywords.domain-rankings',
         {
           domain: target,
           ...paidMeta(cost, input),
@@ -414,7 +414,7 @@ const dataForSeoReports: ReportDefinition[] = [
     },
   }),
   define({
-    id: 'keywords.competitor-gap',
+    id: 'keywords.competitor-only',
     category: 'keywords',
     requires: ['dataforseo'],
     description:
@@ -490,7 +490,7 @@ const dataForSeoReports: ReportDefinition[] = [
             a.keyword.localeCompare(b.keyword),
         )
       return report(
-        'keywords.competitor-gap',
+        'keywords.competitor-only',
         {
           domain: target,
           competitors,
@@ -506,7 +506,7 @@ const dataForSeoReports: ReportDefinition[] = [
     },
   }),
   define({
-    id: 'keywords.domain-overview',
+    id: 'keywords.domain-summary',
     category: 'keywords',
     requires: ['dataforseo'],
     description:
@@ -566,7 +566,7 @@ const dataForSeoReports: ReportDefinition[] = [
         )
         .slice(0, limit)
       const result = report(
-        'keywords.domain-overview',
+        'keywords.domain-summary',
         {
           domain: target,
           ...paidMeta(sumCost(overview.cost, rivals.cost), input),
@@ -624,7 +624,7 @@ const dataForSeoReports: ReportDefinition[] = [
     },
   }),
   define({
-    id: 'keywords.serp-competitors',
+    id: 'keywords.serp-domains',
     category: 'keywords',
     requires: ['dataforseo'],
     description:
@@ -660,7 +660,7 @@ const dataForSeoReports: ReportDefinition[] = [
             a.domain.localeCompare(b.domain),
         )
       return report(
-        'keywords.serp-competitors',
+        'keywords.serp-domains',
         { keywords, ...paidMeta(cost, input), domains },
         [
           ESTIMATE,
@@ -670,14 +670,14 @@ const dataForSeoReports: ReportDefinition[] = [
     },
   }),
   define({
-    id: 'keywords.rank-check',
+    id: 'keywords.live-rank',
     category: 'keywords',
     requires: ['dataforseo', 'snapshots'],
     description:
       'Live Google organic position of a domain for a saved keyword list or explicit keywords (one paid SERP request per keyword, max 100). Requires allowPaid: true.',
     schema: z.strictObject({
       domain,
-      list: listName.optional().describe('Saved list from keywords.saved'),
+      list: listName.optional().describe('Saved list from keywords.lists'),
       keywords: z.array(seoKeyword).min(1).max(100).optional(),
       depth: z.number().int().min(10).max(100).optional(),
       ...market,
@@ -736,7 +736,7 @@ const dataForSeoReports: ReportDefinition[] = [
         }))
       const ranked = rows.filter((r) => r.position !== null)
       return report(
-        'keywords.rank-check',
+        'keywords.live-rank',
         {
           domain: target,
           list: input.keywords ? null : (input.list ?? null),
