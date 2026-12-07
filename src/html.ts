@@ -14,14 +14,21 @@ export type Page = {
   links: { url: string; text: string; nofollow: boolean }[]
   hreflang: { language: string; url: string }[]
   images: { total: number; missingAlt: number }
+  /** Absolute image URLs from img src (first 200). */
+  imageSources: string[]
   structuredData: { types: string[]; invalidBlocks: number; blocks: number }
   wordCount: number
   bytes: number
   redirects: ResponseData['redirects']
   truncated: string[]
   findings: Finding[]
+  /** Visible body text; present only when requested with keepText. */
+  text?: string
 }
-export function inspectHtml(response: ResponseData): Page {
+export function inspectHtml(
+  response: ResponseData,
+  options: { keepText?: boolean } = {},
+): Page {
   const { document } = parseHTML(response.body)
   const text = (value: string | null | undefined, max = 500) =>
     (value ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
@@ -101,6 +108,13 @@ export function inspectHtml(response: ResponseData): Page {
     }
   }
   const images = document.querySelectorAll('img')
+  const imageSources = [
+    ...new Set(
+      Array.from(images)
+        .map((i) => absolute(i.getAttribute('src')))
+        .filter((x): x is string => !!x),
+    ),
+  ].slice(0, 200)
   const headings = collect('h1', 25).map((a) => text(a.textContent, 200))
   for (const el of document.querySelectorAll('script,style,noscript'))
     el.remove()
@@ -123,6 +137,7 @@ export function inspectHtml(response: ResponseData): Page {
       missingAlt: Array.from(images).filter((i) => !i.hasAttribute('alt'))
         .length,
     },
+    imageSources,
     structuredData: {
       ...structuredData,
       types: [...new Set(structuredData.types)].sort(),
@@ -132,6 +147,7 @@ export function inspectHtml(response: ResponseData): Page {
     redirects: response.redirects,
     truncated,
     findings: [],
+    ...(options.keepText ? { text: body } : {}),
   }
   const add = (
     code: string,

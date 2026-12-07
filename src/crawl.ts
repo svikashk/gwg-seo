@@ -15,6 +15,8 @@ export type CrawlOptions = NetworkOptions & {
   maxPages?: number
   maxDepth?: number
   seedSitemaps?: boolean
+  /** Keep visible page text on each Page (programmatic use only). */
+  keepText?: boolean
 }
 export class CrawlSession {
   readonly network: Network
@@ -67,7 +69,11 @@ export class CrawlSession {
     await pause(Math.max(0, (this.nextRequestAt.get(origin) ?? 0) - Date.now()))
     this.nextRequestAt.set(origin, Date.now() + delay)
   }
-  async page(url: string, origin: string) {
+  async page(
+    url: string,
+    origin: string,
+    options: { keepText?: boolean } = {},
+  ) {
     await this.beforePage(url)
     const response = await this.network.get(url, 2_000_000, async (target) => {
       if (new URL(target).origin !== origin) return false
@@ -86,7 +92,7 @@ export class CrawlSession {
       )
     )
       throw new GwgError('NOT_HTML', 'Response was not served as HTML.')
-    return inspectHtml(response)
+    return inspectHtml(response, options)
   }
 }
 export async function auditPage(options: CrawlOptions) {
@@ -101,6 +107,10 @@ export async function auditPage(options: CrawlOptions) {
   )
 }
 export async function crawlSite(options: CrawlOptions) {
+  return (await crawlCore(options)).result
+}
+/** Crawl and also return the sitemap URLs used as seeds (for orphan checks). */
+export async function crawlCore(options: CrawlOptions) {
   const start = webUrl(options.url),
     origin = new URL(start).origin
   const maxPages = integer(options.maxPages, 20, 500, 'maxPages')
@@ -139,7 +149,9 @@ export async function crawlSite(options: CrawlOptions) {
     if (completed.has(item.url)) continue
     attempted++
     try {
-      const page = await session.page(item.url, origin)
+      const page = await session.page(item.url, origin, {
+        keepText: options.keepText,
+      })
       completed.add(item.url)
       if (completed.has(page.url) && item.url !== page.url) continue
       completed.add(page.url)
@@ -217,7 +229,7 @@ export async function crawlSite(options: CrawlOptions) {
     findings,
   )
   if (!pages.length) result.coverage.status = 'unavailable'
-  return result
+  return { result, sitemapUrls: sitemapSeeds.urls, session }
 }
 export async function inspectRobots(options: CrawlOptions) {
   const url = webUrl(options.url)
