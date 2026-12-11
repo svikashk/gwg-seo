@@ -13,10 +13,11 @@ For a monthly review, compare two Search Console Pages exports in the
 
 ## Install
 
-Install in the project where you want to use the CLI, library, or MCP server:
+Install the latest published npm release in the project where you want to use the CLI, library, or MCP server. Check the installed version before following a version-specific example. The [installation guide](https://www.getwickedgrowth.com/seo/installation/) covers the published 0.2.0 release.
 
 ```sh
-npm install @getwickedgrowth/seo@0.3.0
+npm install @getwickedgrowth/seo@latest
+npx --no-install gwg-seo --version
 npx --no-install gwg-seo --help
 npx --no-install gwg-seo audit https://www.example.com/
 ```
@@ -25,14 +26,14 @@ For an MCP client, run `npx --no-install gwg-seo mcp config` from that project.
 It prints the configuration for this installed copy. The package is local stdio
 MCP, not a hosted URL. See the MCP section below for tools and agent setup.
 
-For a global terminal command, use `npm install --global @getwickedgrowth/seo@0.3.0`.
+For a global terminal command, use `npm install --global @getwickedgrowth/seo@latest`.
 The package supplies one command, `gwg-seo`. If another package owns that name,
 use the project-local installation. Do not force an overwrite. Nothing in the
 package automatically edits your agent configuration or installs a global link.
 
 ## Build from source
 
-From this repository:
+For the 0.3.0 source version described below, build from this repository:
 
 ```sh
 npm ci
