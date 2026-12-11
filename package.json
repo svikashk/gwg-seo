@@ -67,5 +67,14 @@
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
-  }
+  },
+  "homepage": "https://www.getwickedgrowth.com/seo/",
+  "keywords": [
+    "seo",
+    "technical-seo",
+    "seo-audit",
+    "google-search-console",
+    "mcp-server",
+    "cli"
+  ]
 }
