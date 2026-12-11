@@ -4,7 +4,9 @@ Public releases are published manually from a verified archive. There is no
 publishing workflow. Preparing an archive does not make it public.
 
 The owner approved the initial 0.1.0 public release on 2026-11-16 and the
-0.2.0 release (92 reports, clean-room rewrite) on 2026-12-07. In 0.2.0, Google,
+0.2.0 release (92 reports, clean-room rewrite) on 2026-12-07. The owner approved the
+0.3.0 release (anonymous, opt-out usage counts from the command; see PRIVACY.md)
+on 2026-12-11. In 0.2.0, Google,
 Bing, DataForSEO, IndexNow submission, and AI-provider integrations are verified
 against fixtures only; live-account smoke tests are still pending. Google
 integrations are explicitly marked as a preview without live-account validation.

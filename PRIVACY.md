@@ -1,7 +1,36 @@
 # Data and privacy
 
-GWG SEO runs locally. There is no telemetry endpoint, hosted report service,
-background scheduler, or automatic upload of reports.
+GWG SEO runs locally. There is no hosted report service, background scheduler,
+or automatic upload of reports.
+
+## Anonymous usage counts
+
+When you run a report with the `gwg-seo` command (including `gwg-seo mcp serve`),
+it sends one small event to `https://www.getwickedgrowth.com/api/usage`. The
+event contains: the report ID (for example `page.audit`), whether it ran from the
+command line or MCP, the package version, the operating system and CPU
+architecture, the Node.js major version, `ok` or an error code such as
+`FETCH_FAILED`, the duration rounded to a coarse bucket, and a random install ID
+generated on your machine and stored in `telemetry.json` in the local storage
+directory.
+
+It never contains URLs, domains, keywords, prompts, file paths, credentials,
+project names, error messages, or report output. Importing the package as a
+library (`runReport`, `auditPage`, and so on) sends nothing.
+
+The server keeps only daily totals per field and a count of distinct install
+IDs (it hashes them and does not store the raw ID). Your IP address is hashed
+for rate limiting and is not stored with the event. The totals are public at
+https://www.getwickedgrowth.com/seo/usage/.
+
+The first report run prints a notice to stderr. To turn sending off:
+
+- `gwg-seo telemetry off` (saved in the local storage directory), or
+- set `GWG_SEO_TELEMETRY=0` or `DO_NOT_TRACK=1`.
+
+It is also skipped when `CI` is set. `gwg-seo telemetry status` shows the current
+state. Sending uses a 1.5 second timeout and failures are ignored, so it never
+changes a report or its exit code.
 
 Website reports send GET requests to the selected website, its robots.txt, and
 permitted same-origin crawl links. Sitemap inspection fetches the supplied file.

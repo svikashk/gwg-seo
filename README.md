@@ -16,7 +16,7 @@ For a monthly review, compare two Search Console Pages exports in the
 Install in the project where you want to use the CLI, library, or MCP server:
 
 ```sh
-npm install @getwickedgrowth/seo@0.2.0
+npm install @getwickedgrowth/seo@0.3.0
 npx --no-install gwg-seo --help
 npx --no-install gwg-seo audit https://www.example.com/
 ```
@@ -25,7 +25,7 @@ For an MCP client, run `npx --no-install gwg-seo mcp config` from that project.
 It prints the configuration for this installed copy. The package is local stdio
 MCP, not a hosted URL. See the MCP section below for tools and agent setup.
 
-For a global terminal command, use `npm install --global @getwickedgrowth/seo@0.2.0`.
+For a global terminal command, use `npm install --global @getwickedgrowth/seo@0.3.0`.
 The package supplies one command, `gwg-seo`. If another package owns that name,
 use the project-local installation. Do not force an overwrite. Nothing in the
 package automatically edits your agent configuration or installs a global link.
@@ -44,7 +44,7 @@ npm pack
 Install the resulting archive in another project:
 
 ```sh
-npm install /absolute/path/to/getwickedgrowth-seo-0.2.0.tgz
+npm install /absolute/path/to/getwickedgrowth-seo-0.3.0.tgz
 npx --no-install gwg-seo --help
 npx --no-install gwg-seo audit https://www.example.com/
 ```
@@ -220,7 +220,7 @@ Use `reports describe <id>` for the exact input schema. `reports run <id>
 
 ## Google data
 
-Google integrations, including URL Inspection, remain a preview in 0.2.0. Automated fixtures verify requests,
+Google integrations, including URL Inspection, remain a preview in 0.3.0. Automated fixtures verify requests,
 pagination, errors, and OAuth callback handling; a live Google-account smoke test
 has not been completed for this release. Verify access against your own property
 before relying on these reports.
@@ -372,6 +372,19 @@ the `command` and `args` values. Regenerate the entry if you move the installati
 The server runs one report at a time and rejects overlapping calls as busy. The
 packaged skill explains evidence interpretation and tool use. Its installer
 refuses to replace an existing `gwg-seo` skill directory.
+
+## Anonymous usage counts
+
+Each report run from the `gwg-seo` command (including `mcp serve`) sends one
+anonymous event: report ID, cli or mcp, version, OS, CPU architecture, Node.js
+major version, outcome or error code, a rounded duration, and a random install
+ID. It never sends URLs, domains, keywords, prompts, file paths, credentials, or
+report output. The library API sends nothing. Totals are public at
+https://www.getwickedgrowth.com/seo/usage/.
+
+Turn it off with `gwg-seo telemetry off`, `GWG_SEO_TELEMETRY=0`, or
+`DO_NOT_TRACK=1`. It is skipped when `CI` is set. Details are in
+[PRIVACY.md](PRIVACY.md).
 
 ## Acquisition limits and interpretation
 

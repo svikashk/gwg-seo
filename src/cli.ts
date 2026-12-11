@@ -10,6 +10,7 @@ import { encoded, failure, GwgError, type Report } from './model.js'
 import { describeReport, listReports, runReport } from './registry.js'
 import { renderReport } from './render.js'
 import { compareReports, LocalStore } from './store.js'
+import { recordRun, setTelemetry, telemetryStatus } from './telemetry.js'
 
 const help = `GWG SEO: local website audits and search reports
 
@@ -28,6 +29,7 @@ const help = `GWG SEO: local website audits and search reports
   gwg-seo mcp config|serve              MCP stdio integration
   gwg-seo skill install --to <directory>
   gwg-seo doctor                       Inspect local setup without a network call
+  gwg-seo telemetry status|on|off      Anonymous usage counts (on by default)
 
 Report options:
   --project <name>  --params <json>  --url <url>
@@ -42,6 +44,9 @@ Report options:
 Reports are JSON by default. Errors are JSON on stderr with a nonzero exit.
 --save stores a local snapshot. Output files are created without overwriting.
 Google calls need configured credentials. Website audits need none.
+Report runs send anonymous usage counts (report ID, version, OS, outcome),
+never URLs, keywords, or output. Disable: gwg-seo telemetry off,
+GWG_SEO_TELEMETRY=0, or DO_NOT_TRACK=1.
 `
 async function main() {
   const { values: flags, positionals: args } = parseArgs({
@@ -160,15 +165,36 @@ async function main() {
       if (flags[cli] !== undefined) supplied[key] = Number(flags[cli])
     for (const [key, value] of Object.entries(supplied))
       if (value !== undefined) params[key] = value
-    await emit(
-      await runReport(id, params, {
+    const started = performance.now()
+    let result: Report
+    try {
+      result = await runReport(id, params, {
         network: { allowPrivate: flags['allow-private'] },
         google: { store },
         store,
         allowFiles: true,
-      }),
-      true,
-    )
+      })
+    } catch (error) {
+      await usage(id, false, started, error)
+      throw error
+    }
+    await emit(result, true)
+    await usage(id, true, started)
+  }
+  async function usage(
+    id: string,
+    ok: boolean,
+    started: number,
+    error?: unknown,
+  ) {
+    await recordRun(store, {
+      report: id,
+      surface: 'cli',
+      version: await packageVersion(),
+      ok,
+      error,
+      ms: performance.now() - started,
+    })
   }
   if (command === 'audit' || command === 'crawl') {
     if (args.length > 2) exact(2)
@@ -347,12 +373,24 @@ async function main() {
       return
     }
     if (action === 'serve') {
-      await serveMcp({
-        network: { allowPrivate: flags['allow-private'] },
-        google: { store },
-        store,
-        allowFiles: flags['allow-files'] === true,
-      })
+      const version = await packageVersion()
+      await serveMcp(
+        {
+          network: { allowPrivate: flags['allow-private'] },
+          google: { store },
+          store,
+          allowFiles: flags['allow-files'] === true,
+        },
+        {
+          onRun: (run) =>
+            void recordRun(
+              store,
+              { ...run, surface: 'mcp', version },
+              // stdout carries the MCP protocol; the notice goes to stderr.
+              { stderr: (text) => process.stderr.write(text) },
+            ),
+        },
+      )
       return
     }
   }
@@ -364,6 +402,17 @@ async function main() {
       ),
     )
     return
+  }
+  if (command === 'telemetry') {
+    exact(2)
+    if (action === 'status') {
+      await emit(await telemetryStatus(store))
+      return
+    }
+    if (action === 'on' || action === 'off') {
+      await emit(await setTelemetry(store, action === 'on'))
+      return
+    }
   }
   if (command === 'doctor') {
     exact(1)
@@ -382,6 +431,7 @@ async function main() {
         serviceAccountFile: !!process.env.GOOGLE_APPLICATION_CREDENTIALS,
       },
       network: 'Not contacted',
+      telemetry: await telemetryStatus(store),
       mcp: mcpConfig(),
     })
     return

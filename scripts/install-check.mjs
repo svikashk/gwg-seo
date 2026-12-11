@@ -30,6 +30,7 @@ const env = {
   GWG_SEO_HOME: join(temp, 'data'),
   GWG_GOOGLE_ACCESS_TOKEN: '',
   GOOGLE_APPLICATION_CREDENTIALS: '',
+  GWG_SEO_TELEMETRY: '0',
 }
 const run = (command, args, cwd = root) =>
   exec(command, args, { cwd, env, maxBuffer: 4_000_000, timeout: 180000 })

@@ -10,7 +10,20 @@ import {
   runReport,
 } from './registry.js'
 
-export function createMcpServer(context: RunContext = {}) {
+export type McpRun = {
+  report: string
+  ok: boolean
+  error?: unknown
+  ms: number
+}
+export type McpOptions = {
+  /** Called after each seo_run. The CLI uses it for usage counts. */
+  onRun?: (run: McpRun) => void
+}
+export function createMcpServer(
+  context: RunContext = {},
+  options: McpOptions = {},
+) {
   const server = new McpServer({
     name: 'gwg-seo',
     version: createRequire(import.meta.url)('../package.json').version,
@@ -81,16 +94,23 @@ export function createMcpServer(context: RunContext = {}) {
           ],
         }
       active = true
+      const started = performance.now()
+      const done = (ok: boolean, error?: unknown) => {
+        try {
+          options.onRun?.({
+            report: id,
+            ok,
+            error,
+            ms: performance.now() - started,
+          })
+        } catch {}
+      }
       try {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: encoded(await runReport(id, params, context)),
-            },
-          ],
-        }
+        const text = encoded(await runReport(id, params, context))
+        done(true)
+        return { content: [{ type: 'text', text }] }
       } catch (error) {
+        done(false, error)
         return {
           isError: true,
           content: [{ type: 'text', text: encoded({ error: failure(error) }) }],
@@ -102,8 +122,11 @@ export function createMcpServer(context: RunContext = {}) {
   )
   return server
 }
-export async function serveMcp(context: RunContext = {}) {
-  const server = createMcpServer(context)
+export async function serveMcp(
+  context: RunContext = {},
+  options: McpOptions = {},
+) {
+  const server = createMcpServer(context, options)
   await server.connect(new StdioServerTransport())
   return server
 }

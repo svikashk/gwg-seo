@@ -6,7 +6,9 @@ MCP server from one npm package. Agents get one small skill for choosing and
 interpreting reports.
 
 Runs belong to the user: settings, Google credentials, snapshots, and imported
-files stay on their machine. There is no mandatory hosted service or telemetry.
+files stay on their machine. There is no mandatory hosted service. The command sends anonymous usage
+counts (which report ran, version, OS, outcome) that are easy to turn off and
+never include URLs, keywords, or report output. The library sends none.
 Provider requests are explicit and paid services require their own credentials.
 
 Explain observations and their limitations. Missing data is not zero; a
