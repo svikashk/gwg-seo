@@ -22,7 +22,9 @@ Pick reports by question:
   `search.update-impact`, `search.update-winners-losers`, `site.crawl-compare`.
 - Indexing: `index.inspect`, `index.action-plan` (URL Inspection quota is small).
 - AI visibility: `ai.crawlability`, `ai.answerability`, `ai.llms-txt-check`,
-  `ai.entity-signals`, `search.ai-referrals`; prompt tests via `ai.prompt-run`.
+  `ai.entity-signals`, `search.ai-referrals`, `search.ai-features` (AI Overviews
+  and AI Mode clicks and impressions per page from Search Console); prompt tests
+  via `ai.prompt-run`.
 - Keywords and links: `keywords.*`, `links.*` (DataForSEO), `bing.overview`,
   `keywords.ai-overview`.
 - Deeper technical: `site.schema-validate`, `site.hreflang`,

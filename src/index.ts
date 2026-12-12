@@ -1,6 +1,7 @@
 export type { CrawlOptions } from './crawl.js'
 export { auditPage, crawlSite, inspectRobots, inspectSitemap } from './crawl.js'
 export type {
+  AiSearchRow,
   AnalyticsOptions,
   GoogleContext,
   SearchOptions,
@@ -9,9 +10,11 @@ export type {
 export {
   analytics,
   dateRange,
+  GENERATIVE_AI_START,
   googleSites,
   loginGoogle,
   searchConsole,
+  searchConsoleAi,
   searchOpportunities,
 } from './google.js'
 export type { Page } from './html.js'
