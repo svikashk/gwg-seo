@@ -88,7 +88,7 @@ is not proof of a fix when the set of acquired pages changed.
 
 ## Implemented reports
 
-92 reports in six groups. `Needs` lists what a report uses: `web` (public
+93 reports in six groups. `Needs` lists what a report uses: `web` (public
 HTTP fetches, no key), `google-search-console` / `google-analytics` (your Google
 identity), `bing-webmaster`, `dataforseo`, `llm` and `pagespeed` (your own provider
 keys), `snapshots` (local storage) and `local-file` (operator-approved file reads).
@@ -179,7 +179,7 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `reporting.share-of-voice` | snapshots | Weekly share-of-voice trend per topic group, combining saved rank snapshots (search.rank-tracking, keywords.live-rank), saved AI mention runs, and optionally Search Console clicks. Uses whichever sources are saved and names the missing ones. The score formula is in the output. |
 | `reporting.action-list` | google-search-console | One ranked action list combining quick wins, CTR gaps, decaying pages, and cannibalization, each with its evidence and a verification step. Optional audience filter separates human from AI-agent queries. |
 
-### AI visibility (11)
+### AI visibility (12)
 
 | ID | Needs | What it does |
 | --- | --- | --- |
@@ -192,6 +192,7 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `ai.llms-txt-check` | web | Fetch /llms.txt and /llms-full.txt, check the proposed structure (H1 title, blockquote summary, H2 sections of markdown link lists), and verify the HTTP status of up to N linked URLs. llms.txt is optional; absence is an observation. |
 | `ai.prompt-run` | llm | Ask OpenAI, Anthropic, and/or Perplexity a set of prompts (supplied, or generated from a category and competitors) and record whether the brand, its domain, and each competitor are mentioned or cited. Paid calls on your keys; requires allowPaid: true. Max 25 prompts. |
 | `ai.prompt-changes` | llm, snapshots | Run (or load) an ai.prompt-run prompt set, save it as a local snapshot, and compare it with the previous saved run of the same prompt set: gained and lost brand mentions, brand citations, and competitor mentions. |
+| `search.ai-features` | google-search-console | Clicks, impressions and CTR from Google AI Overviews and AI Mode (combined) per page, from Search Console's generative AI data: which pages earn AI clicks, which are shown in AI answers but rarely clicked, and which are declining, with each page's AI share of its Search impressions. Data from May 18, 2026; no query breakdown or position. |
 | `ai.answerability` | web | Assess whether up to 5 pages are easy to quote as answers: question-style headings with direct answers, lists and tables, FAQ/HowTo schema, author and dates, outbound citations, and entity schema. |
 | `ai.visibility-score` | llm, snapshots | Share-of-voice scorecard from an ai.prompt-run run (new or saved): mention rate, citation rate, and average mention position per provider for the brand and each competitor. |
 

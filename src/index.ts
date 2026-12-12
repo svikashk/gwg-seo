@@ -1,6 +1,7 @@
 export type { CrawlOptions } from './crawl.js'
 export { auditPage, crawlSite, inspectRobots, inspectSitemap } from './crawl.js'
 export type {
+  AiSearchRow,
   AnalyticsOptions,
   GoogleContext,
   SearchOptions,
@@ -9,9 +10,11 @@ export type {
 export {
   analytics,
   dateRange,
+  GENERATIVE_AI_START,
   googleSites,
   loginGoogle,
   searchConsole,
+  searchConsoleAi,
   searchOpportunities,
 } from './google.js'
 export type { Page } from './html.js'
@@ -26,5 +29,7 @@ export type { ReportId, RunContext } from './registry.js'
 export { describeReport, listReports, runReport } from './registry.js'
 export { renderReport } from './render.js'
 export { classifyQuery } from './reports/deep-search-classify.js'
+export type { AiFeaturesInput } from './reports/search-ai-analysis.js'
+export { analyzeAiFeatures } from './reports/search-ai-analysis.js'
 export type { Project } from './store.js'
 export { compareReports, LocalStore } from './store.js'

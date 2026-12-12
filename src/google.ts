@@ -408,6 +408,109 @@ export async function searchConsole(
     reasons,
   )
 }
+/** Earliest date Search Console serves generative AI feature data (Google, Dec 2026). */
+export const GENERATIVE_AI_START = '2026-05-18'
+export type AiSearchRow = {
+  keys: string[]
+  clicks: number
+  impressions: number
+  ctr: number
+}
+/**
+ * Search Analytics rows for generative AI features only (AI Overviews and AI
+ * Mode combined, or Discover's AI features), via `scope: "generativeAi"`.
+ * Google returns clicks, impressions and CTR for page, date, country and
+ * device; no query dimension and no average position.
+ */
+export async function searchConsoleAi(
+  options: {
+    site: string
+    startDate: string
+    endDate: string
+    dimensions: ('page' | 'date' | 'country' | 'device')[]
+    maxRows?: number
+    searchType?: 'web' | 'discover'
+  },
+  context: GoogleContext = {},
+) {
+  dateRange(options.startDate, options.endDate)
+  if (
+    !options.site.startsWith('sc-domain:') &&
+    !/^https?:\/\//.test(options.site)
+  )
+    throw new GwgError(
+      'INVALID_PROPERTY',
+      'Use a Search Console URL-prefix property or sc-domain:example.com.',
+    )
+  const dims = options.dimensions
+  if (
+    dims.length < 1 ||
+    dims.length > 4 ||
+    new Set(dims).size !== dims.length ||
+    dims.some((d) => !['page', 'date', 'country', 'device'].includes(d))
+  )
+    throw new GwgError(
+      'INVALID_DIMENSIONS',
+      'Generative AI data supports page, date, country, or device dimensions (no query).',
+    )
+  const maxRows = integer(options.maxRows, 1000, 10000, 'maxRows')
+  const rows: AiSearchRow[] = []
+  let requests = 0
+  while (rows.length < maxRows) {
+    const requested = Math.min(1000, maxRows - rows.length)
+    const data = await googleJson(
+      `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(options.site)}/searchAnalytics/query`,
+      {
+        startDate: options.startDate,
+        endDate: options.endDate,
+        dimensions: dims,
+        type: options.searchType ?? 'web',
+        scope: 'generativeAi',
+        dataState: 'final',
+        rowLimit: requested,
+        startRow: rows.length,
+      },
+      context,
+    )
+    requests++
+    if (data.rows !== undefined && !Array.isArray(data.rows))
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Search Console rows were not an array.',
+      )
+    const page = (data.rows ?? []) as unknown[]
+    if (page.length > requested)
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Google returned more rows than requested.',
+      )
+    for (const row of page) {
+      const r = row as AiSearchRow
+      if (
+        !r ||
+        !Array.isArray(r.keys) ||
+        r.keys.length !== dims.length ||
+        r.keys.some((k) => typeof k !== 'string' || k.length > 4096) ||
+        ![r.clicks, r.impressions, r.ctr].every(
+          (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0,
+        )
+      )
+        throw new GwgError(
+          'GOOGLE_RESPONSE',
+          'Search Console returned a malformed generative AI row.',
+        )
+      rows.push({
+        keys: r.keys,
+        clicks: r.clicks,
+        impressions: r.impressions,
+        ctr: r.ctr,
+      })
+    }
+    if (page.length < requested) break
+  }
+  return { rows, requests, truncated: rows.length === maxRows }
+}
+
 export async function googleSites(context: GoogleContext = {}) {
   const data = await googleJson(
     'https://www.googleapis.com/webmasters/v3/sites',
