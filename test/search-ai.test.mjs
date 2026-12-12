@@ -179,3 +179,39 @@ test('searchConsoleAi rejects query dimensions and malformed rows', async () => 
     /malformed generative AI row/,
   )
 })
+
+test('analyzeAiFeatures works on export rows alone (no previous period, no overall data)', async () => {
+  const { analyzeAiFeatures } = await import('../dist/index.js')
+  const a = analyzeAiFeatures({
+    ai: [
+      { page: P('/guide'), clicks: 60, impressions: 1200 },
+      { page: P('/pricing'), clicks: 2, impressions: 900 },
+      { page: P('/compare'), clicks: 3, impressions: 200 },
+    ],
+  })
+  assert.equal(a.totals.ai.impressions, 2300)
+  assert.equal(a.totals.overall, null)
+  assert.equal(a.totals.aiShareOfImpressions, null)
+  assert.equal(a.topPages[0].aiShareOfImpressions, null)
+  assert.deepEqual(a.declining, [])
+  assert.deepEqual(
+    a.shownNotClicked.map((x) => x.page),
+    [P('/pricing')],
+  )
+  assert.equal(a.findings.length, 1)
+})
+
+test('analyzeAiFeatures merges duplicate page rows and compares an exported previous period', async () => {
+  const { analyzeAiFeatures } = await import('../dist/index.js')
+  const a = analyzeAiFeatures({
+    ai: [
+      { page: P('/a'), clicks: 10, impressions: 300 },
+      { page: P('/a'), clicks: 5, impressions: 100 },
+    ],
+    previousAi: [{ page: P('/a'), clicks: 40, impressions: 900 }],
+    overall: [{ page: P('/a'), clicks: 100, impressions: 4000 }],
+  })
+  assert.equal(a.topPages[0].ai.impressions, 400)
+  assert.equal(a.topPages[0].aiShareOfImpressions, 0.1)
+  assert.equal(a.declining[0].aiClicksChangePct, -62.5)
+})
