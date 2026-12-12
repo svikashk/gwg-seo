@@ -33,7 +33,7 @@ package automatically edits your agent configuration or installs a global link.
 
 ## Build from source
 
-For the 0.3.0 source version described below, build from this repository:
+For the 0.4.0 source version described below, build from this repository:
 
 ```sh
 npm ci
@@ -45,7 +45,7 @@ npm pack
 Install the resulting archive in another project:
 
 ```sh
-npm install /absolute/path/to/getwickedgrowth-seo-0.3.0.tgz
+npm install /absolute/path/to/getwickedgrowth-seo-0.4.0.tgz
 npx --no-install gwg-seo --help
 npx --no-install gwg-seo audit https://www.example.com/
 ```
@@ -222,7 +222,7 @@ Use `reports describe <id>` for the exact input schema. `reports run <id>
 
 ## Google data
 
-Google integrations, including URL Inspection, remain a preview in 0.3.0. Automated fixtures verify requests,
+Google integrations, including URL Inspection, remain a preview in 0.4.0. Automated fixtures verify requests,
 pagination, errors, and OAuth callback handling; a live Google-account smoke test
 has not been completed for this release. Verify access against your own property
 before relying on these reports.
