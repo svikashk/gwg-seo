@@ -150,3 +150,7 @@ SERPs, API samples, Bing exports, logs and referral sessions distinct. Reuse
 the snapshot in `ai.visibility-score`, `ai.competitor-gaps` and `ai.fact-check`
 without further model charges. Ask for a dated reference and expected value
 before checking a factual claim. Treat numeric mismatches as review leads.
+
+## Compare SEO investments
+
+Ask which completed action counts and how the team handles repeat events. Confirm the common period, currency, monthly cost, one-time expense and maturity of rate inputs. Use `reporting.investment` with one to eight named plans. Report contribution, break-even volume, delayed value and the 25% downside. Treat them as scenarios. Never combine alternatives. For an approved CRM cohort use `investments` and optional `grossMarginPct` on the pipeline reports. Distinguish assigned credit from causal profit. Keep private data local.

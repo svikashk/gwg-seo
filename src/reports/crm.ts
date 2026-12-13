@@ -189,6 +189,14 @@ const schema = z.strictObject({
   currency: currency
     .optional()
     .describe('Report amounts in this stored currency only. No conversion.'),
+  grossMarginPct: z
+    .number()
+    .min(0)
+    .max(100)
+    .optional()
+    .describe(
+      'Optional gross margin percentage on credited closed-won value. Requires matching cohort investments. No causal lift or cash flow is inferred.',
+    ),
   investments: z
     .array(
       z.strictObject({
@@ -382,6 +390,11 @@ async function run(
       'INVALID_INPUT',
       'Use organicOnly with crm.organic-pipeline.',
     )
+  if (input.grossMarginPct !== undefined && !input.investments?.length)
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Provide cohort investments by landing page with grossMarginPct.',
+    )
   if (input.previousPages && !input.pages)
     throw new GwgError(
       'INVALID_INPUT',
@@ -498,6 +511,7 @@ async function run(
     qualifiedStage: input.qualifiedStage,
     icpIndustries: input.icpIndustries,
     investments: input.investments,
+    grossMarginPct: input.grossMarginPct,
     currency: input.currency,
     limit: input.limit,
     minClicks: input.minClicks,

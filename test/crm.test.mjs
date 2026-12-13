@@ -807,3 +807,42 @@ test('offline conversion pages group independently and withhold private paths', 
   assert.equal(data.byConversionPage[0].closedWonRevenue, 5000)
   assert.deepEqual(data.totals, (await organic(demo)).data.totals)
 })
+
+test('commercial comparison separates attributed margin and spend from pipeline and keeps missing evidence unknown', async () => {
+  const input = { ...demo, organicOnly: true, grossMarginPct: 75 }
+  const row = async (params) =>
+    (await organic(params)).data.landingPages.find(
+      (p) => p.host === 'acme.example' && p.path === '/guide',
+    )
+  const p = await row(input)
+  assert.equal(p.attributedGrossProfit, 3750)
+  assert.equal(p.attributedContribution, 2750)
+  assert.equal(p.breakEvenAttributedWonValue, 1333.33)
+  assert.equal(p.qualifiedOpenPipeline, 2000)
+  assert.equal(
+    (await row({ ...input, attribution: 'last-contact' }))
+      .attributedContribution,
+    -1000,
+  )
+  assert.equal(
+    (await row({ ...input, grossMarginPct: 0 })).breakEvenAttributedWonValue,
+    null,
+  )
+  const missing = structuredClone(input)
+  missing.offline.complete = false
+  assert.equal((await row(missing)).attributedContribution, null)
+  const omitted = structuredClone(input)
+  omitted.offline.contacts.push({
+    ...omitted.offline.contacts[0],
+    id: 'missing',
+    landingPage: undefined,
+    dealIds: [],
+  })
+  const incomplete = await row(omitted)
+  assert.equal(incomplete.attributedWonValuePerCost, null)
+  assert.equal(incomplete.attributedGrossProfit, null)
+  await assert.rejects(organic({ ...input, investments: [] }), /investments/)
+  await assert.rejects(organic({ ...input, grossMarginPct: 101 }), {
+    code: 'INVALID_INPUT',
+  })
+})

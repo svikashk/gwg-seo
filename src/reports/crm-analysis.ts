@@ -70,6 +70,7 @@ export type CrmPipelineInput = {
   attribution?: 'first-contact' | 'last-contact'
   qualifiedStage?: StageKey
   icpIndustries?: string[]
+  grossMarginPct?: number
   investments?: { page: string; amount: number; currency: string }[]
   currency?: string
   limit?: number
@@ -473,6 +474,18 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
     previous = byPage(input.previousPages)
   const joined = !!input.clicks
   const unknown = byPath.get(UNKNOWN)?.contacts ?? 0
+  const margin = input.grossMarginPct
+  if (
+    margin !== undefined &&
+    (!Number.isFinite(margin) ||
+      margin < 0 ||
+      margin > 100 ||
+      !input.investments?.length)
+  )
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Use a gross margin of 0 to 100 with a nonempty investment list.',
+    )
   const costs = new Map<string, number>()
   const excludedCosts = new Set<string>()
   let unmatchedCosts = 0
@@ -483,7 +496,9 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
       !byPath.has(key) ||
       item.currency !== currency ||
       !(item.amount > 0) ||
-      !Number.isFinite(item.amount)
+      !Number.isFinite(item.amount) ||
+      round(item.amount) <= 0 ||
+      !Number.isSafeInteger(Math.round(item.amount * 100))
     ) {
       excludedCosts.add(key)
       unmatchedCosts++
@@ -568,7 +583,9 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
       })
     }
     const cost = costs.get(key)
-    const value = shape(g).closedWonRevenue
+    const value = unknown || !g.contacts ? null : shape(g).closedWonRevenue
+    const gross =
+      value === null || margin === undefined ? null : value * (margin / 100)
     const location = ref.host ? ref.host + ref.path : UNKNOWN
     if (
       comparable &&
@@ -611,6 +628,16 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
       ...(cost
         ? {
             investment: round(cost),
+            ...(margin === undefined
+              ? {}
+              : {
+                  assumedGrossMarginPct: margin,
+                  attributedGrossProfit: gross === null ? null : round(gross),
+                  attributedContribution:
+                    gross === null ? null : round(gross - cost),
+                  breakEvenAttributedWonValue:
+                    margin > 0 ? round(cost / (margin / 100)) : null,
+                }),
             attributedWonValuePerCost:
               value === null ? null : round(value / cost),
           }
@@ -715,6 +742,14 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
   if (input.investments?.length)
     reasons.push(
       'Investment comparisons divide cohort closed-won deal value by supplied cost. Neither incremental profit nor causal ROI is measured.',
+    )
+  if (input.investments?.length && unknown)
+    reasons.push(
+      'At least one contact lacks a usable landing page. Cost ratios and attributed profit are withheld because page credit is incomplete.',
+    )
+  if (margin !== undefined)
+    reasons.push(
+      'Attributed contribution applies the supplied gross margin to credited won value and subtracts page investment once. Open deals are excluded. Break-even value is a scenario using the same assumed margin. Check cost allocation and cohort maturity before comparing channels.',
     )
   if (unmatchedCosts)
     reasons.push(

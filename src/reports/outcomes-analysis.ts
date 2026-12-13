@@ -946,7 +946,8 @@ export function toCsv(rows: Record<string, unknown>[], columns?: string[]) {
         : typeof v === 'object'
           ? JSON.stringify(v)
           : String(v)
-    const safe = /^(?:[\t\r\n]|\s*[=+\-@])/.test(s) ? `'${s}` : s
+    const safe =
+      typeof v !== 'number' && /^(?:[\t\r\n]|\s*[=+\-@])/.test(s) ? `'${s}` : s
     return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
   }
   return [

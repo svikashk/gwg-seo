@@ -13,6 +13,7 @@ import { reports as deepSearch } from './reports/deep-search.js'
 import { reports as deepSite } from './reports/deep-site.js'
 import { reports as googleKey } from './reports/google-key.js'
 import { reports as indexSitemaps } from './reports/index-sitemaps.js'
+import { reports as investment } from './reports/investment.js'
 import { reports as keywords } from './reports/keywords.js'
 import { reports as migration } from './reports/migration.js'
 import { reports as outcomes } from './reports/outcomes.js'
@@ -45,6 +46,7 @@ for (const definition of [
   ...indexSitemaps,
   ...ai,
   ...aeo,
+  ...investment,
   ...keywords,
   ...research,
   ...bing,

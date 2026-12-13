@@ -82,6 +82,9 @@ export {
   summarizeCruxHistory,
   summarizeEntities,
 } from './reports/google-key-analysis.js'
+export { investmentSchema } from './reports/investment.js'
+export type { InvestmentPlan } from './reports/investment-analysis.js'
+export { modelSeoInvestment } from './reports/investment-analysis.js'
 export type {
   PlanEntry,
   PlanOptions,

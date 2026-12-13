@@ -167,14 +167,15 @@ I also tested the HubSpot reader on an authorized small cohort. The contact sear
 - [Reproducible comparison with the 0.5.0 candidate](docs/benchmark.md)
 - [Search segmentation, traffic diagnostics, forecasts and conversion weighting](docs/search-analysis.md)
 - [Competitive research, provider choices and cost previews](docs/competitive-research.md)
-- [HubSpot and offline CRM attribution](docs/crm.md)
+- [Scenario comparison and break-even planning](docs/investment.md)
+- [HubSpot, Salesforce and offline CRM attribution](docs/crm.md)
 - [Business priorities, issue tracking and outcome measurement](docs/outcomes.md)
 - [Local edit approval, Markdown tickets, regression gates and CDN logs](docs/review.md)
 - [Disk-backed crawls, limits and a crash recovery test](docs/large-crawl.md)
 
 ## Implemented reports
 
-148 reports. `Needs` lists what a report uses: `web` (public
+149 reports. `Needs` lists what a report uses: `web` (public
 HTTP fetches, no key), `google-search-console` / `google-analytics` (your Google
 identity), `bing-webmaster`, `dataforseo`, `ahrefs`, `llm`, `pagespeed` and `google-api-key` (your own provider
 keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both optional with an offline export), `snapshots` (local storage) and `local-file` (operator-approved file reads).
@@ -283,7 +284,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `search.update-impact` | google-search-console | Compare equal windows outside a ranking rollout. Supply dates or use latestCompleted to discover a finished Google update from the public status feed. |
 | `search.update-winners-losers` | google-search-console | Page and segment winners and losers around an update date, with patterns by segment and starting position band. |
 
-### Reporting (15)
+### Reporting (16)
 
 | ID | Needs | What it does |
 | --- | --- | --- |
@@ -297,6 +298,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `project.baseline` | snapshots, google-search-console, web | Capture a dated baseline for a saved project: Search Console totals and conversion page clicks when a property is configured, otherwise the scored web audit. Later progress reports compare against it. |
 | `project.profile` | snapshots | View or set what a saved project is for: goals, ideal customers, what it sells, competitors, conversion and high-value pages with your own values, brand terms, known update dates and an optional alert webhook. Stored locally. |
 | `reporting.action-list` | google-search-console | One ranked action list combining quick wins, CTR gaps, decaying pages, and cannibalization, with optional conversion weighting from supplied organic session counts, evidence and a verification step. Optional audience filter filters by estimated query patterns. |
+| `reporting.investment` | none | Compare SEO investment plans on modeled contribution, payback, break-even traffic and downside under 25% fewer visits. Uses supplied assumptions only. |
 | `reporting.month-plan` | google-search-console | Lays the top fixes out as four weekly batches for a month, with a measurement step for each batch. |
 | `reporting.month-review` | google-search-console | A calendar month versus the previous month and the same month a year earlier: totals, page and query movers, devices, and segments. Optional audience filter filters by estimated query patterns. |
 | `reporting.progress` | snapshots | Weekly progress for a project: issues opened, shipped, verified and regressed, outcome checkpoints reached, optional saved GA4 event counts, the top three next fixes, and baseline versus now. |

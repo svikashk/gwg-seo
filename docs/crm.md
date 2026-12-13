@@ -168,3 +168,9 @@ With a separately authorized private app token in `HUBSPOT_ACCESS_TOKEN`, run `n
 **Copy this prompt**
 
 > Use @getwickedgrowth/seo with my approved offline CRM export. Run crm.organic-pipeline with the conversionPage field preserved. Compare first visits and conversions for qualified contacts. Explain any missing first visits, keep shared deals counted once and identify the smallest next tracking check. Keep unknown channels unknown. Return aggregate rows only.
+
+## Compare credited value with page costs
+
+For a page with approved cohort costs in `investments`, set `grossMarginPct` to the estimated gross margin from zero to 100. Use the same currency, time basis and traffic scope for both costs and attributed deals. The fictional first-contact organic example above with a 75% margin credits 5,000 of won value to the guide. That gives 3,750 of attributed gross profit and 2,750 of contribution after 1,000 of costs. Its 2,000 in open opportunities contributes nothing to that figure. The modeled break-even won value is about 1,333.33. The same page under last-contact credit receives zero won value and shows a negative contribution of 1,000. Neither number measures incremental return.
+
+The report withholds the comparison for missing landing-page evidence or unavailable credited won totals. With a zero margin, break-even value stays unknown. Check channel and cohort maturity before comparing pages. Never deduct a shared cost twice across overlapping cohorts. Use [investment scenarios](investment.md) for forward planning.
