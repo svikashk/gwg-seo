@@ -10,6 +10,7 @@ import { reports as keywords } from './reports/keywords.js'
 import { reports as search } from './reports/search.js'
 import { reports as searchAi } from './reports/search-ai.js'
 import type { ReportDefinition, RunContext } from './reports/shared.js'
+import { reports as siteAudit } from './reports/site-audit.js'
 import { reports as technical } from './reports/technical.js'
 
 export type { Category, Requirement, RunContext } from './reports/shared.js'
@@ -21,6 +22,7 @@ for (const definition of [
   ...technical,
   ...search,
   ...searchAi,
+  ...siteAudit,
   ...ai,
   ...keywords,
   ...deepSearch,

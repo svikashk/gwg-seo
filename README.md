@@ -88,13 +88,13 @@ is not proof of a fix when the set of acquired pages changed.
 
 ## Implemented reports
 
-93 reports in six groups. `Needs` lists what a report uses: `web` (public
+94 reports in six groups. `Needs` lists what a report uses: `web` (public
 HTTP fetches, no key), `google-search-console` / `google-analytics` (your Google
 identity), `bing-webmaster`, `dataforseo`, `llm` and `pagespeed` (your own provider
 keys), `snapshots` (local storage) and `local-file` (operator-approved file reads).
 `gwg-seo reports list` prints the same catalog as JSON.
 
-### Site and crawl (28)
+### Site and crawl (29)
 
 | ID | Needs | What it does |
 | --- | --- | --- |
@@ -117,6 +117,7 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `site.link-check` | web | Verify every internal and external link and image target found in a crawl. Separates broken (404/410) from redirected, erroring, and blocked or unverifiable targets. |
 | `site.broken-url-redirects` | web | Find broken internal URLs (from a crawl and, optionally, Search Console pages with impressions) and suggest redirect targets among live pages. |
 | `site.link-suggestions` | web, google-search-console | Suggest internal links (source page, target page, anchor text) from TF-IDF content similarity across a crawl, skipping pairs already linked. Optional Search Console demand boosts targets with impressions. Search Console is optional. |
+| `site.seo-audit` | web | A scored SEO audit from one URL: crawls a small sample and checks indexing, titles, descriptions, headings, thin pages, status codes, redirects, structured data, the sitemap and search and AI crawler access, with a 0 to 100 score per area and the fixes worth the most points. |
 | `site.pagespeed` | pagespeed | PageSpeed Insights lab metrics and Chrome UX Report field Core Web Vitals for up to 5 URLs, mobile and desktop. Optional PAGESPEED_API_KEY. |
 | `site.template-audit` | web | Audit programmatic (templated) pages: group by URL template, detect near-duplicate text, thin pages, duplicate descriptions, and missing canonicals. |
 | `site.redirects` | web | Trace redirect chains for URLs and their http/https, www/non-www, and trailing-slash variants. Flags loops, long chains, temporary redirects, and unconsolidated variants. |
