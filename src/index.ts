@@ -33,11 +33,6 @@ export { classifyQuery } from './reports/deep-search-classify.js'
 export { AI_CHANNEL, reconcileAiChannel } from './reports/search.js'
 export type { AiFeaturesInput } from './reports/search-ai-analysis.js'
 export { analyzeAiFeatures } from './reports/search-ai-analysis.js'
-export {
-  type AuditCheck,
-  type SeoAuditInput,
-  scoreSeoAudit,
-} from './reports/site-audit.js'
 export type {
   AnswerCheck,
   FaqOptions,
@@ -50,5 +45,10 @@ export {
   questionKinds,
   suggestFaqQuestion,
 } from './reports/search-faq-analysis.js'
+export {
+  type AuditCheck,
+  type SeoAuditInput,
+  scoreSeoAudit,
+} from './reports/site-audit.js'
 export type { Project } from './store.js'
 export { compareReports, LocalStore } from './store.js'
