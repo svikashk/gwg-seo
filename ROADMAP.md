@@ -24,6 +24,7 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 - [x] Add explicit GA4 event selection, local confirmation, weekly progress, an aggregate browser import and a read-only Salesforce option. Live GA4 discovery and page_view reconciliation passed. Salesforce mappings and role-based attribution passed with fixtures.
 - [x] Add a guided daily decision using the confirmed GA4 event or a saved CRM measure. Compare only matched pages, with explicit consent for a new GA4 read and local save. See docs/commercial-priority.md.
 - [x] Add optional GA4 organic event checks at all four deadlines with independent retries. Test the scheduled flow using fixtures. Reconcile the live page_view control in two seven-day windows across 18 and 23 organic paths. See docs/google-verification.md.
+- [x] Compare alternative investments under a confirmed lead definition. Test gross margin, setup timing, downside, break-even traffic, ties and attributed contribution using fictional cohorts. See docs/investment.md.
 - [ ] Verify Salesforce with authorized access. Validate positive deal attribution on authorized complete real cohorts. Verify deployment effects and observe the actual 7, 28, 56 and 90 day windows when changes have shipped. No scheduled service or external webhook has been activated by the test suite.
 
 ## 03 / Search, competitive and AI intelligence
@@ -39,7 +40,7 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 
 ## 04 / Distribution and proof
 
-- [x] Integrate 148 reports with local discovery, examples and copyable prompts in the companion site project. Keep hosted tools bounded to supported public inputs. Verify a clean temporary install and CLI, Node, TypeScript, local MCP and skill discovery.
+- [x] Integrate 149 reports with local discovery, examples and copyable prompts in the companion site project. Keep hosted tools bounded to supported public inputs. Verify a clean temporary install and CLI, Node, TypeScript, local MCP and skill discovery.
 - [x] Exercise 71 local browser tools with controlled captures, provider fixtures or in-browser examples. See the companion site's verification instructions for sample provenance.
 - [x] Reproduce five local scenarios against 0.5.0. See docs/benchmark.md for results, including a tie and a slower first response.
 - [ ] Finish editorial and browser review, rerun regression checks on the release artifact and test hosted behavior in a separately authorized preview.

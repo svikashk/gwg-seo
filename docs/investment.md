@@ -38,6 +38,10 @@ The CSV has one summary row per alternative. Set `includeMonthly` to true for th
 
 Launch led on modeled contribution by 250. Pilot had a higher return per dollar and retained a small surplus when traffic fell short. The comparison can guide a traffic validation exercise. It cannot prove that either plan will deliver the visits or that SEO caused a sale.
 
+The report lists all positive plans tied for the highest contribution in each scenario. It treats differences within floating-point arithmetic precision as ties. When every plan breaks even or loses money, that list stays empty. Review the actual gap between plans before acting. A narrow lead can disappear with one small input change.
+
+Check the currency against the budget. The model checks the three-letter format only and applies no exchange rate. A false `breakEvenVisitsWithinInputLimits` means the theoretical target exceeds the one-trillion monthly visit cap or would push the pipeline above the safe numeric range. A true value says nothing about search demand. A null value means the model could not calculate a volume target.
+
 ## Reconcile the numbers
 
 Launch reached half its traffic in month one and full traffic in month two. Visits multiplied by the two conversion rates yielded 2.5 opportunities followed by five per month. Weighted by the win rate and deal value, the first cohort contributed 5,000 in month two. Four more cohorts contributed 10,000 each by month six. Another expected 10,000 fell outside the horizon. No future wins enter the reported ROI. The model credits first-year value when a deal closes. Cash collection, churn and incremental lift require separate evidence.

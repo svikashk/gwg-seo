@@ -99,6 +99,7 @@ export const reports = [
         roiFraction: m.roi,
         paybackMonth: m.payback,
         breakEvenVisits: m.breakEven.fullRampVisits,
+        breakEvenVisitsWithinInputLimits: m.breakEven.withinInputLimits,
         breakEvenWinRateFraction: m.breakEven.winRate,
         possibleByWinRate: m.breakEven.possibleByWinRate,
         monthlyCostCeiling: m.breakEven.monthlyCostCeiling,
@@ -106,10 +107,23 @@ export const reports = [
         downsideRoiFraction: m.downside.roi,
       }))
       const leaders = (key: 'contribution' | 'downsideContribution') => {
-        const best = Math.max(...rows.map((r) => r[key]))
-        return best > 0
-          ? rows.filter((r) => r[key] === best).map((r) => r.name)
-          : []
+        const best = rows.reduce((a, b) => (a[key] >= b[key] ? a : b))
+        if (best[key] <= 0) return []
+        // Equivalent funnels can leave different rounding residues after
+        // subtracting spend. Compare at the scale of both operands.
+        return rows
+          .filter((r) => {
+            const scale = Math.max(
+              best.grossProfit,
+              best.totalCost,
+              r.grossProfit,
+              r.totalCost,
+            )
+            return (
+              r[key] > 0 && best[key] - r[key] <= 32 * Number.EPSILON * scale
+            )
+          })
+          .map((r) => r.name)
       }
       const base = leaders('contribution'),
         downside = leaders('downsideContribution')
@@ -131,13 +145,16 @@ export const reports = [
             : {}),
           nextCheck: !base.length
             ? 'No plan has positive modeled contribution in this window. Check timing, margin and acquisition assumptions before committing spend.'
-            : base.some((n) => downside.includes(n))
-              ? 'Check whether actual qualified visits can meet the break-even volume of the leading plan.'
-              : 'The leading choice changes or loses its surplus with 25% fewer visits. Validate the traffic assumption before allocating budget.',
+            : base.length > 1
+              ? 'The highest modeled contributions tie. Compare downside, timing and the strength of the evidence behind each assumption.'
+              : base.some((n) => downside.includes(n))
+                ? 'Check whether actual qualified visits can meet the break-even volume of the leading plan.'
+                : 'The leading choice changes or loses its surplus with 25% fewer visits. Validate the traffic assumption before allocating budget.',
         },
         [
           'Scenarios only. No analytics, CRM or provider reads. Confirm conversion definitions, cohort maturity, currency and costs separately. Do not sum alternatives.',
           'Visits ramp linearly. Leads become opportunities in the same month. Expected first-year value enters the model at close. Contribution subtracts program costs from modeled gross profit and does not measure incremental return or cash received.',
+          'Confirm the currency label. Only its three-letter format is checked. When breakEvenVisitsWithinInputLimits is false the theoretical volume exceeds a model limit. Even an in-range target needs separate demand evidence.',
           'The downside applies 25% fewer visits throughout with fixed costs and rates. It is a sensitivity check. Input rates use percent. Computed rates and ROI are fractions. Null indicates a missing denominator, no payback in the window or an infeasible cost ceiling.',
         ],
       )

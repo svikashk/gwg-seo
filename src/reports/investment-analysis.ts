@@ -133,6 +133,14 @@ export function modelSeoInvestment(input: InvestmentPlan) {
     throw new RangeError(
       'Model amounts are outside the supported range. Check units and rates.',
     )
+  const fullRampVisits =
+    visitsNeeded === null
+      ? null
+      : Math.ceil(
+          difference(visitsNeeded, Math.round(visitsNeeded)) === 0
+            ? Math.round(visitsNeeded)
+            : visitsNeeded,
+        )
   return {
     assumptions: a,
     rows,
@@ -145,14 +153,13 @@ export function modelSeoInvestment(input: InvestmentPlan) {
     costPerOpp,
     pipelineAfterHorizon,
     breakEven: {
-      fullRampVisits:
-        visitsNeeded === null
+      fullRampVisits,
+      withinInputLimits:
+        fullRampVisits === null
           ? null
-          : Math.ceil(
-              difference(visitsNeeded, Math.round(visitsNeeded)) === 0
-                ? Math.round(visitsNeeded)
-                : visitsNeeded,
-            ),
+          : fullRampVisits <= 1e12 &&
+            (totals.pipeline / a.visits) * fullRampVisits <=
+              Number.MAX_SAFE_INTEGER,
       winRate: winRateNeeded,
       possibleByWinRate: totals.cost
         ? difference(grossAtAllWins, totals.cost) >= 0

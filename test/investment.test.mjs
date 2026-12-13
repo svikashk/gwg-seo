@@ -175,3 +175,68 @@ test('packaged scenario agrees across CLI stdin, local MCP and Node', async () =
     await server.close()
   }
 })
+
+test('equal positive funnels stay tied across both traffic scenarios and a real difference survives', async () => {
+  const a = {
+    ...plan,
+    ramp: 0,
+    cycle: 0,
+    margin: 100,
+    winRate: 100,
+    dealSize: 100,
+    monthlyCost: 1,
+    setupCost: 0,
+    visitToLead: 0.1,
+    leadToOpp: 30,
+  }
+  const b = { ...a, name: 'Alternate', visitToLead: 0.3, leadToOpp: 10 }
+  const compare = async (plans) =>
+    (await run({ ...input, months: 1, plans })).data
+  for (const plans of [
+    [a, b],
+    [b, a],
+  ]) {
+    const r = await compare(plans)
+    const names = plans.map((p) => p.name)
+    assert.deepEqual(r.highestPositiveContribution, {
+      base: names,
+      downside: names,
+    })
+    assert.match(r.nextCheck, /tie/)
+  }
+  const r = await compare([a, { ...b, monthlyCost: 1.01 }])
+  assert.deepEqual(r.highestPositiveContribution, {
+    base: [a.name],
+    downside: [a.name],
+  })
+})
+
+test('theoretical demand beyond model limits is distinguished from a usable target', async () => {
+  const terms = {
+    ...plan,
+    visits: 1000,
+    ramp: 0,
+    cycle: 0,
+    visitToLead: 0.1,
+    leadToOpp: 0.1,
+    winRate: 0.1,
+    margin: 10,
+    dealSize: 100,
+    monthlyCost: 10000,
+    setupCost: 10000,
+  }
+  const r = await run({
+    ...input,
+    months: 1,
+    plans: [
+      terms,
+      { ...terms, name: 'None', margin: 0 },
+      { ...terms, name: 'Within', dealSize: 1000 },
+    ],
+  })
+  assert.equal(r.data.rows[0].breakEvenVisits, 2e12)
+  assert.deepEqual(
+    r.data.rows.map((x) => x.breakEvenVisitsWithinInputLimits),
+    [false, null, true],
+  )
+})
