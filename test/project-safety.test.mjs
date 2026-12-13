@@ -305,3 +305,117 @@ test('Node event setup rejects string consent and previews unlisted exact names 
   assert.match(direct[0], /123, 2026-11-12 to 2026-12-09/)
   assert.deepEqual(await store.project('sample'), account)
 })
+
+test('project output preflight protects the selection, project and approvals from failed exports', async (t) => {
+  const { store, invoke, reads } = await lab(t)
+  for (const args of [
+    ['project', 'conversions', 'sample', '--clear', '--confirm'],
+    ['project', 'checkpoints', 'sample', '--clear'],
+    [...ads, '--property', '123', '--event', 'Demo_Confirmed', '--confirm'],
+    ['project', 'remove', 'sample'],
+  ]) {
+    const result = invoke([...args, '--output', join(store.root, 'mock.mjs')])
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /OUTPUT_EXISTS/)
+    assert.deepEqual(await store.project('sample'), account)
+  }
+  assert.equal(await reads(), '')
+})
+test('retiring a project prevents cross-site reuse and disables scheduled notifications on restoration', async (t) => {
+  const { store, invoke, reads } = await lab(t)
+  const profile = {
+    goals: ['Increase bookings'],
+    scheduledNotifications: true,
+    webhookUrl: 'https://private.example/hook',
+    outcomeGoal: {
+      eventName: 'book_demo',
+      property: '123',
+      singleOrigin: 'https://sample.example',
+    },
+  }
+  await store.write('profile-sample', profile)
+  const removed = invoke(['project', 'remove', 'sample'])
+  assert.equal(removed.status, 0, removed.stderr)
+  for (const attempt of ['https://other.example/', 'http://sample.example/']) {
+    const denied = invoke(['project', 'add', 'sample', '--url', attempt])
+    assert.match(denied.stderr, /PROJECT_CHANGED/)
+    assert.doesNotMatch(denied.stderr, /private\.example|Increase bookings/)
+    await assert.rejects(store.project('sample'), { code: 'PROJECT_MISSING' })
+  }
+  assert.equal(invoke(ads).status, 0)
+  const view = invoke([
+    'reports',
+    'run',
+    'project.profile',
+    '--project',
+    'sample',
+  ])
+  const data = JSON.parse(view.stdout).data
+  assert.equal(data.profile.scheduledNotifications, false)
+  assert.deepEqual(data.profile.goals, profile.goals)
+  assert.equal(data.checkpointStatus.state, 'paused')
+  assert.doesNotMatch(view.stdout, /private\.example/)
+  assert.equal(await reads(), '')
+})
+
+test('project add returns the pause and recovery step after an approved replacement', async (t) => {
+  const { store, invoke } = await lab(t)
+  const configured = invoke([
+    'reports',
+    'run',
+    'project.profile',
+    '--project',
+    'sample',
+    '--params',
+    JSON.stringify({
+      action: 'set',
+      outcomeGoal: {
+        property: '123',
+        eventName: 'book_demo',
+        singleOrigin: 'https://sample.example',
+      },
+    }),
+  ])
+  assert.equal(
+    JSON.parse(configured.stdout).data.checkpointStatus.state,
+    'active',
+  )
+  const replace = invoke([
+    ...ads,
+    '--property',
+    '123',
+    '--event',
+    'Demo_Confirmed',
+    '--confirm',
+  ])
+  assert.equal(replace.status, 0, replace.stderr)
+  const result = JSON.parse(replace.stdout)
+  assert.equal(result.checkpointStatus.state, 'paused')
+  assert.match(result.checkpointStatus.nextStep, /project checkpoints sample/)
+  assert.equal(result.conversionEvent, 'Demo_Confirmed')
+  assert.equal((await store.project('sample')).checkpointStatus, undefined)
+})
+
+test('library origin changes revoke scheduled delivery without exposing internal revisions in project listings', async (t) => {
+  const { store } = await lab(t)
+  const profile = {
+    scheduledNotifications: true,
+    webhookUrl: 'https://private.example/hook',
+  }
+  await store.write('profile-sample', profile)
+  await store.putProject({ ...account, url: account.url + 'pricing' })
+  assert.equal(
+    (await store.read('profile-sample')).scheduledNotifications,
+    true,
+  )
+  await store.putProject({ ...account, url: 'https://new.example/' })
+  await store.putProject(account)
+  assert.equal(
+    (await store.read('profile-sample')).scheduledNotifications,
+    false,
+  )
+  assert.deepEqual(
+    (await store.projects()).find((p) => p.name === account.name),
+    account,
+  )
+})

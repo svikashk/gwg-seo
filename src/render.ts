@@ -1,4 +1,5 @@
 import { parse } from 'csv-parse/sync'
+import { checkpointColumns, weeklyColumns } from './conversion-consent.js'
 import { coverageGaps, encoded, GwgError, type Report } from './model.js'
 import { comparisonColumns } from './reports/crm-exposure.js'
 import { toCsv } from './reports/outcomes-analysis.js'
@@ -415,7 +416,8 @@ function mainTable(r: Report): {
   if (
     r.id === 'issues.outcomes' &&
     rows(d.issues) &&
-    (record(d.controlSummary) ||
+    (record(d.checkpointStatus) ||
+      record(d.controlSummary) ||
       d.issues.some(
         (issue) =>
           issue.baselineSnapshot ||
@@ -484,6 +486,13 @@ function mainTable(r: Report): {
           searchNote: cp.searchNote,
           caveats: search.caveats,
           conversion: cp.conversion,
+          ...(record(d.checkpointStatus)
+            ? {
+                ...checkpointColumns(d),
+                checkpointMode: d.checkpointMode,
+                eventScope: cp.eventScope,
+              }
+            : {}),
         })
       }
     }
@@ -760,8 +769,18 @@ function mainTable(r: Report): {
         : ['rank', 'id', 'code', 'change', 'verification'],
     }
   }
-  if (r.id === 'reporting.progress' && rows(d.next))
-    return { key: 'next', items: d.next }
+  if (
+    r.id === 'reporting.progress' &&
+    (rows(d.next) || record(d.checkpointStatus))
+  ) {
+    const context = weeklyColumns(d)
+    return {
+      key: 'next',
+      items: rows(d.next)
+        ? d.next.map((row) => ({ ...row, ...context }))
+        : [context],
+    }
+  }
   if (r.id === 'analytics.conversions') {
     const key =
       d.mode === 'discovery'
@@ -780,6 +799,7 @@ function mainTable(r: Report): {
       summaryOnly: d.summaryOnly,
       observed: d.observed,
       remembered: d.remembered,
+      ...checkpointColumns(d),
       coverage: r.coverage.status,
       returnedRows: d.returnedRows,
       totalRows: d.rowCountKnown === true ? d.totalRows : null,
@@ -1310,6 +1330,13 @@ function highlights(value: Report) {
     items.push(
       `Observed query and page pairs: ${text(d.observedRows)} / Sample only: ${text(d.sampleOnly)} / Hidden ${topics ? 'topics' : 'pages'}: ${text(d.hidden)} / ${topics ? 'Queries beyond the clustering cap: ' + text(d.omittedQueries) : 'Hidden questions on shown pages: ' + text(d.hiddenQuestions)}`,
     )
+  }
+  if (record(d.checkpointStatus) && value.id !== 'reporting.progress') {
+    items.push(text(d.checkpointStatus.message))
+    if (d.checkpointStatus.state === 'paused')
+      items.push(text(d.checkpointStatus.nextStep))
+    if (value.id === 'issues.outcomes')
+      items.push(`Organic checks this run · ${text(d.checkpointMode)}`)
   }
   if (value.id === 'analytics.conversions') {
     items.push(

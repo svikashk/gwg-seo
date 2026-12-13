@@ -1,3 +1,8 @@
+import {
+  checkpointStatus,
+  readApproval,
+  sameSelection,
+} from './conversion-consent.js'
 import { GwgError } from './model.js'
 import { conversions, triggerGuidance } from './reports/conversions.js'
 import type { RunContext } from './reports/shared.js'
@@ -42,15 +47,43 @@ export async function configureConversions(
       'Use a boolean for confirm and clear. Only true confirms a change.',
     )
   const store = ctx.store ?? new LocalStore()
-  const current = await store.project(options.project)
+  const selection = await store.projectState(options.project)
+  const { project: current } = selection
+  const approval = await readApproval(store, current.name)
+  const status = checkpointStatus(selection, approval)
+  const recheck = async () => {
+    const latest = await store.projectState(options.project)
+    if (
+      !sameSelection(selection, latest) ||
+      JSON.stringify(approval) !==
+        JSON.stringify(await readApproval(store, current.name))
+    )
+      throw new GwgError(
+        'PROJECT_CHANGED',
+        'Project or organic check approval changed during setup. Review it and try again.',
+      )
+    return latest.project
+  }
+  const statusAfter = async () =>
+    checkpointStatus(
+      await store.projectState(current.name),
+      await readApproval(store, current.name),
+    )
+  const pauseNotice =
+    'Organic checks will pause. Restoring a previous choice still requires fresh approval. Existing measurements stay in the issue history.'
   const { ask } = options
   const unchanged = {
     saved: false,
+    checkpointStatus: status,
     project: current.name,
     currentEvent: current.conversionEvent ?? null,
   }
   if (options.clear) {
-    if (options.eventName || options.label || options.property)
+    if (
+      options.eventName !== undefined ||
+      options.label !== undefined ||
+      options.property !== undefined
+    )
       throw new GwgError(
         'INVALID_INPUT',
         'Clear a choice separately from choosing an event.',
@@ -59,27 +92,28 @@ export async function configureConversions(
       !options.confirm &&
       !(
         ask &&
-        yes(await ask('Clear the local event choice for this project? [y/N] '))
+        yes(
+          await ask(
+            `Clear the local event choice ${current.conversionEvent ?? '(unset)'} for ${current.name} on property ${current.analyticsProperty ?? '(unset)'}? ${status.state === 'active' ? pauseNotice : status.message} [y/N] `,
+          ),
+        )
       )
     )
       return unchanged
-    const latest = await store.project(options.project)
-    if (
-      latest.analyticsProperty !== current.analyticsProperty ||
-      latest.conversionEvent !== current.conversionEvent ||
-      latest.conversionLabel !== current.conversionLabel ||
-      latest.url !== current.url
-    )
-      throw new GwgError(
-        'PROJECT_CHANGED',
-        'Project changed during setup. Review it and try again.',
-      )
+    const latest = await recheck()
     await store.putProject({
       ...latest,
       conversionEvent: undefined,
       conversionLabel: undefined,
     })
-    return { ...unchanged, saved: true, currentEvent: null }
+    const after = await statusAfter()
+    return {
+      ...unchanged,
+      saved: true,
+      currentEvent: null,
+      checkpointStatus: after,
+      nextStep: after.nextStep,
+    }
   }
   let property = options.property ?? current.analyticsProperty
   if (!property && ask)
@@ -116,7 +150,7 @@ export async function configureConversions(
     const { events, startDate, endDate } = discovery
     const question =
       'Which event records a completed business action, such as a confirmed booking, signup or purchase?'
-    if (!ask || !events.length)
+    if (!ask)
       return {
         ...unchanged,
         property,
@@ -128,7 +162,7 @@ export async function configureConversions(
         coverage: discovery.coverage,
         nextStep: events.length
           ? `${question} Preview it with --event NAME.`
-          : 'No recent events found. Check tracking, access and the reporting window. Your saved choice is unchanged.',
+          : 'No recent events found. Preview a known exact name with --event NAME or check tracking, access and the reporting window. Your saved choice is unchanged.',
       }
     let offset = 0
     let correction = ''
@@ -144,7 +178,11 @@ export async function configureConversions(
           [
             `GA4 property ${property}   ${startDate} to ${endDate}`,
             `Current local choice for ${current.name} is ${current.conversionEvent ?? 'unset'}.`,
-            ...lines,
+            ...(events.length
+              ? lines
+              : [
+                  'GA4 returned no recent event names. Type a known exact name to preview it or press Enter to keep the saved choice.',
+                ]),
             ...(!discovery.rowCountKnown ||
             discovery.truncated ||
             discovery.groupedOther ||
@@ -156,7 +194,9 @@ export async function configureConversions(
               : []),
             ...(correction ? [correction] : []),
             question,
-            `Choose a number or type the exact name, even if unlisted${events.length > 12 ? ', n for next page' : ''}. Enter to cancel. `,
+            !events.length
+              ? 'Exact name or Enter to cancel. '
+              : `Choose a number or type the exact name, even if unlisted${events.length > 12 ? ', n for next page' : ''}. Enter to cancel. `,
           ].join('\n'),
         )
       ).trim()
@@ -193,8 +233,13 @@ export async function configureConversions(
   const organic =
     preview.byChannel.find((group) => group.channel === 'organic')?.count ??
     null
+  const willPause =
+    status.state === 'active' &&
+    (property !== current.analyticsProperty ||
+      eventName !== current.conversionEvent)
   const result = {
     ...unchanged,
+    wouldPauseCheckpoints: willPause,
     countScope: preview.countScope,
     coverage: preview.coverage,
     rowCountKnown: preview.rowCountKnown,
@@ -255,7 +300,7 @@ export async function configureConversions(
     (ask &&
       yes(
         await ask(
-          `Save "${label}" (${eventName}) for project ${current.name}, GA4 property ${property}${current.analyticsProperty && current.analyticsProperty !== property ? ` replacing ${current.analyticsProperty}` : ''}? Weekly progress will read this event. Google settings stay unchanged. [y/N] `,
+          `Save "${label}" (${eventName}) for project ${current.name}, GA4 property ${property}${current.analyticsProperty && current.analyticsProperty !== property ? ` replacing ${current.analyticsProperty}` : ''}? Weekly progress will read this event. Google settings stay unchanged. ${willPause ? pauseNotice : status.message} [y/N] `,
         ),
       ))
   if (!confirmed)
@@ -265,28 +310,23 @@ export async function configureConversions(
       nextStep:
         'Preview only. To save, confirm the event in setup or pass --event NAME --confirm.',
     }
-  const latest = await store.project(options.project)
-  if (
-    latest.analyticsProperty !== current.analyticsProperty ||
-    latest.conversionEvent !== current.conversionEvent ||
-    latest.conversionLabel !== current.conversionLabel ||
-    latest.url !== current.url
-  )
-    throw new GwgError(
-      'PROJECT_CHANGED',
-      'Project changed during setup. Review it and try again.',
-    )
+  const latest = await recheck()
   await store.putProject({
     ...latest,
     analyticsProperty: property,
     conversionEvent: eventName,
     conversionLabel: label,
   })
+  const after = await statusAfter()
   return {
     ...result,
+    checkpointStatus: after,
     saved: true,
     currentEvent: eventName,
     label,
-    nextStep: `gwg-seo reports run analytics.conversions --project ${current.name}`,
+    nextStep:
+      after.state === 'paused'
+        ? after.nextStep
+        : `gwg-seo reports run analytics.conversions --project ${current.name}`,
   }
 }

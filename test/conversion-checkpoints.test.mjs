@@ -3,7 +3,16 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { LocalStore, runReport, runScheduledJob } from '../dist/index.js'
+import { parse } from 'csv-parse/sync'
+import {
+  briefReport,
+  configureCheckpoints,
+  configureConversions,
+  LocalStore,
+  renderReport,
+  runReport,
+  runScheduledJob,
+} from '../dist/index.js'
 
 const name = 'checkpoint'
 const singleOrigin = 'https://shop.example'
@@ -313,7 +322,6 @@ test('explicit missing-window refresh preserves the original observed side and c
 })
 
 test('checkpoint setup asks before local persistence and does not read Google', async (t) => {
-  const { configureCheckpoints } = await import('../dist/checkpoint-setup.js')
   const { store } = await setup(t)
   const profile = () => store.read('profile-checkpoint')
   await assert.rejects(configureCheckpoints(store, name, false), /interactive/)
@@ -381,4 +389,243 @@ test('independent organic landing checks distinguish matching, missing and disag
     assert.notDeepEqual(calls[0], calls[2])
     assert.doesNotMatch(JSON.stringify(result), /pricing|Demo_Completed|123456/)
   }
+})
+
+function bothViews(options) {
+  const normal = options.reply
+  options.reply = (dates, body) =>
+    body.dimensions.length === 1
+      ? normal(dates)
+      : {
+          rows: [
+            {
+              dimensionValues: [path, 'google', 'Organic Search'].map(
+                (value) => ({ value }),
+              ),
+              metricValues: [{ value: '12' }, { value: '10' }],
+            },
+          ],
+        }
+}
+
+test('weekly progress excludes historical organic checks after replacement, clear and restore until fresh approval', async (t) => {
+  const { set, run, get, ctx, store, options, calls } = await setup(t)
+  bothViews(options)
+  const progress = (format) =>
+    runReport('reporting.progress', { project: name, format }, ctx())
+  const choose = (args) =>
+    configureConversions({ project: name, confirm: true, ...args }, ctx())
+  await set(goal)
+  await run()
+  const original = (await get()).checkpoints[0].conversion
+  assert.equal((await progress()).data.conversionChecks[0].conversion.delta, 3)
+  const relabel = await choose({ eventName, label: 'Completed demo' })
+  assert.equal(relabel.checkpointStatus.state, 'active')
+  const preview = await configureConversions(
+    { project: name, eventName: 'Order_Submitted' },
+    ctx(),
+  )
+  assert.equal(preview.wouldPauseCheckpoints, true)
+  assert.equal(preview.checkpointStatus.state, 'active')
+  const prompt = []
+  const change = await configureConversions(
+    {
+      project: name,
+      eventName: 'Order_Submitted',
+      ask: async (q) => {
+        prompt.push(q)
+        return prompt.length === 1 ? 'Checkout' : 'yes'
+      },
+    },
+    ctx(),
+  )
+  assert.match(prompt.at(-1), /will pause/)
+  assert.equal(change.checkpointStatus.state, 'paused')
+  for (const format of ['csv', 'json']) {
+    const report = await progress(format)
+    assert.equal(report.data.conversionGoal.count, 12)
+    assert.equal(report.data.conversionGoal.eventName, 'Order_Submitted')
+    assert.equal(report.data.conversionChecks, undefined)
+    assert.equal(report.data.excludedConversionChecks, 1)
+    assert.match(report.data.summary, /Excluded 1 recent organic/)
+    assert.doesNotMatch(
+      JSON.stringify(report),
+      /Demo_Completed|outcomeRevision|conversionRevision/,
+    )
+    const [out] = parse(renderReport(report, 'csv'), { columns: true })
+    assert.deepEqual(
+      [
+        out.weeklyProperty,
+        out.weeklyEvent,
+        out.weeklyAllChannelOccurrences,
+        out.includedConversionChecks,
+        out.excludedConversionChecks,
+        out.checkpointState,
+      ],
+      [property, 'Order_Submitted', '12', '0', '1', 'paused'],
+    )
+    for (const view of ['markdown', 'html'])
+      assert.match(renderReport(report, view), /Organic checks are paused/)
+    assert.match(
+      JSON.stringify(briefReport(report)),
+      /excludedConversionChecks/,
+    )
+  }
+  const cleared = await choose({ clear: true })
+  assert.match(cleared.nextStep, /project conversions/)
+  const empty = await progress()
+  assert.equal(empty.data.conversionGoal, undefined)
+  assert.equal(empty.data.excludedConversionChecks, 1)
+  assert.equal((await choose({ eventName })).checkpointStatus.state, 'paused')
+  options.day = 31
+  calls.length = 0
+  const blocked = await run()
+  assert.equal(blocked.data.checkpointMode, 'none')
+  assert.equal(blocked.data.checkpointStatus.state, 'paused')
+  assert.equal(calls.length, 0)
+  assert.deepEqual((await get()).checkpoints[0].conversion, original)
+  const once = await run({ outcomeGoal: goal, record: false })
+  assert.equal(once.data.checkpointMode, 'one-run')
+  assert.equal(once.data.checkpointStatus.state, 'paused')
+  assert.equal(once.data.conversionWindows, 2)
+  assert.equal((await run()).data.conversionWindows, undefined)
+  const approve = await configureCheckpoints(
+    store,
+    name,
+    false,
+    async () => 'yes',
+  )
+  assert.equal(approve.checkpointStatus.state, 'active')
+  const replay = await run()
+  assert.deepEqual(
+    replay.data.conversionUpdates.map((x) => x.day),
+    [28],
+  )
+  assert.deepEqual((await get()).checkpoints[0].conversion, original)
+  const recent = await runReport(
+    'reporting.progress',
+    { project: name, days: 30 },
+    ctx(),
+  )
+  assert.deepEqual(
+    recent.data.conversionChecks.map((c) => c.day),
+    [28],
+  )
+  assert.equal(recent.data.excludedConversionChecks, 1)
+  assert.equal((await run()).data.conversionWindows, 0)
+})
+
+test('remembered report choices preserve separate approval state in brief, CSV, Markdown and HTML', async (t) => {
+  const { set, ctx, options, run, store } = await setup(t)
+  bothViews(options)
+  await set(goal)
+  const input = { project: name, eventName: 'purchase', summaryOnly: true }
+  const preview = await runReport('analytics.conversions', input, ctx())
+  assert.equal(preview.data.remembered, false)
+  assert.equal((await store.project(name)).conversionEvent, eventName)
+  const saved = await runReport(
+    'analytics.conversions',
+    { ...input, remember: true },
+    ctx(),
+  )
+  assert.equal(saved.data.checkpointStatus.state, 'paused')
+  assert.equal((await run()).data.checkpointMode, 'none')
+  assert.match(
+    JSON.stringify(briefReport(saved)),
+    /project checkpoints checkpoint/,
+  )
+  for (const format of ['csv', 'markdown', 'html']) {
+    const text = renderReport(saved, format)
+    assert.match(text, /Organic checks are paused/)
+    assert.doesNotMatch(text, /Demo_Completed|shop\.example|\/demo/)
+  }
+})
+test('scope changes suspend approvals even after returning to the original property or origin', async (t) => {
+  const { set, run, store, ctx, calls } = await setup(t)
+  for (const patch of [
+    { url: 'https://second.example/' },
+    { analyticsProperty: '999' },
+  ]) {
+    await set(goal)
+    await store.putProject({ ...project, ...patch })
+    await store.putProject(project)
+    const profile = await runReport('project.profile', { project: name }, ctx())
+    assert.equal(profile.data.checkpointStatus.state, 'paused')
+    assert.doesNotMatch(
+      JSON.stringify(profile),
+      /outcomeRevision|conversionRevision/,
+    )
+    await run({ record: false })
+  }
+  assert.equal(calls.length, 0)
+  await set(null)
+  assert.equal((await run()).data.checkpointStatus.state, 'off')
+})
+test('stale checkpoint prompts cannot clear a newer approval or confirm a superseded event', async (t) => {
+  const { set, store } = await setup(t)
+  await set(goal)
+  await assert.rejects(
+    configureCheckpoints(store, name, 'false', async () => 'yes'),
+    { code: 'INVALID_INPUT' },
+  )
+  await assert.rejects(
+    configureCheckpoints(store, name, true, async (q) => {
+      assert.match(q, /Demo_Completed.*123456/)
+      await store.putProject({ ...project, conversionEvent: 'checkout' })
+      await set({ ...goal, eventName: 'checkout' })
+      return 'yes'
+    }),
+    { code: 'PROJECT_CHANGED' },
+  )
+  assert.equal(
+    (await store.read('profile-' + name)).outcomeGoal.eventName,
+    'checkout',
+  )
+  await assert.rejects(
+    configureCheckpoints(store, name, false, async () => {
+      await store.putProject(project)
+      await store.putProject({ ...project, conversionEvent: 'checkout' })
+      return 'y'
+    }),
+    { code: 'PROJECT_CHANGED' },
+  )
+})
+test('matching legacy approvals remain usable until a real scope change', async (t) => {
+  const { store, run } = await setup(t)
+  await store.write('project-' + name, project)
+  await store.write('profile-' + name, { outcomeGoal: goal })
+  await store.putProject({ ...project, conversionLabel: 'New label' })
+  assert.equal((await run({ record: false })).data.conversionWindows, 2)
+  await store.putProject({ ...project, conversionEvent: 'other' })
+  await store.putProject(project)
+  assert.equal((await run()).data.checkpointStatus.state, 'paused')
+})
+
+test('weekly lesson retains two signup checks without subtracting them from twelve workspace actions', async (t) => {
+  const { store, add, ctx, options, run, set } = await setup(t)
+  bothViews(options)
+  await store.putProject({ ...project, conversionEvent: 'sign_up' })
+  await set({ ...goal, eventName: 'sign_up' })
+  await add('badcab123456')
+  await run()
+  await configureConversions(
+    { project: name, eventName: 'workspace_ready', confirm: true },
+    ctx(),
+  )
+  const result = await runReport('reporting.progress', { project: name }, ctx())
+  assert.equal(result.data.checkpointStatus.state, 'paused')
+  assert.equal(result.data.conversionGoal.count, 12)
+  assert.equal(result.data.excludedConversionChecks, 2)
+  assert.equal(result.data.conversionChecks, undefined)
+  const history = await run({ record: false })
+  assert.equal(history.data.issues[0].checkpoints[0].eventScope, 'historical')
+  assert.equal(
+    history.data.issues[0].checkpoints[0].conversion.eventName,
+    'sign_up',
+  )
+  assert.ok(
+    parse(renderReport(history, 'csv'), { columns: true }).every(
+      (row) => row.eventScope === 'historical',
+    ),
+  )
 })

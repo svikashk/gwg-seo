@@ -6,6 +6,7 @@ import { pathOnly } from './reports/conversions.js'
 const fields = `
   dryRun batchDigest previewOmitted rejectedCount estimateOnly pricesChecked estimatedUsdMax estimatedAhrefsUnitsMax
   estimatedCost cost costUsd providerCostUsd usage skippedCalls submission
+  checkpointStatus checkpointMode excludedConversionChecks
   saved webhook savedAs savedSnapshot snapshot freshSnapshot previousSnapshot savedBaseline
   project site url start startDate endDate window previousWindow scope mode
   domain host origin siteUrl pageUrl target available limitation

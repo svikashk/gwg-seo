@@ -53,6 +53,7 @@ export type Profile = {
   webhookUrl?: string
   scheduledNotifications?: boolean
   outcomeGoal?: OutcomeGoal | null
+  outcomeRevision?: string
   baseline?: Baseline
   baselines?: Baseline[]
   lastAudit?: {

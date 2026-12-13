@@ -194,7 +194,8 @@ Fix first, then verify (saved project needed):
    from the seasonal comparison. Report withheld controls with the reason.
    Preview an authorized retry with `recheckControls: true` and `record: false`.
    For GA4, ask which completed action matters. Verify the exact saved property, event, single origin and distinct path scope. Ask permission for the reads. Preview with `record: false` and `outcomeGoal` set to those values. Only enable future reads using `project checkpoints` or a saved profile after explicit approval. Show the organic before and after counts independently of search clicks. Keep missing pages unknown and avoid adding overlapping checks.
-6. `reporting.progress` for the weekly summary. `gwg-seo schedule` prints a
+   Check `checkpointStatus.state` before interpreting earlier measurements. A paused choice requires fresh approval even if the original event returns. Never reactivate it automatically. Check `checkpointMode` to distinguish a one-run request from a standing choice.
+6. `reporting.progress` for the weekly summary. Check `excludedConversionChecks` and keep earlier comparisons separate from the current all-channel occurrences. `gwg-seo schedule` prints a
    job; install it only when the user asks (`--install`).
 
 For approved index inspections, read selection.nextCursor and retryUrls

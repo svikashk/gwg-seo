@@ -11,6 +11,11 @@ import https from 'node:https'
 import ipaddr from 'ipaddr.js'
 import { z } from 'zod'
 import {
+  checkpointColumns,
+  checkpointStatus,
+  weeklyColumns,
+} from '../conversion-consent.js'
+import {
   coverageGaps,
   type Finding,
   failure,
@@ -37,6 +42,7 @@ import {
 } from './commercial-priority.js'
 import {
   conversionCheckpoints,
+  currentEvidence,
   matchesProject,
   type OutcomeGoal,
   outcomeGoalSchema,
@@ -208,8 +214,19 @@ function render(
   summary: string,
 ) {
   if (fmt === 'csv' || fmt === 'markdown') data.renderedFormat = fmt
-  if (fmt === 'csv') data.rendered = toCsv(rows, columns)
-  else if (fmt === 'markdown')
+  if (fmt === 'csv') {
+    const context =
+      'excludedConversionChecks' in data
+        ? weeklyColumns(data)
+        : checkpointColumns(data)
+    const metadata = Object.keys(context)
+    data.rendered = metadata.length
+      ? toCsv(
+          rows.length ? rows.map((r) => ({ ...r, ...context })) : [context],
+          [...columns, ...metadata],
+        )
+      : toCsv(rows, columns)
+  } else if (fmt === 'markdown')
     data.rendered = `${summary}\n\n${rows.length ? markdownTable(rows, columns) : '_No rows._'}\n`
   return data
 }
@@ -705,7 +722,8 @@ async function profileReport(
   ctx: RunContext,
 ) {
   const store = storeOf(ctx)
-  const project = await store.project(input.project)
+  const selection = await store.projectState(input.project)
+  const { project } = selection
   let profile = await loadProfile(store, input.project)
   const action = input.action ?? 'view'
   const reasons: string[] = []
@@ -748,6 +766,11 @@ async function profileReport(
         )
     }
     profile = { ...profile, ...fields, updatedAt: nowOf(ctx) }
+    if (fields.outcomeGoal !== undefined) {
+      profile.outcomeRevision = fields.outcomeGoal
+        ? selection.revision
+        : undefined
+    }
     if (fields.customerFit) {
       profile.customerFit = normalizeFit(fields.customerFit)
       profile.customerFitOrigin = new URL(project.url).origin
@@ -800,14 +823,19 @@ async function profileReport(
     ...profile.conversionPages.map((r) => ({ kind: 'conversion', ...r })),
     ...profile.highValuePages.map((r) => ({ kind: 'high-value', ...r })),
   ]
+  const approval = checkpointStatus(selection, profile)
+  if (approval.state === 'paused')
+    reasons.push(approval.message + ' ' + approval.nextStep)
   const summary = `Profile ${input.project}: ${profile.goals.length} goals, ${profile.offerings.length} offerings, ${profile.competitors.length} competitors, ${profile.conversionPages.length} conversion pages, ${profile.highValuePages.length} high-value pages, baseline ${profile.baseline ? profile.baseline.capturedAt.slice(0, 10) : 'not captured'}, webhook ${profile.webhookUrl ? 'set' : 'not set'}.${confirmedFit(profile, project) ? ` Customer fit uses ${profile.customerFit?.industries.length} industry values and stage ${profile.customerFit?.qualifiedStage}.` : ''}`
   return report(
     'project.profile',
     render(
       {
         project,
+        checkpointStatus: approval,
         profile: {
           ...profile,
+          outcomeRevision: undefined,
           baselines: undefined,
           webhookUrl: undefined,
           webhookConfigured: !!profile.webhookUrl,
@@ -929,10 +957,12 @@ async function baselineReport(
     r.data = { project: input.project, baseline: null, saved: false }
     return r
   }
-  profile.baseline = b
-  profile.baselines = [...(profile.baselines ?? []), b].slice(-20)
-  if (b.audit) profile.lastAudit = { at: b.capturedAt, ...b.audit }
-  await store.write(`profile-${input.project}`, profile)
+  // A long audit must not reinstate a permission revoked while it ran.
+  const latest = await loadProfile(store, input.project)
+  latest.baseline = b
+  latest.baselines = [...(latest.baselines ?? []), b].slice(-20)
+  if (b.audit) latest.lastAudit = { at: b.capturedAt, ...b.audit }
+  await store.write(`profile-${input.project}`, latest)
   const summary = `Baseline for ${input.project} captured ${b.capturedAt.slice(0, 10)}: ${b.search ? `${b.search.totals.clicks} clicks and ${b.search.totals.impressions} impressions from ${b.search.window.startDate} to ${b.search.window.endDate}, ${b.search.conversionPages.length} conversion page rows` : 'no search data'}${b.audit ? `; audit score ${b.audit.score}` : ''}.`
   r.data = render(
     { project: input.project, baseline: b, saved: true, summary },
@@ -1924,7 +1954,13 @@ function savedEvidence(issue: Issue) {
     : {}
 }
 
-function checkpointRow(issue: Issue, cp: Checkpoint, conversionOnly: boolean) {
+function checkpointRow(
+  issue: Issue,
+  cp: Checkpoint,
+  conversionOnly: boolean,
+  goal: OutcomeGoal | null | undefined,
+  revision?: string,
+) {
   const c = cp.conversion
   return {
     id: issue.id,
@@ -1952,6 +1988,13 @@ function checkpointRow(issue: Issue, cp: Checkpoint, conversionOnly: boolean) {
     controlNote: cp.search?.control?.note ?? '',
 
     conversionOnly,
+    eventProperty: c?.property ?? '',
+    eventOrigin: c?.singleOrigin ?? '',
+    eventScope: c
+      ? goal && currentEvidence(issue, c, goal, revision)
+        ? 'current'
+        : 'historical'
+      : '',
     eventName: c?.eventName ?? '',
     channel: c?.channel ?? '',
     beforeStart: c?.before.startDate ?? '',
@@ -1983,7 +2026,8 @@ async function outcomesReport(
   ctx: RunContext,
 ) {
   const store = storeOf(ctx)
-  const project: Project = await store.project(input.project)
+  const selection = await store.projectState(input.project)
+  const { project } = selection
   const profile = await loadProfile(store, input.project)
   const guard = {
     minImpressions: input.minImpressions ?? NOISE_GUARD.minImpressions,
@@ -2004,17 +2048,24 @@ async function outcomesReport(
     )
   const goal =
     input.outcomeGoal === undefined ? profile.outcomeGoal : input.outcomeGoal
+  const approval = checkpointStatus(selection, profile)
+  const implicit = input.outcomeGoal === undefined
+  const paused = implicit && approval.state === 'paused'
   const tracker =
-    goal && matchesProject(goal, project)
+    goal && !paused && matchesProject(goal, project)
       ? conversionCheckpoints(
           goal,
           ctx,
           at,
           reasons,
           input.recheckMissingEvents,
+          selection.revision,
         )
       : undefined
-  if (goal && !tracker) reasons.push(wrongGoal)
+  const refusal = paused
+    ? approval.message + ' ' + approval.nextStep
+    : wrongGoal
+  if (goal && !tracker) reasons.push(refusal)
   if (tracker)
     reasons.push(
       'GA4 uses exact event occurrences in Organic Search sessions on the affected landing paths. Repeats count. The GA4 reporting time zone can differ from Search Console. No lead, revenue or causal lift is inferred.',
@@ -2105,6 +2156,18 @@ async function outcomesReport(
   const results: unknown[] = []
   for (const issue of shipped) {
     const shippedAt = issue.shippedAt as string
+    const display = (cp: Checkpoint) =>
+      cp.conversion
+        ? {
+            ...cp,
+            eventScope:
+              tracker &&
+              goal &&
+              currentEvidence(issue, cp.conversion, goal, selection.revision)
+                ? 'current'
+                : 'historical',
+          }
+        : cp
     const done = new Set(
       issue.checkpoints.filter((c) => !c.retry).map((c) => c.day),
     )
@@ -2169,7 +2232,13 @@ async function outcomesReport(
     }
     for (const cp of backfills) {
       rows.push({
-        ...checkpointRow(issue, cp, !revised.has(cp)),
+        ...checkpointRow(
+          issue,
+          cp,
+          !revised.has(cp),
+          tracker ? goal : null,
+          selection.revision,
+        ),
         controlRecheck: revised.has(cp),
       })
     }
@@ -2181,7 +2250,7 @@ async function outcomesReport(
         status: issue.status,
         shippedAt,
         newCheckpoints: [],
-        checkpoints: issue.checkpoints,
+        checkpoints: issue.checkpoints.map(display),
         nextCheckpoint: next
           ? { day: next, availableFrom: addDays(shippedAt, next + 3) }
           : null,
@@ -2383,7 +2452,15 @@ async function outcomesReport(
       await saveIssue(store, issue)
     }
     for (const cp of fresh) {
-      rows.push(checkpointRow(issue, cp, false))
+      rows.push(
+        checkpointRow(
+          issue,
+          cp,
+          false,
+          tracker ? goal : null,
+          selection.revision,
+        ),
+      )
       if (cp.search?.verdict === 'worse')
         findings.push(
           finding(
@@ -2411,7 +2488,7 @@ async function outcomesReport(
       statusBefore: before,
       status: issue.status,
       shippedAt,
-      newCheckpoints: fresh,
+      newCheckpoints: fresh.map(display),
       nextCheckpoint: fresh.some((c) => c.retry)
         ? {
             day: fresh.find((c) => c.retry)?.day,
@@ -2441,7 +2518,7 @@ async function outcomesReport(
   const goalSummary = tracker
     ? ` ${converted} of ${tracker.updates.length} organic event checks have both windows. Repeat events count. Timing alone cannot establish cause.`
     : goal
-      ? ` ${wrongGoal}`
+      ? ` ${refusal}`
       : ''
   const retryCount = results.reduce<number>(
     (n, item) =>
@@ -2466,6 +2543,8 @@ async function outcomesReport(
         today,
         guard,
         recorded: record,
+        checkpointStatus: approval,
+        checkpointMode: !tracker ? 'none' : implicit ? 'saved' : 'one-run',
         issues: results,
         ...(controlSummary ? { controlSummary, controlUpdates } : {}),
         ...(tracker
@@ -2515,9 +2594,12 @@ async function outcomesReport(
               'controlRecheck',
             ]
           : []),
-        ...(tracker
+        ...(tracker || rows.some((row) => row.eventName)
           ? [
               'conversionOnly',
+              'eventScope',
+              'eventProperty',
+              'eventOrigin',
               'eventName',
               'channel',
               'beforeStart',
@@ -2551,7 +2633,8 @@ async function progressReport(
   ctx: RunContext,
 ) {
   const store = storeOf(ctx)
-  const project = await store.project(input.project)
+  const selection = await store.projectState(input.project)
+  const { project } = selection
   const profile = await loadProfile(store, input.project)
   const issues = await loadIssues(store, input.project)
   const days = input.days ?? 7
@@ -2628,12 +2711,24 @@ async function progressReport(
     reasons.push(
       'Some comparison pages lack usable evidence or had a recorded change. Inspect the control note on each checkpoint.',
     )
+  const approval = checkpointStatus(selection, profile)
+  if (approval.state === 'paused')
+    reasons.push(approval.message + ' ' + approval.nextStep)
+  let excludedConversionChecks = 0
   const eventChecks = issues.flatMap((issue) =>
     issue.checkpoints.flatMap((cp) => {
       const c = cp.conversion
-      return c && c.computedAt >= since && c.computedAt <= now.toISOString()
-        ? [{ id: issue.id, day: cp.day, conversion: c }]
-        : []
+      if (!c || !(c.computedAt >= since && c.computedAt <= now.toISOString()))
+        return []
+      if (
+        approval.state !== 'active' ||
+        !profile.outcomeGoal ||
+        !currentEvidence(issue, c, profile.outcomeGoal, selection.revision)
+      ) {
+        excludedConversionChecks++
+        return []
+      }
+      return [{ id: issue.id, day: cp.day, conversion: c }]
     }),
   )
   const { outcomes: past, learning } = learningSample(
@@ -2737,6 +2832,7 @@ async function progressReport(
     const name = project.conversionEvent
     const label = project.conversionLabel ?? name
     goal = {
+      property: project.analyticsProperty,
       eventName: name,
       label,
       startDate,
@@ -2814,6 +2910,17 @@ async function progressReport(
       : []),
     ...(caution ? [caution] : []),
     ...(goalText ? [goalText] : []),
+    ...(project.analyticsProperty || approval.state === 'paused'
+      ? [
+          approval.message,
+          ...(approval.state === 'paused' ? [approval.nextStep] : []),
+        ]
+      : []),
+    ...(excludedConversionChecks
+      ? [
+          `Excluded ${excludedConversionChecks} recent organic checks outside the current approval or page scope. Their measurements remain in the issue history.`,
+        ]
+      : []),
     ...(eventChecks.length
       ? [
           `${eventChecks.filter((r) => r.conversion.delta !== null).length} of ${eventChecks.length} recent organic event checks include both windows. Overlapping pages or periods can count the same action more than once. Review each fix separately.`,
@@ -2880,6 +2987,8 @@ async function progressReport(
         next: top,
         learning,
         trafficScope: scope,
+        checkpointStatus: approval,
+        excludedConversionChecks,
         ...(goal ? { conversionGoal: goal } : {}),
         ...(eventChecks.length ? { conversionChecks: eventChecks } : {}),
         baseline: compare,

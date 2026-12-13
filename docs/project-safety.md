@@ -56,3 +56,9 @@ Review aggregate counts before requesting landing paths. For a Node integration,
 > Use @getwickedgrowth/seo locally. Show the current project, URL, property and saved conversion choice. Ask which completed business action matters and whether repeats count. Ask before reading the specified GA4 property. Show recent choices and warn me if discovery is incomplete. Wait for my exact event name. Preview that event with summaryOnly enabled and include dates, coverage, Organic Search occurrences and key events. Keep missing numbers unknown. Ask before changing any saved choice. If the project or property is ambiguous, stop and ask me to resolve it.
 
 To replay the offline tests in a built checkout, run `node --test test/project-safety.test.mjs`.
+
+## Retire a project without transferring permissions
+
+`gwg-seo project remove sample` removes the project configuration and disables scheduled notifications. The local profile, saved webhook address and issue history remain. Changing the origin through the Node library also disables scheduled notifications. A local record keeps the original origin so another site cannot inherit that name. Remove any installed schedule separately. Recreating the original project can bring back its history. Review its profile before enabling notifications again. Confirm organic GA4 tracking separately. For a different site or a name with older unbound history, choose a fresh name.
+
+Before applying a project change, the CLI checks that an output file is new and its directory is writable. If a race or a disk failure prevents writing after a change, use `project show` and `project.profile` to check the saved state before retrying.

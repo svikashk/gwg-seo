@@ -21,6 +21,23 @@ The preview makes the authorized reads and leaves the ledger alone. To persist t
 gwg-seo project checkpoints example --clear
 ```
 
+## When the weekly choice changes
+
+In a fictional workspace I tracked `sign_up` for two shipped fixes. The team later chose `workspace_ready` because an empty account could never complete onboarding. In my weekly replay I saw 12 occurrences of the new action across all channels. Both signup checks stayed in the issue history. Subtracting two from twelve would mix comparisons with actions.
+
+| What I saw | What I checked next |
+| --- | --- |
+| `checkpointStatus.state` was `active` | I checked the case-sensitive event, numeric property and site. A label edit alone kept approval. |
+| `paused` after a new property, a different event, a clear or a site change | I checked the trigger, reporting dates and landing paths with the owner. Restoring the earlier name still required new approval. |
+| `off` | I left organic tracking disabled until the owner approved it. The weekly event could still be selected. |
+| Two in `excludedConversionChecks` | I looked up the original issues. The weekly report excluded those recent checks from its organic comparison because the scope changed. Each check compares two periods for a fix. |
+
+Run `gwg-seo reports run project.profile --project example` for a local review. Ask the owner which completed action matters, whether a retry counts twice and when the trigger began recording. If the property covers only this origin and every path identifies one page, ask separately to run `gwg-seo project checkpoints example`. Review the question before confirming. Use `gwg-seo project conversions example --clear` to clear the weekly selection. Use `gwg-seo project checkpoints example --clear` to disable only the organic comparisons.
+
+`issues.outcomes` reports the saved permission separately from `checkpointMode` for this run. An explicit matching goal applies once and leaves the saved permission alone. Pass `outcomeGoal: null` to skip organic comparisons on this run. Keep earlier windows under their original event. A completed check does not get rewritten with another event. A day-28 check can use the new event if both windows are observable. Treat gaps before a tracking change as unknown. A new approval still permits reads for previous shipments.
+
+In Node, `configureCheckpoints(store, "example", false, ask)` uses the same confirmation as the CLI. Supply an async function that shows the full question and returns the owner's answer. It reads local settings only. If someone changes the choice during confirmation, inspect the project again. In local MCP inspect `project.profile` before proposing a write. Confirm the exact values with the owner before passing `action: "set"` and `outcomeGoal`.
+
 ## Preview one issue from an agent
 
 The CLI, local MCP and Node library accept the same report parameters. The example below uses a fictional issue ID. Set the numeric property, event and origin to the values already confirmed for your project. To opt in for one run, pass the object directly to `issues.outcomes`. To opt out for this run, use `outcomeGoal: null`. To enable future reads, pass the object to `project.profile` with `action: "set"` only after approval.

@@ -125,6 +125,10 @@ In discovery, `events` contains selectable names and `observed` indicates whethe
 
 Dates use [inclusive GA4 date ranges](https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/DateRange). GWG chooses the default end date from the UTC calendar and backs off three days to allow for processing. On December 13, 2026 the default ran November 13 through December 10. GA4 reports its property’s calendar days. Check the property time zone when comparing CRM or server timestamps. Supplying just an end date selects the 28 days ending on that date.
 
+## Check what will change
+
+If discovery returns an empty list, type the confirmed event name or cancel. The picker requests that event directly and keeps the previous choice if it cannot verify a positive count. A preview shows `wouldPauseCheckpoints`. After saving, inspect `checkpointStatus` in the setup result or a successful `remember` response. [Review the separate approval for organic checks](organic-checkpoints.md#when-the-weekly-choice-changes) before expecting the next follow-up to read GA4.
+
 ## Use the saved choice in a weekly review
 
 ```sh

@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { ga4Rows } from '../google.js'
-import type { Project } from '../store.js'
+
+export { matchesProject } from '../conversion-consent.js'
+
 import { eventSchema, pathOnly } from './conversions.js'
 import {
   type Checkpoint,
@@ -48,13 +50,6 @@ export type ConversionCheck = OutcomeGoal & {
 }
 export const wrongGoal =
   'The GA4 checkpoint settings differ from the project. Confirm the property, event and single origin again before measuring conversions.'
-export function matchesProject(goal: OutcomeGoal, project: Project) {
-  return (
-    goal.property === project.analyticsProperty &&
-    goal.eventName === project.conversionEvent &&
-    goal.singleOrigin === new URL(project.url).origin
-  )
-}
 function sameGoal(a: OutcomeGoal, b: OutcomeGoal) {
   return (
     a.eventName === b.eventName &&
@@ -174,12 +169,43 @@ function issuePaths(issue: Issue, origin: string) {
   return paths.size ? paths : undefined
 }
 
+function evidenceHash(
+  issue: Issue,
+  paths: Set<string> | null | undefined,
+  revision?: string,
+) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        issue.shippedAt,
+        ...Array.from(paths ?? []).sort(),
+        ...(revision ? [revision] : []),
+      ]),
+    )
+    .digest('hex')
+}
+
+export function currentEvidence(
+  issue: Issue,
+  check: ConversionCheck,
+  goal: OutcomeGoal,
+  revision?: string,
+) {
+  return (
+    sameGoal(check, goal) &&
+    check.channel === 'Organic Search' &&
+    check.scopeHash ===
+      evidenceHash(issue, issuePaths(issue, goal.singleOrigin), revision)
+  )
+}
+
 export function conversionCheckpoints(
   goal: OutcomeGoal,
   ctx: RunContext,
   at: string,
   reasons: string[],
   recheckMissing = false,
+  revision?: string,
 ) {
   const cache = new Map<string, Promise<PageData>>()
   const updates: { id: string; day: number; conversion: ConversionCheck }[] = []
@@ -209,14 +235,10 @@ export function conversionCheckpoints(
     if (!issue.shippedAt) return false
     const w = outcomeWindows(issue.shippedAt, cp.day)
     const paths = issuePaths(issue, goal.singleOrigin)
-    const scopeHash = createHash('sha256')
-      .update(
-        JSON.stringify([issue.shippedAt, ...Array.from(paths ?? []).sort()]),
-      )
-      .digest('hex')
+    const scopeHash = evidenceHash(issue, paths, revision)
     if (prior && prior.scopeHash !== scopeHash) {
       reasons.push(
-        'The affected landing paths changed. Kept the earlier checkpoint without combining different pages.',
+        'The affected landing paths changed or the weekly event was reselected. Kept the earlier checkpoint without combining different pages.',
       )
       return false
     }

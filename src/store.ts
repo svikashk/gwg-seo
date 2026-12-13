@@ -27,6 +27,7 @@ export type Project = {
   conversionEvent?: string
   conversionLabel?: string
 }
+type StoredProject = Project & { conversionRevision?: string }
 export class LocalStore {
   readonly root: string
   constructor(root = process.env.GWG_SEO_HOME ?? join(homedir(), '.gwg-seo')) {
@@ -168,13 +169,17 @@ export class LocalStore {
     const ids = await this.ids('project-')
     const projects: Project[] = []
     for (const id of ids) {
-      const p = await this.read<Project>(id)
-      if (p) projects.push(p)
+      const raw = await this.read<StoredProject>(id)
+      if (raw) {
+        const { conversionRevision: _, ...p } = raw
+        projects.push(p)
+      }
     }
     return projects
   }
   async putProject(project: Project) {
-    const p = { ...project, url: webUrl(project.url) }
+    const { conversionRevision: _, ...fields } = project as StoredProject
+    const p = { ...fields, url: webUrl(project.url) }
     if (p.analyticsProperty && !/^\d+$/.test(p.analyticsProperty))
       throw new GwgError(
         'INVALID_PROPERTY',
@@ -200,13 +205,54 @@ export class LocalStore {
         'INVALID_INPUT',
         'Use a short business label for a selected event. Omit personal data.',
       )
-    await this.write(`project-${p.name}`, p)
+    const previous = await this.read<StoredProject>(`project-${p.name}`)
+    if (!previous) {
+      const retired = await this.read<{ origin: string }>(`retired-${p.name}`)
+      if (
+        (retired && retired.origin !== new URL(p.url).origin) ||
+        (!retired && (await this.read(`profile-${p.name}`)))
+      )
+        throw new GwgError(
+          'PROJECT_CHANGED',
+          'This name has retained project history. Restore the original site or choose a new name.',
+        )
+    }
+    if (previous && new URL(previous.url).origin !== new URL(p.url).origin)
+      await this.suspendNotifications(p.name)
+    const same =
+      previous &&
+      previous.analyticsProperty === p.analyticsProperty &&
+      previous.conversionEvent === p.conversionEvent &&
+      new URL(previous.url).origin === new URL(p.url).origin
+    // Commit scope and revision in the same atomic rename. Labels are cosmetic.
+    await this.write(`project-${p.name}`, {
+      ...p,
+      conversionRevision: same ? previous.conversionRevision : randomUUID(),
+    })
     return p
   }
   async project(name: string) {
-    const p = await this.read<Project>(`project-${name}`)
+    return (await this.projectState(name)).project
+  }
+  async projectState(name: string) {
+    const p = await this.read<StoredProject>(`project-${name}`)
     if (!p) throw new GwgError('PROJECT_MISSING', 'Project was not found.')
-    return p
+    const { conversionRevision: revision, ...project } = p
+    return { project, revision }
+  }
+  private async suspendNotifications(name: string) {
+    const profile = await this.read<Record<string, unknown>>(`profile-${name}`)
+    if (profile?.scheduledNotifications)
+      await this.write(`profile-${name}`, {
+        ...profile,
+        scheduledNotifications: false,
+      })
+  }
+  async retireProject(name: string) {
+    const current = await this.project(name)
+    await this.suspendNotifications(name)
+    await this.write(`retired-${name}`, { origin: new URL(current.url).origin })
+    await this.remove(`project-${name}`)
   }
   async save(value: Report) {
     const id = `snapshot-${Date.now()}-${randomUUID().slice(0, 8)}`

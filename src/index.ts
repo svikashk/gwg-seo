@@ -1,3 +1,4 @@
+export { configureCheckpoints } from './checkpoint-setup.js'
 export { configureConversions } from './conversion-setup.js'
 export type { CrawlOptions } from './crawl.js'
 export { auditPage, crawlSite, inspectRobots, inspectSitemap } from './crawl.js'

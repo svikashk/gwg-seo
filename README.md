@@ -436,6 +436,8 @@ For answer analysis, see the [AI fact review guide](docs/ai-fact-evidence.md) fo
 
 ## Google data
 
+When the event or property changes, [check the saved approval](docs/organic-checkpoints.md#when-the-weekly-choice-changes). Earlier organic comparisons stay in the issue history. Restoring a previous event requires renewed approval.
+
 With a confirmed event, run `gwg-seo project checkpoints example` to opt into [organic event comparisons](docs/organic-checkpoints.md) for affected landing pages. Deployment verification and Search Console outcomes stay independent. The [read-only verification guide](docs/google-verification.md) separates live results from fixtures.
 
 A live read-only check on December 13, 2026 used a GWG service account. Search Console and GA4 both returned landing pages. The overview returned page changes. The decay and AI referral reports had no qualifying rows for that week. URL Inspection returned one indexed-record response for a URL in that sample. Interactive OAuth remains fixture-tested.

@@ -144,3 +144,39 @@ test('a partial preview explains channel evidence and warns about a browsing eve
   assert.equal(p.saved, false)
   assert.equal((await ctx.store.project(project)).conversionEvent, undefined)
 })
+
+test('empty GA4 discovery offers exact-name recovery, requires positive evidence and asks before saving', async (t) => {
+  const ctx = await context(t)
+  const fetch = ctx.google.fetch
+  let reads = 0
+  ctx.google.fetch = async (...args) => {
+    reads++
+    return JSON.parse(args[1].body).dimensionFilter
+      ? fetch(...args)
+      : Response.json({ rowCount: 0, rows: [] })
+  }
+  const prompts = []
+  const answers = ['book_demo', 'Booking confirmed', 'yes']
+  const ask = async (question) => {
+    prompts.push(question)
+    return answers.shift() ?? ''
+  }
+  const saved = await configureConversions({ project, ask }, ctx)
+  assert.equal(saved.saved, true)
+  assert.equal(saved.currentEvent, 'book_demo')
+  assert.match(prompts[0], /no recent event names/)
+  assert.match(prompts[1], /12 occurrences/)
+  assert.match(prompts[2], /Booking confirmed/)
+  assert.equal(reads, 2)
+  answers.push('missing_event')
+  const missing = await configureConversions({ project, ask }, ctx)
+  assert.equal(missing.saved, false)
+  assert.equal(missing.currentEvent, 'book_demo')
+  const declined = await configureConversions({ project, ask }, ctx)
+  assert.equal(declined.saved, false)
+  assert.equal(reads, 5)
+  assert.equal(
+    (await ctx.store.project(project)).conversionLabel,
+    'Booking confirmed',
+  )
+})

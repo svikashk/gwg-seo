@@ -48,7 +48,8 @@ const help = `GWG SEO: local website audits and search reports
   gwg-seo reports describe <id>         Read an input schema
   gwg-seo reports run <id> --params '{}' Run a report
   gwg-seo project add <name> --url <url> Save a local project
-  gwg-seo project list|show|remove [name]
+  gwg-seo project remove <name>         Keep history and disable scheduled notifications
+  gwg-seo project list|show [name]
   gwg-seo project checkpoints <name> [--clear]   Set up organic GA4 outcome checks
   gwg-seo project today <name>               Choose the outcome for today's priorities
   gwg-seo project conversions <name>         Choose a GA4 event with a preview
@@ -235,7 +236,7 @@ async function main() {
     )
   // Fail before running a paid or stateful report for an unusable path.
   // The write still uses exclusive creation to handle a race after preflight.
-  if (reportCommand && flags.output !== undefined) {
+  if ((reportCommand || command === 'project') && flags.output !== undefined) {
     if (!flags.output)
       throw new GwgError('OUTPUT_PATH', 'Provide a new filename for --output.')
     const exists = await lstat(flags.output).then(
@@ -593,14 +594,14 @@ async function main() {
           return
         }
         const updated = await store.project(projectName)
-        await emit(
+        const saved =
           flags.site === undefined
             ? updated
             : await store.putProject({
                 ...updated,
                 searchConsoleSite: flags.site,
-              }),
-        )
+              })
+        await emit({ ...saved, checkpointStatus: result.checkpointStatus })
         return
       }
       if (
@@ -623,7 +624,10 @@ async function main() {
         try {
           const result = await setupGoal(projectName, !flags.event)
           if (result?.saved) {
-            await emit(await store.project(projectName))
+            await emit({
+              ...(await store.project(projectName)),
+              checkpointStatus: result.checkpointStatus,
+            })
             return
           }
         } catch (error) {
@@ -641,7 +645,7 @@ async function main() {
     }
     if (action === 'remove') {
       exact(3)
-      await store.remove(`project-${requireValue(name, 'project name')}`)
+      await store.retireProject(requireValue(name, 'project name'))
       await emit({ removed: name })
       return
     }

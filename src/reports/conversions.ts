@@ -1,5 +1,10 @@
 import { z } from 'zod'
 import {
+  checkpointStatus,
+  readApproval,
+  sameSelection,
+} from '../conversion-consent.js'
+import {
   dateRange,
   type Ga4Request,
   ga4Limitations,
@@ -425,9 +430,15 @@ async function run(input: Input, ctx: RunContext) {
       'Choose discovery or an explicit event name, then retry.',
     )
   const dates = period(input, ctx)
-  const project = input.project
-    ? await (ctx.store ?? new LocalStore()).project(input.project)
+  const store = ctx.store ?? new LocalStore()
+  const selection = input.project
+    ? await store.projectState(input.project)
     : undefined
+  const project = selection?.project
+  const approval =
+    input.remember && project
+      ? await readApproval(store, project.name)
+      : undefined
   const property = input.property ?? project?.analyticsProperty
   if (!property || !propertyId.safeParse(property).success)
     throw new GwgError(
@@ -525,20 +536,19 @@ async function run(input: Input, ctx: RunContext) {
   let remembered = false
   if (input.remember && project && eventName) {
     if (totals.count && totals.count > 0) {
-      const store = ctx.store ?? new LocalStore()
-      const latest = await store.project(project.name)
+      const latest = await store.projectState(project.name)
       if (
-        latest.analyticsProperty !== property ||
-        latest.url !== project.url ||
-        latest.conversionEvent !== project.conversionEvent ||
-        latest.conversionLabel !== project.conversionLabel
+        !selection ||
+        !sameSelection(selection, latest) ||
+        JSON.stringify(approval) !==
+          JSON.stringify(await readApproval(store, project.name))
       )
         throw new GwgError(
           'PROJECT_CHANGED',
           'Project changed during setup. Review and retry.',
         )
       await store.putProject({
-        ...latest,
+        ...latest.project,
         conversionEvent: eventName,
         conversionLabel: input.conversionLabel ?? label ?? eventName,
       })
@@ -548,6 +558,13 @@ async function run(input: Input, ctx: RunContext) {
         'No positive event observations. The existing project choice was preserved.',
       )
   }
+  const after =
+    remembered && project
+      ? checkpointStatus(
+          await store.projectState(project.name),
+          await readApproval(store, project.name),
+        )
+      : undefined
   const summaryOnly = !!eventName && input.summaryOnly === true
   const out = report(
     'analytics.conversions',
@@ -557,6 +574,7 @@ async function run(input: Input, ctx: RunContext) {
       eventName: eventName ?? null,
       label: remembered ? (input.conversionLabel ?? label ?? eventName) : label,
       remembered,
+      ...(after ? { checkpointStatus: after } : {}),
       selectionSource,
       ...dates,
       events,
@@ -584,11 +602,14 @@ async function run(input: Input, ctx: RunContext) {
       sampled,
       groupedOther,
       triggerCheck: eventName ? triggerGuidance(eventName) : null,
-      nextStep: !observed
-        ? 'Check the event name and tracking period. Try discovery with a wider window.'
-        : eventName
-          ? triggerGuidance(eventName)
-          : 'Choose the event that matches your goal and rerun with its exact eventName. No event was selected.',
+      nextStep:
+        after?.state === 'paused'
+          ? after.nextStep
+          : !observed
+            ? 'Check the event name and tracking period. Try discovery with a wider window.'
+            : eventName
+              ? triggerGuidance(eventName)
+              : 'Choose the event that matches your goal and rerun with its exact eventName. No event was selected.',
       interpretation: eventName
         ? 'Counts refer to the exact event in the returned landing-page and session-source rows. Key events reflect GA4 reporting. Each occurrence may repeat for the same person. No unique lead, revenue or causality is inferred. Assistant names are source-based hints.'
         : 'Recent observed event names, ordered by count. A key event count of zero cannot establish the current GA4 configuration. No GA4 settings were changed.',

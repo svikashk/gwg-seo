@@ -489,7 +489,7 @@ test('compact event preview in local MCP agrees with the library without sharing
   )
   const { createMcpServer } = await import('../dist/mcp.js')
   const store = await local(t)
-  const ctx = { store, ...fixture(discover, preview, preview) }
+  const ctx = { store, ...fixture(discover, preview, preview, preview) }
   const client = new Client({ name: 'fixture', version: '1' })
   const server = createMcpServer(ctx)
   const [a, b] = InMemoryTransport.createLinkedPair()
@@ -525,6 +525,39 @@ test('compact event preview in local MCP agrees with the library without sharing
     /\/pricing|chatgpt\.com|newsletter|\/article/,
   )
   assert.deepEqual(await store.project(project), initial)
+  const approve = async (name) =>
+    ask('seo_run', {
+      id: 'project.profile',
+      params: {
+        project,
+        action: 'set',
+        outcomeGoal: {
+          property,
+          eventName: name,
+          singleOrigin: 'https://example.com',
+        },
+      },
+    })
+  assert.equal((await approve(eventName)).data.checkpointStatus.state, 'active')
+  const saved = await ask('seo_run', {
+    id,
+    params: {
+      project,
+      eventName: 'sign_up',
+      remember: true,
+      summaryOnly: true,
+    },
+  })
+  assert.equal(saved.data.checkpointStatus.state, 'paused')
+  assert.doesNotMatch(JSON.stringify(saved), /demo_submit|pricing|newsletter/)
+  const status = await ask('seo_run', {
+    id: 'issues.outcomes',
+    params: { project, record: false },
+  })
+  assert.equal(status.data.checkpointStatus.state, 'paused')
+  assert.equal(status.data.checkpointMode, 'none')
+  assert.equal((await approve('sign_up')).data.checkpointStatus.state, 'active')
+  assert.equal(ctx.calls.length, 4)
   assert.deepEqual(await store.ids('snapshot-'), [])
 })
 
