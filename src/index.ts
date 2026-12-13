@@ -50,7 +50,20 @@ export type {
 export { summarizeBingKeywords } from './reports/bing-analysis.js'
 >>>>>>> feat/0.5-bing
 export { classifyQuery } from './reports/deep-search-classify.js'
+<<<<<<< HEAD
 export { AI_CHANNEL, reconcileAiChannel } from './reports/search.js'
+=======
+export type {
+  CruxHistorySummary,
+  CwvMetricSummary,
+  EntitySummary,
+  KgEntity,
+} from './reports/google-key-analysis.js'
+export {
+  summarizeCruxHistory,
+  summarizeEntities,
+} from './reports/google-key-analysis.js'
+>>>>>>> feat/0.5-gapi
 export type { AiFeaturesInput } from './reports/search-ai-analysis.js'
 export { analyzeAiFeatures } from './reports/search-ai-analysis.js'
 export type {

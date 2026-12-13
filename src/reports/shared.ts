@@ -13,6 +13,8 @@ export type Requirement =
   | 'dataforseo'
   | 'llm'
   | 'pagespeed'
+  /** GOOGLE_API_KEY with the Chrome UX Report and Knowledge Graph Search APIs enabled. */
+  | 'google-api-key'
   | 'local-file'
   | 'snapshots'
 

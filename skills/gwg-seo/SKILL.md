@@ -26,7 +26,8 @@ Pick reports by question:
   Video, News, Discover, Google News), `search.appearance` (rich results),
   `search.hourly` (fresh drops in the last 24 hours).
 - AI visibility: `ai.crawlability`, `ai.answerability`, `ai.llms-txt-check`,
-  `ai.entity-signals`, `search.ai-referrals`, `search.ai-features` (AI Overviews
+  `ai.entity-signals`, `ai.entity-graph` (Google Knowledge Graph entity match,
+  needs GOOGLE_API_KEY), `search.ai-referrals`, `search.ai-features` (AI Overviews
   and AI Mode clicks and impressions per page from Search Console); prompt tests
   via `ai.prompt-run` (OpenAI, Anthropic, Perplexity, Gemini). FAQ questions a
   page should answer, from its question and agent queries: `search.faq-brief`.
@@ -39,7 +40,8 @@ Pick reports by question:
   `bing.index-check`, `bing.backlinks`, `bing.query-pages`.
 - Deeper technical: `site.schema-validate`, `site.hreflang`,
   `site.canonicals`, `site.freshness`, `site.link-suggestions`,
-  `site.render-compare` (needs Playwright).
+  `site.render-compare` (needs Playwright), `site.cwv-history` (field Core Web
+  Vitals trend from the Chrome UX Report, needs GOOGLE_API_KEY).
 - AI crawlers in logs: `site.access-logs` with `verify`, `site.ai-bot-fetches`.
 - Agent traffic: run `search.agent-queries` first on sites with heavy zero-click
   impressions; pass `"audience": "human"` to other search reports to analyze

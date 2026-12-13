@@ -90,6 +90,7 @@ is not proof of a fix when the set of acquired pages changed.
 
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 94 reports in six groups. `Needs` lists what a report uses: `web` (public
 =======
 >>>>>>> feat/0.5-gsc
@@ -97,8 +98,11 @@ is not proof of a fix when the set of acquired pages changed.
 =======
 97 reports in six groups. `Needs` lists what a report uses: `web` (public
 >>>>>>> feat/0.5-bing
+=======
+95 reports in six groups. `Needs` lists what a report uses: `web` (public
+>>>>>>> feat/0.5-gapi
 HTTP fetches, no key), `google-search-console` / `google-analytics` (your Google
-identity), `bing-webmaster`, `dataforseo`, `llm` and `pagespeed` (your own provider
+identity), `bing-webmaster`, `dataforseo`, `llm`, `pagespeed` and `google-api-key` (your own provider
 keys), `snapshots` (local storage) and `local-file` (operator-approved file reads).
 `gwg-seo reports list` prints the same catalog as JSON.
 
@@ -125,8 +129,13 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `site.link-check` | web | Verify every internal and external link and image target found in a crawl. Separates broken (404/410) from redirected, erroring, and blocked or unverifiable targets. |
 | `site.broken-url-redirects` | web | Find broken internal URLs (from a crawl and, optionally, Search Console pages with impressions) and suggest redirect targets among live pages. |
 | `site.link-suggestions` | web, google-search-console | Suggest internal links (source page, target page, anchor text) from TF-IDF content similarity across a crawl, skipping pairs already linked. Optional Search Console demand boosts targets with impressions. Search Console is optional. |
+<<<<<<< HEAD
 | `site.seo-audit` | web | A scored SEO audit from one URL: crawls a small sample and checks indexing, titles, descriptions, headings, thin pages, status codes, redirects, structured data, the sitemap and search and AI crawler access, with a 0 to 100 score per area and the fixes worth the most points. |
 | `site.pagespeed` | pagespeed | PageSpeed Insights lab metrics and Chrome UX Report field Core Web Vitals for up to 5 URLs, mobile and desktop. Optional PAGESPEED_API_KEY. |
+=======
+| `site.pagespeed` | pagespeed | PageSpeed Insights lab metrics and Chrome UX Report field Core Web Vitals for up to 5 URLs, mobile and desktop. Optional PAGESPEED_API_KEY (falls back to GOOGLE_API_KEY). |
+| `site.cwv-history` | google-api-key | Field Core Web Vitals over time for an origin or URL from the Chrome UX Report History API: weekly p75 series for LCP, INP, CLS, FCP and TTFB, the latest good/needs-improvement/poor split, status against Google thresholds, and regressions. Free API; needs GOOGLE_API_KEY. |
+>>>>>>> feat/0.5-gapi
 | `site.template-audit` | web | Audit programmatic (templated) pages: group by URL template, detect near-duplicate text, thin pages, duplicate descriptions, and missing canonicals. |
 | `site.redirects` | web | Trace redirect chains for URLs and their http/https, www/non-www, and trailing-slash variants. Flags loops, long chains, temporary redirects, and unconsolidated variants. |
 | `site.render-compare` | web | Compare raw HTML with the browser-rendered DOM (optional Playwright): title, description, canonical, robots, H1, word count, internal links and JSON-LD. Flags content and links that only exist after JavaScript runs. |
@@ -209,7 +218,11 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `reporting.share-of-voice` | snapshots | Weekly share-of-voice trend per topic group, combining saved rank snapshots (search.rank-tracking, keywords.live-rank), saved AI mention runs, and optionally Search Console clicks. Uses whichever sources are saved and names the missing ones. The score formula is in the output. |
 | `reporting.action-list` | google-search-console | One ranked action list combining quick wins, CTR gaps, decaying pages, and cannibalization, each with its evidence and a verification step. Optional audience filter separates human from AI-agent queries. |
 
+<<<<<<< HEAD
 ### AI visibility (16)
+=======
+### AI visibility (13)
+>>>>>>> feat/0.5-gapi
 
 | ID | Needs | What it does |
 | --- | --- | --- |
@@ -217,6 +230,7 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `ai.citations` | llm, snapshots | URL-level citation ledger from saved AI mention runs: which of your pages AI answers cite, for which prompts and providers, first/last seen and trend, plus competitor URLs cited for the same prompts. Optionally joins GA4 AI-assistant referral sessions per landing page. A fresh run needs allowPaid: true. |
 | `ai.query-coverage` | web, google-search-console | Compare one page with the Search Console queries it already appears for: which query terms are missing from the title, H1, subheadings, or body text. Term coverage is a review aid, not a ranking formula. |
 | `ai.entity-signals` | web | Check how clearly a site identifies its organization or person: Organization/Person/WebSite JSON-LD, logo, sameAs profiles, name consistency across pages, and discoverable about and contact pages. |
+| `ai.entity-graph` | google-api-key | How Google's public Knowledge Graph sees a brand or person: matching entities with types, descriptions, official URL and score, the best match for your domain, and whether the name is missing, tied to another site, or ambiguous. Free API; needs GOOGLE_API_KEY. |
 | `ai.llms-txt-draft` | web | Draft an llms.txt from sitemap (or homepage link) titles and descriptions, grouped by top-level path section. A draft for human editing, not a finished file. |
 | `ai.competitor-gaps` | llm, snapshots | From an ai.prompt-run run (new or saved), list prompts where competitors are mentioned or cited but the brand is not, with the domains and URLs those answers cited as sources to review. |
 | `ai.llms-txt-check` | web | Fetch /llms.txt and /llms-full.txt, check the proposed structure (H1 title, blockquote summary, H2 sections of markdown link lists), and verify the HTTP status of up to N linked URLs. llms.txt is optional; absence is an observation. |
@@ -309,13 +323,19 @@ Official API references:
 ## Third-party providers
 
 Optional reports use your own provider accounts. Keys are read from the
-environment, sent only to that provider in request headers, and never written
-into reports. `setup.status` shows which keys are present without printing them.
+environment, sent only to that provider (in request headers, or in the `key`
+query parameter where the provider requires it, as Google and Bing do), and never
+written into reports. `setup.status` shows which keys are present without printing them.
 
 | Variable | Provider | Reports | Cost |
 | --- | --- | --- | --- |
 | `PAGESPEED_API_KEY` | Google PageSpeed Insights | `site.pagespeed` | Free; the keyless quota is often exhausted, so set a key |
+<<<<<<< HEAD
 | `BING_WEBMASTER_API_KEY` | Bing Webmaster Tools | `bing.*` | Free |
+=======
+| `GOOGLE_API_KEY` | Google Cloud API key with the Chrome UX Report API and Knowledge Graph Search API enabled | `site.cwv-history`, `ai.entity-graph`; fallback for `site.pagespeed` | Free within Google's quotas |
+| `BING_WEBMASTER_API_KEY` | Bing Webmaster Tools | `bing.overview` | Free |
+>>>>>>> feat/0.5-gapi
 | `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD` | DataForSEO | `keywords.*` (except `keywords.lists`) and `links.*` | Paid per request |
 | `INDEXNOW_KEY` | IndexNow | `site.indexnow` | Free; key file must be hosted on your site |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `PERPLEXITY_API_KEY` | AI assistants | `ai.prompt-run`, `ai.prompt-changes`, `ai.visibility-score`, `ai.competitor-gaps` | Paid per request |
