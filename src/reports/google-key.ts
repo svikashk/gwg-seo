@@ -48,7 +48,7 @@ export const reports = [
           .optional()
           .describe('A single page URL; low-traffic pages often have no data'),
         formFactor: z
-          .enum(['PHONE', 'DESKTOP', 'ALL_FORM_FACTORS'])
+          .enum(['PHONE', 'DESKTOP', 'TABLET', 'ALL_FORM_FACTORS'])
           .optional()
           .describe('Device class (default ALL_FORM_FACTORS)'),
         collectionPeriodCount: z

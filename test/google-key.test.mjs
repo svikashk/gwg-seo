@@ -57,9 +57,16 @@ function cruxFetch(log, { status = 200 } = {}) {
   return async (url, init) => {
     log.push({ url: String(url), body: JSON.parse(init.body) })
     if (status !== 200)
-      return new Response(JSON.stringify({ error: { message: url } }), {
-        status,
-      })
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: status,
+            message: status === 404 ? 'chrome ux report data not found' : url,
+            status: status === 404 ? 'NOT_FOUND' : 'INVALID_ARGUMENT',
+          },
+        }),
+        { status },
+      )
     const body = JSON.parse(init.body)
     return new Response(
       JSON.stringify({
@@ -148,13 +155,13 @@ test('site.cwv-history passes formFactor and count, and 404 on a URL suggests th
     'site.cwv-history',
     {
       url: 'https://ex.com/blog/post?a=1',
-      formFactor: 'PHONE',
+      formFactor: 'TABLET',
       collectionPeriodCount: 40,
     },
     { fetch: cruxFetch(log, { status: 404 }), env },
   )
   assert.equal(log[0].body.url, 'https://ex.com/blog/post?a=1')
-  assert.equal(log[0].body.formFactor, 'PHONE')
+  assert.equal(log[0].body.formFactor, 'TABLET')
   assert.equal(log[0].body.collectionPeriodCount, 40)
   assert.equal(r.coverage.status, 'unavailable')
   assert.equal(r.data.available, false)
