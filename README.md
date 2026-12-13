@@ -266,7 +266,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `site.pagespeed` | pagespeed | PageSpeed Insights lab metrics and Chrome UX Report field Core Web Vitals for up to 5 URLs, mobile and desktop. Optional PAGESPEED_API_KEY (falls back to GOOGLE_API_KEY). |
 | `site.redirects` | web | Trace redirect chains for URLs and their http/https, www/non-www, and trailing-slash variants. Flags loops, long chains, temporary redirects, and unconsolidated variants. |
 | `site.registration` | web | Read the exact domain’s public RDAP registration event and age in days via IANA. No API key or provider charge. Registries can suppress dates or throttle requests. |
-| `site.render-compare` | web | Compare raw HTML with the browser-rendered DOM (optional Playwright): title, description, canonical, robots, H1, word count, internal links and JSON-LD. Flags content and links that only exist after JavaScript runs. |
+| `site.render-compare` | web | Compare raw HTML with the browser-rendered DOM (optional Playwright): title, description, canonical, robots, H1, word count, internal links and JSON-LD. Preview a saved crawl by URL template offline before confirming fresh comparisons. |
 | `site.robots` | web | Evaluate a URL against robots.txt for GWG-SEO and list declared sitemaps. |
 | `site.schema-generate` | web | Suggested JSON-LD for up to 10 pages built only from what each page shows: Organization, WebSite, BreadcrumbList, Article or BlogPosting, Product or SoftwareApplication when a price is visible, and FAQPage when visible questions and answers exist. Each property names the element it came from; required properties the page does not show are listed to fill, never invented. |
 | `site.schema-match` | web | Check that what your structured data claims is what readers see, for up to 10 pages: names and headlines, prices and currency, rating values and counts, FAQ questions and answers, author names, published and modified dates, and product availability. |
@@ -558,6 +558,8 @@ npm install playwright && npx playwright install chromium
 ```
 
 If you already have Chrome or Edge installed, set `GWG_SEO_BROWSER_CHANNEL=chrome` or `msedge` instead of downloading Chromium. Run `node scripts/verify-render.mjs` to check the JavaScript comparison on a local fixture.
+
+For a completed local crawl, [preview a sample by URL pattern](docs/large-crawl.md#review-a-javascript-sample-before-opening-a-browser). Supply `url` and `crawlId` for an offline preview. Review each batch before using its `confirmSample` digest. The confirmed comparison replays fresh HTML with guarded same-origin resources. The ordinary URL and explicit list modes start live reads directly.
 
 Rendering uses a fresh headless Chromium profile, blocks private network
 destinations unless `--allow-private` is set, respects robots.txt for the page,

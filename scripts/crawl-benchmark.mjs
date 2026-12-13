@@ -122,6 +122,62 @@ if (process.send) {
     }
     assert.equal(seen.size, truth.records)
     assert(duplicateHits <= concurrency)
+    const beforePreview = requests
+    const previewStart = Date.now()
+    const preview = await runReport(
+      'site.render-compare',
+      { url, crawlId: data.crawlId, maxPages: 25 },
+      { store: new LocalStore(root) },
+    )
+    const { sample } = preview.data
+    assert.equal(sample.mode, 'preview')
+    assert.equal(requests, beforePreview)
+    assert.equal(sample.records, truth.records)
+    assert.equal(sample.eligiblePages, truth.ok)
+    assert.equal(
+      sample.eligibleTemplates,
+      3 + (site.shape.listPages > 1 ? site.shape.categories : 0),
+    )
+    assert.equal(sample.selected.length, 25)
+    assert.equal(new Set(sample.selected.map((s) => s.url)).size, 25)
+    assert.equal(
+      new Set(sample.selected.map((s) => s.template)).size,
+      Math.min(25, sample.eligibleTemplates),
+    )
+    for (const row of sample.selected) assert(seen.has(row.url))
+    const renderPreview = {
+      ms: Date.now() - previewStart,
+      requests: requests - beforePreview,
+      eligiblePages: sample.eligiblePages,
+      eligibleTemplates: sample.eligibleTemplates,
+      omittedTemplates: sample.omittedTemplates,
+      selected: sample.selected.map((s) => ({
+        path: new URL(s.url).pathname,
+        template: s.template,
+      })),
+    }
+    const templates = new Set(sample.selected.map((s) => s.template))
+    let offset = sample.nextTemplateOffset
+    const batches = [templates.size]
+    while (offset !== null) {
+      const next = await runReport(
+        'site.render-compare',
+        { url, crawlId: data.crawlId, maxPages: 25, templateOffset: offset },
+        { store: new LocalStore(root) },
+      )
+      const batch = next.data.sample
+      assert.equal(requests, beforePreview)
+      assert.equal(batch.templateOffset, templates.size)
+      for (const group of batch.groups) {
+        assert(!templates.has(group.template))
+        templates.add(group.template)
+      }
+      batches.push(batch.groups.length)
+      offset = batch.nextTemplateOffset
+    }
+    assert.equal(templates.size, sample.eligibleTemplates)
+    renderPreview.batches = batches
+    renderPreview.totalMs = Date.now() - previewStart
     console.log(
       JSON.stringify(
         {
@@ -146,6 +202,7 @@ if (process.send) {
           iterations: graph.iterations,
           residual: graph.residual,
           actual,
+          renderPreview,
         },
         null,
         2,

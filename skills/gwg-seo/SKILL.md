@@ -96,6 +96,12 @@ Pick reports by question:
   `site.canonicals`, `site.freshness`, `site.link-suggestions`,
   `site.render-compare` (needs Playwright), `site.cwv-history` (field Core Web
   Vitals trend from the Chrome UX Report, needs GOOGLE_API_KEY).
+- For a completed large crawl, preview `site.render-compare` locally with the
+  exact start URL, `crawlId` and a small `maxPages`. Use the full result to show
+  the selected pages and network limits. Each new `templateOffset` needs its
+  own preview. Only after approval repeat the same inputs with `confirmSample`
+  set to `data.sample.digest`. Explain skipped groups, failures and blocked
+  assets. Never infer indexation or a whole-site rate from a sample.
 - AI crawlers in logs: `site.access-logs` with `verify`, `site.ai-bot-fetches`.
 - Use `search.agent-queries` to inspect zero-click wording patterns. The
   optional human filter includes uncertain wording. Keep the original totals.

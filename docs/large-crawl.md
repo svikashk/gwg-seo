@@ -48,6 +48,40 @@ The crawler appends new URLs, then graph edges, then the page record. On process
 
 The summary groups duplicate titles and descriptions by the extracted value, capped at 500 characters. URL and text joins use 64-bit fingerprints. Hash collisions are possible. Validate high-impact decisions against the original pages. The summary keeps examples, while the page files cover every recorded URL. JavaScript does not run. Use `site.render-compare` on representative templates if raw HTML omits links or copy.
 
+### Review a JavaScript sample before opening a browser
+
+I used a synthetic shop to check whether scrolling through the first few category pages would miss other routes. I interrupted the crawler after 37,297 requests. After recovery it recorded 100,804 URLs. Of these, 100,202 served eligible HTML. The preview counted 53 URL patterns, including products, category listings and separate pagination paths for each category. A 25-page run could cover at most 25 of those patterns. The sample tells you where you looked. It cannot tell you the percentage of the shop that depends on JavaScript.
+
+Use the exact starting URL and the completed crawl ID from your local store. Replace the placeholders. The first command reads saved records without Playwright or website requests.
+
+```sh
+node dist/cli.js reports run site.render-compare --params '{"url":"https://www.example.com/","crawlId":"REPLACE_WITH_LARGE_ID","maxPages":5}' --format json
+```
+
+Inspect `data.sample.selected`, `groups`, `completedAt` and `limits`. An empty `pages` array is expected during preview. A URL with a query string stays out of the sample. HTTP 200 HTML with noindex or an alternate canonical stays eligible because a script can change those tags. For each path the report replaces the final segment with an asterisk. It groups both `/shop/boots` and `/shop/hats` under `/shop/*`. Two paths can use different layouts even if they share a group.
+
+The report orders groups by decreasing size with path order breaking ties. It takes one page per group before repeating, up to the page limit (default 5, maximum 25). Within a group it orders the URLs by SHA-256 of the full URL. The same saved inputs give the same selection. For the next batch, set `templateOffset` to the previous `data.sample.nextTemplateOffset`, omit `confirmSample` and inspect the new selection. Stop at null. This visits new groups without exhausting all pages in each group. For a particular high-value URL, use an explicit `urls` list in a separate direct comparison.
+
+Only proceed with permission for fresh reads of these pages and their resources. Copy the 64-character `data.sample.digest` into the same inputs. A changed crawl, offset or budget requires a new preview. The digest checks the saved inputs. It cannot detect a website change in advance.
+
+```sh
+node dist/cli.js reports run site.render-compare --params '{"url":"https://www.example.com/","crawlId":"REPLACE_WITH_LARGE_ID","maxPages":5,"confirmSample":"REPLACE_WITH_PREVIEW_DIGEST"}' --format json
+```
+
+Chromium executes a fresh copy of the same HTML the parser inspected. Both header fields therefore refer to the same response. The crawler checks robots rules and the network budget for same-origin GET requests. It allows scripts, styles, images, fonts and fetch or XHR reads. It restricts redirects, other origins, frames, WebSockets and submissions. Assets use the crawler request headers without the browser's cookies. CDN scripts and personalized content can be missing. The default shared ceilings are 250 requests and 32 MB. Each resource is limited to 2 MB. A page can attempt up to 300 routed requests. The run stops starting pages after five minutes. A pending read or browser shutdown can extend the total time.
+
+I ran a second check on a two-page shop in Chrome. The homepage stayed the same. On the boots page a local script replaced “Loading” with “Size chart” and added five internal destinations. Chrome also tried to load a disallowed script, a third-party script and a frame, and to send a POST. None reached the servers. I counted the five observed links and kept coverage partial. A blocked widget could have added more.
+
+| What you see | What to do |
+| --- | --- |
+| Three pages selected, two compared, one failed | Use the two comparisons. Inspect the failure before treating the third page as unchanged. |
+| A group has one page with findings and three warnings | Count the affected page once. Check the individual codes and destinations in the report. |
+| Resources were blocked or pending | Review the missing resources in an authorized browser. A quiet comparison may have missed application code. |
+| An important pattern was omitted | Preview the next batch, or check the particular URL separately. |
+
+Reproduce the two checks in a source checkout with `node scripts/crawl-benchmark.mjs 100200` and `GWG_SEO_BROWSER_CHANNEL=chrome node scripts/verify-render-sample.mjs`. The second command needs local Playwright with WebSocket routing and installed Chrome. Neither test measures search engine indexing.
+
+
 ## 03 / Decide where internal links might help
 
 ```sh

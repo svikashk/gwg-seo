@@ -63,7 +63,11 @@ export class CrawlSession {
   readonly network: Network
   private nextRequestAt = new Map<string, number>()
   private policies = new Map<string, Promise<ReturnType<typeof robotsParser>>>()
-  constructor(options: NetworkOptions = {}, network?: Network) {
+  constructor(
+    options: NetworkOptions = {},
+    network?: Network,
+    private readonly sameOriginPolicy = false,
+  ) {
     this.network = network ?? new Network(options)
   }
   async policy(url: string) {
@@ -77,7 +81,8 @@ export class CrawlSession {
           512_000,
           // Follow robots.txt redirects like major crawlers (bounded to five
           // hops; Network still validates every destination address).
-          async () => true,
+          async (target) =>
+            !this.sameOriginPolicy || new URL(target).origin === origin,
         )
         if (robotsUnavailable(response.status)) {
           this.policyNotes.add(

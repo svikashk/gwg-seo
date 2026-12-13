@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { largeId } from './crawl-large.js'
 import { renderCompare } from './deep-render-compare.js'
 import { aiBotCoverage } from './deep-render-coverage.js'
 import { define, type ReportDefinition, url } from './shared.js'
@@ -9,9 +10,30 @@ export const reports: ReportDefinition[] = [
     category: 'site',
     requires: ['web'],
     description:
-      'Compare raw HTML with the browser-rendered DOM (optional Playwright): title, description, canonical, robots, H1, word count, internal links and JSON-LD. Flags content and links that only exist after JavaScript runs.',
+      'Compare raw HTML with the browser-rendered DOM (optional Playwright): title, description, canonical, robots, H1, word count, internal links and JSON-LD. Preview a saved crawl by URL template offline before confirming fresh comparisons.',
     schema: z.strictObject({
       url,
+      crawlId: largeId
+        .optional()
+        .describe(
+          'Preview a completed site.crawl-large sample offline. Supply its exact start URL and omit urls.',
+        ),
+      templateOffset: z
+        .number()
+        .int()
+        .min(0)
+        .max(999999)
+        .optional()
+        .describe(
+          'For another offline batch, pass nextTemplateOffset from the previous preview with the same crawlId.',
+        ),
+      confirmSample: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/)
+        .optional()
+        .describe(
+          'Only after reviewing the URLs, repeat the preview inputs with data.sample.digest to fetch and render them.',
+        ),
       urls: z
         .array(url)
         .min(1)

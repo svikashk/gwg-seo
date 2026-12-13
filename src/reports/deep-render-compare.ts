@@ -7,11 +7,16 @@ import {
 import { CrawlSession } from '../crawl.js'
 import { inspectHtml, type Page } from '../html.js'
 import { type Finding, failure, GwgError, report, webUrl } from '../model.js'
+import { replayDocument, sampleHtml } from './render-replay.js'
+import { renderSample } from './render-sample.js'
 import type { RunContext } from './shared.js'
 
 export type RenderCompareInput = {
   url: string
   urls?: string[]
+  crawlId?: string
+  templateOffset?: number
+  confirmSample?: string
   maxPages?: number
   timeoutMs?: number
 }
@@ -60,10 +65,68 @@ export async function renderCompare(
   const maxPages = Math.min(MAX_PAGES, input.maxPages ?? 5)
   const timeoutMs = input.timeoutMs ?? 30000
   const allowPrivate = ctx.network?.allowPrivate === true
-  const session = new CrawlSession(ctx.network)
-  const reasons = [
+  const session = new CrawlSession(ctx.network, undefined, !!input.crawlId)
+  if (
+    (input.crawlId && input.urls) ||
+    ((input.confirmSample || input.templateOffset !== undefined) &&
+      !input.crawlId)
+  )
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Use crawlId without urls. Both templateOffset and confirmSample require a saved crawl.',
+    )
+  const sample = input.crawlId
+    ? await renderSample(
+        ctx,
+        input.crawlId,
+        start,
+        maxPages,
+        timeoutMs,
+        input.templateOffset ?? 0,
+        input.confirmSample,
+      )
+    : undefined
+  const reasons: string[] = []
+  const sampleNotes = [
+    'Groups replace the last path segment with *. These URL patterns may span different layouts. Each round samples the largest groups first, using URL hashes within each group.',
+    'Eligible records are same-origin HTTP 200 HTML without query strings, including noindex and canonicalized pages. Coverage applies only to this saved crawl.',
+    'Confirmation fetches fresh HTML and replays it in Chromium. Only same-origin GET resources are eligible. Redirects, new documents, WebSockets and other resource types are restricted.',
+  ]
+  if (sample && sample.selected.length < sample.eligiblePages)
+    reasons.push(
+      'Only a sample of eligible pages was selected. Do not extrapolate findings to every page.',
+    )
+  if (sample && (!sample.selected.length || sample.mode === 'preview')) {
+    if (!sample.selected.length)
+      reasons.push(
+        'No eligible pages were found. Check the saved crawl and its exclusions.',
+      )
+    const result = report(
+      'site.render-compare',
+      {
+        start,
+        limits: { maxPages, timeoutMs },
+        sample,
+        pages: [],
+        failures: [],
+        acquisition: { requests: 0, bytes: 0 },
+      },
+      reasons,
+      [],
+      [
+        ...sampleNotes,
+        'Offline selection only. No page was fetched or rendered. Review selected URLs and limits before repeating the inputs with confirmSample set to sample.digest.',
+      ],
+    )
+    if (!sample.selected.length) result.coverage.status = 'unavailable'
+    return result
+  }
+  const notes = [
+    ...(sample ? sampleNotes : []),
     'Rendered with headless Chromium in a fresh profile (no cookies or storage). Search engines and AI crawlers render differently or not at all; this shows what JavaScript changes, not what any one crawler indexes.',
-    'Robots fields compare meta tags only. X-Robots-Tag values describe separate navigation responses. The raw word-count ratio does not measure matching text.',
+    sample
+      ? 'The raw and rendered markup share one response. Both X-Robots-Tag fields refer to that response. The word-count ratio does not measure matching text.'
+      : 'Robots fields compare meta tags only. X-Robots-Tag values describe separate navigation responses. The raw word-count ratio does not measure matching text.',
     'Interactions (scrolling, clicks, consent banners) were not performed; content behind them is not observed.',
   ]
   const failures: {
@@ -75,7 +138,8 @@ export async function renderCompare(
   const pages: unknown[] = []
   const findings: Finding[] = []
   const queue: string[] = []
-  if (input.urls?.length) for (const u of input.urls) queue.push(webUrl(u))
+  if (sample) queue.push(...sample.selected.map((p) => p.url))
+  else if (input.urls?.length) for (const u of input.urls) queue.push(webUrl(u))
   else queue.push(start)
   const seen = new Set<string>()
   let renderer: Renderer | undefined
@@ -92,10 +156,14 @@ export async function renderCompare(
         break
       }
       let raw: Page
+      let replay: ReturnType<typeof replayDocument> | undefined
       let rawHeader: string,
         browserHeader: string | null = null
       try {
-        const response = await session.html(url, new URL(url).origin)
+        const response = sample
+          ? await sampleHtml(session, url)
+          : await session.html(url, new URL(url).origin)
+        if (sample) replay = replayDocument(session, response, deadline)
         rawHeader = (response.headers['x-robots-tag'] ?? '').slice(0, 500)
         // Compare markup with markup. HTTP response directives cannot be changed by DOM scripts.
         raw = inspectHtml(
@@ -112,7 +180,7 @@ export async function renderCompare(
         continue
       }
       // Discover more same-origin pages from the first raw page when no list.
-      if (!input.urls?.length && url === start)
+      if (!sample && !input.urls?.length && url === start)
         for (const l of raw.links) {
           if (queue.length + 1 >= maxPages) break
           try {
@@ -136,6 +204,15 @@ export async function renderCompare(
         })
         continue
       }
+      if (Date.now() >= deadline) {
+        failures.push({
+          url,
+          stage: 'render',
+          code: 'ACQUISITION_LIMIT',
+          message: 'Time budget reached before rendering.',
+        })
+        break
+      }
       renderer ??= await openRenderer()
       let rendered: Page
       let meta: {
@@ -144,11 +221,13 @@ export async function renderCompare(
         blockedRequests: number
         requests: number
         timeMs: number
+        pendingRequests?: number
       }
       try {
         const r = await renderer.render(url, {
           allowPrivate,
-          timeoutMs,
+          timeoutMs: Math.max(1, Math.min(timeoutMs, deadline - Date.now())),
+          ...(replay ? { replay } : {}),
           userAgent: RENDER_USER_AGENT,
           maxRequests: 300,
         })
@@ -175,6 +254,7 @@ export async function renderCompare(
           blockedRequests: r.blockedRequests,
           requests: r.requests,
           timeMs: r.timeMs,
+          ...(r.pendingRequests ? { pendingRequests: r.pendingRequests } : {}),
         }
         rendered = inspectHtml(
           {
@@ -221,8 +301,17 @@ export async function renderCompare(
       )
       const strip = ({ internal: _i, ...rest }: ReturnType<typeof snapshot>) =>
         rest
+      const group = sample?.groups.find(
+        (g) =>
+          g.template === sample.selected.find((p) => p.url === url)?.template,
+      )
+      if (group) {
+        group.compared++
+        if (meta.blockedRequests) group.withBlockedRequests++
+      }
       pages.push({
         url,
+        ...(group ? { template: group.template } : {}),
         render: meta,
         xRobotsTag: { raw: rawHeader, browser: browserHeader },
         raw: strip(a),
@@ -240,9 +329,13 @@ export async function renderCompare(
         textOnlyRendered,
         structuredDataOnlyRendered: typesOnlyRendered,
       })
+      if (meta.pendingRequests)
+        reasons.push(
+          'Some resources were pending when Chromium captured the DOM. Verify the final state manually.',
+        )
       if (meta.blockedRequests)
         reasons.push(
-          'Some subresource requests were blocked (private address or request budget); rendering may be incomplete.',
+          'Some browser requests failed or were blocked by policy or limits. Rendering may be incomplete.',
         )
       const add = (
         code: string,
@@ -302,11 +395,40 @@ export async function renderCompare(
   if (queue.length) reasons.push('Page limit left discovered URLs unrendered.')
   if (failures.length)
     reasons.push('Some pages could not be fetched or rendered; see failures.')
+  if (sample) {
+    for (const group of sample.groups) {
+      const urls = new Set(
+        sample.selected
+          .filter((p) => p.template === group.template)
+          .map((p) => p.url),
+      )
+      group.failed = failures.filter((f) => urls.has(f.url)).length
+      group.withFindings = new Set(
+        findings.map((f) => f.url).filter((u) => u && urls.has(u)),
+      ).size
+      group.unattempted = group.selected - group.compared - group.failed
+    }
+  }
   const result = report(
     'site.render-compare',
-    { start, limits: { maxPages, timeoutMs }, pages, failures },
+    {
+      start,
+      limits: { maxPages, timeoutMs },
+      pages,
+      failures,
+      ...(sample
+        ? {
+            sample,
+            acquisition: {
+              requests: session.network.requests,
+              bytes: session.network.bytes,
+            },
+          }
+        : {}),
+    },
     reasons,
     findings,
+    [...notes, ...session.policyNotes],
   )
   if (!pages.length) result.coverage.status = 'unavailable'
   return result

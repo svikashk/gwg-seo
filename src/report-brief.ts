@@ -151,6 +151,29 @@ export function briefReport(report: Report) {
     }
   }
   if (
+    report.id === 'site.render-compare' &&
+    data.sample &&
+    typeof data.sample === 'object'
+  ) {
+    const sample = data.sample as Record<string, unknown>
+    for (const key of [
+      'mode',
+      'crawlId',
+      'records',
+      'eligiblePages',
+      'eligibleTemplates',
+      'omittedTemplates',
+      'templateOffset',
+      'nextTemplateOffset',
+    ]) {
+      append(
+        brief.evidence,
+        { ref: `/data/sample/${key}`, value: sample[key] },
+        200,
+      )
+    }
+  }
+  if (
     report.id.startsWith('index.') &&
     data.selection &&
     typeof data.selection === 'object'
@@ -277,6 +300,7 @@ export function briefReport(report: Report) {
         ? ['siteUrl']
         : []
   for (const key of [...bingFields, ...fields]) {
+    if (report.id === 'site.render-compare' && key === 'sample') continue
     if (!Object.hasOwn(data, key)) continue
     const value = data[key]
     if (value === undefined) continue
