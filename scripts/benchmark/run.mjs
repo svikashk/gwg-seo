@@ -1,12 +1,10 @@
 /** Run GWG builds against generated local ground truth. No provider or customer access. */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import {
   cp,
   mkdir,
   mkdtemp,
-  readdir,
   readFile,
   rm,
   symlink,
@@ -16,6 +14,7 @@ import { arch, platform, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
+import { buildDigest } from './digest.mjs'
 import {
   botPaths,
   bots,
@@ -75,15 +74,7 @@ async function snapshot(label, index) {
   await cp(dist, folder, { recursive: true })
   await writeFile(join(target, 'package.json'), JSON.stringify(pkg))
   await symlink(join(root, 'node_modules'), join(target, 'node_modules'), 'dir')
-  const hash = createHash('sha256')
-  for (const file of (await readdir(folder, { recursive: true }))
-    .filter((f) => f.endsWith('.js'))
-    .sort())
-    hash
-      .update(file)
-      .update('\0')
-      .update(await readFile(join(folder, file)))
-      .update('\0')
+  const digest = await buildDigest(folder)
   if (values.playwright) {
     await mkdir(join(folder, 'node_modules'))
     await symlink(
@@ -96,7 +87,7 @@ async function snapshot(label, index) {
   return {
     label,
     version: pkg.version,
-    digest: hash.digest('hex'),
+    digest,
     folder,
     run: (id, input, extra = {}) =>
       runReport(id, input, { ...context, ...extra }),
@@ -173,7 +164,10 @@ async function audit(engine, origin) {
   const byCode = Object.fromEntries(
     Object.entries(expected).map(([code, paths]) => [
       code,
-      score(paths, predictions[code] ?? []),
+      {
+        ...score(paths, predictions[code] ?? []),
+        observed: predictions[code] ?? [],
+      },
     ]),
   )
   const observed = Object.values(byCode)
@@ -195,6 +189,7 @@ async function audit(engine, origin) {
 async function access(engine) {
   const start = performance.now()
   const results = []
+  const observations = {}
   const byAgent = Object.fromEntries(
     bots.map((agent) => [
       agent,
@@ -241,6 +236,7 @@ async function access(engine) {
           })
           await probe.body?.cancel()
           assert.equal(probe.status, fixture.status(agent))
+          observations[key] = { allowed: actual ?? null, status: probe.status }
           truthChecks++
           if (expectedAllow && probe.status === 403) {
             allowedButDenied++
@@ -261,6 +257,7 @@ async function access(engine) {
   return {
     ms: duration(start),
     origins: results.length,
+    observations,
     decisions: truthChecks,
     correct: results.reduce((s, r) => s + r.policyCorrect, 0),
     unknown,
@@ -358,6 +355,7 @@ async function claims(engine, origin) {
 
 async function firstAudit(engine, origin) {
   const timings = []
+  const observations = []
   let bytes
   for (let i = 0; i < 5; i++) {
     const home = await mkdtemp(join(scratch, 'home-'))
@@ -386,19 +384,28 @@ async function firstAudit(engine, origin) {
     const r = JSON.parse(stdout)
     const elapsed = duration(start)
     assert.equal(r.id, 'page.audit')
-    assert(
-      r.findings.some(
-        (f) =>
-          f.code === 'indexing-directive' &&
-          f.url === origin + item(13) &&
-          f.verify.length > 20,
-      ),
+    const hit = r.findings.find(
+      (f) =>
+        f.code === 'indexing-directive' &&
+        f.url === origin + item(13) &&
+        f.verify.length > 20,
     )
+    assert(hit)
     assert.equal(r.data.status, 200)
     timings.push(elapsed)
     bytes = Buffer.byteLength(stdout)
+    observations.push({
+      id: r.id,
+      ms: elapsed,
+      bytes,
+      status: r.data.status,
+      code: hit.code,
+      path: new URL(hit.url).pathname,
+      verify: hit.verify,
+    })
   }
   return {
+    observations,
     attempts: timings.length,
     processMs: timings,
     medianMs: [...timings].sort((a, b) => a - b)[2],
@@ -412,6 +419,7 @@ try {
   if (values.baseline) engines.push(await snapshot('baseline', values.baseline))
   engines.push(await snapshot('candidate', join(root, 'dist/index.js')))
   const result = {
+    evidenceVersion: 2,
     capturedAt: new Date().toISOString(),
     fixtureTime,
     playwright: await readFile(

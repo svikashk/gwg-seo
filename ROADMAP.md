@@ -52,6 +52,7 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 
 - [x] Integrate 149 reports with local discovery, examples and copyable prompts in the companion site project. Keep hosted tools bounded to supported public inputs. Verify a clean temporary install and CLI, Node, TypeScript, local MCP and skill discovery.
 - [x] Exercise 71 local browser tools with controlled captures, provider fixtures or in-browser examples. See the companion site's verification instructions for sample provenance.
+- [x] Retain and recheck audit paths, policy decisions, HTTP probes, IP counts, schema claims and CLI trial details. Require matching compiled file digests when tying results to a local build.
 - [x] Reproduce five local scenarios against 0.5.0. See docs/benchmark.md for results, including a tie and a slower first response.
 - [x] Review the generated catalog and walkthrough examples locally. Test the original order, selected rule, missing contact industry and cleared rule with commands copied from the generated pages.
 - [ ] Repeat editorial and browser checks on the release artifact and test hosted behavior in a separately authorized preview.

@@ -11,15 +11,15 @@ builds only. They cannot establish a market ranking.
 I ran this comparison on December 13, 2026 using Node 26.8.1 on macOS arm64.
 Both builds found all 40 planted audit defects. The candidate removed four
 false positives, caught 125 more spoofed requests and found one extra price
-mismatch. The candidate took 14 ms longer for the median first CLI result.
+mismatch. The candidate took 31 ms longer for the median first CLI result.
 
 | Task | 0.5.0 | 0.6.0-dev.0 | Wall time, earlier / candidate |
 | --- | --- | --- | --- |
-| T1. Planted defects | 40 found, 4 extras, 90.91% precision, 100% recall | 40 found, 0 extras, 100% precision and recall | 73,666 / 73,671 ms |
-| T4. AI access policy | 360/360 rules, 20/20 file states | 360/360 rules, 20/20 file states | 4,727 / 4,726 ms |
-| T5. Spoofed crawler requests | 375/500, 100% precision, 75% recall | 500/500, 100% precision and recall | 25 / 26 ms |
-| T11. Schema discrepancies | 9/10, 100% precision, 90% recall | 10/10, 100% precision and recall | 5,480 / 5,474 ms |
-| T12. First useful CLI result after installation | 5/5 useful responses | 5/5 useful responses | Median 135 / 149 ms |
+| T1. Planted defects | 40 found, 4 extras, 90.91% precision, 100% recall | 40 found, 0 extras, 100% precision and recall | 74,221 / 74,213 ms |
+| T4. AI access policy | 360/360 rules, 20/20 file states | 360/360 rules, 20/20 file states | 4,776 / 4,791 ms |
+| T5. Spoofed crawler requests | 375/500, 100% precision, 75% recall | 500/500, 100% precision and recall | 37 / 33 ms |
+| T11. Schema discrepancies | 9/10, 100% precision, 90% recall | 10/10, 100% precision and recall | 5,478 / 5,473 ms |
+| T12. First useful CLI result after installation | 5/5 useful responses | 5/5 useful responses | Median 137 / 168 ms |
 
 Each score counts a specific observation. Precision is true positives divided
 by all positives. Recall is true positives divided by all planted positives.
@@ -42,8 +42,10 @@ npm run build
 npm install --no-save --package-lock=false playwright@1.65.2
 npx --no-install playwright install chromium
 node scripts/benchmark/run.mjs --baseline /absolute/path/to/baseline/dist/index.js > local-results.json
-node scripts/benchmark/verify.mjs local-results.json
+node scripts/benchmark/verify.mjs local-results.json --require-observations --candidate-dist dist --baseline-dist /absolute/path/to/baseline/dist
 ```
+
+To check against local builds, the verifier reads compiled JavaScript without running it. Omit `--baseline-dist` for a candidate-only run. The checks cover file paths and contents. They exclude installed dependencies, the browser driver and machine state. If a digest differs, rebuild and rerun on the intended version.
 
 The benchmark needs permission to listen on loopback. The render checks
 also need Playwright and its matching Chromium browser. This run used
@@ -69,6 +71,34 @@ T1, T5 and T11 on the candidate, all policy decisions and file states correct
 on T4 and every T12 invocation under five minutes. It checks output from a
 specific generated population. Its success does not establish performance on
 other sites.
+
+### Verify the individual observations
+
+I edited a temporary copy of the earlier summary. I changed a precision value,
+a crawler's correct count, one flagged IP and a schema path. The old check
+accepted contradictory evidence because the totals still balanced. I kept
+the originals intact and added a separate test for each kind of substitution.
+
+| Task | Evidence to inspect | What can invalidate the comparison |
+| --- | --- | --- |
+| T1 | `byCode[code].observed` and all twelve report rows | A substituted path, missing report or a finding absent from the totals |
+| T4 | `observations` keyed by origin, agent and path | A changed rule, HTTP status or file result, even if a subtotal still agrees |
+| T5 | `found` and `crawlers` against the generated log population | A repeated IP, wrong family or more hits than that IP made |
+| T11 | Each property and path in `observed` | A missing, duplicated or substituted claim |
+| T12 | The finding, status, verification step, elapsed milliseconds and bytes per trial | A failed or missing trial, a wrong page or a median that disagrees with the trials |
+
+For example, if the file lists a discrepancy for `offers.price /reviews/2`
+instead of `offers.price /reviews/1`, the total still reads ten. The first
+page in the fixture has a mismatch and the second has matching prices. The
+verifier recomputes the two sets and rejects the claimed perfect score.
+
+Use `--require-observations` for a new run. The default also reads earlier
+unversioned summaries, marks their limits and checks the available evidence.
+It cannot reconstruct all individual paths, rule responses or CLI trials from
+those summaries. A successful check establishes consistency with the fixture.
+It cannot authenticate the origin of an arbitrary file, establish real-world
+accuracy or judge the quality of a recommendation. Keep original outputs and
+review their provenance before making comparisons.
 
 ## T1. Which defects did the audit find?
 
@@ -177,7 +207,8 @@ a fresh install, public DNS lookup, network transfer or manual onboarding.
 Use the local @getwickedgrowth/seo source checkout. Review scripts/benchmark
 and docs/benchmark.md. Run the fixture harness against my built candidate,
 with a separate trusted local GWG SEO baseline only if I provide one. Save
-the new JSON to a fresh file and run scripts/benchmark/verify.mjs against it.
+the new JSON to a fresh file and run scripts/benchmark/verify.mjs against it
+with --require-observations. Explain any failed reconciliation before scoring.
 Report missed cases and false positives by report code, the measured CLI
 times and any missing browser coverage. Separate policy from HTTP behavior.
 Do not call paid APIs, connect accounts, modify production or publish results.

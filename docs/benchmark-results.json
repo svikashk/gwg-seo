@@ -1,5 +1,6 @@
 {
-  "capturedAt": "2026-12-13T05:23:26.844Z",
+  "evidenceVersion": 2,
+  "capturedAt": "2026-12-13T12:56:44.132Z",
   "fixtureTime": "2026-12-13T12:00:00Z",
   "playwright": "1.65.2",
   "node": "v26.8.1",
@@ -12,15 +13,62 @@
       "version": "0.5.0",
       "digest": "3161eb238139cc7f6d9b8faec24e91d632ae7c40d0ac51f7b15998dfec6e4bf2",
       "T12": {
+        "observations": [
+          {
+            "id": "page.audit",
+            "ms": 160,
+            "bytes": 1587,
+            "status": 200,
+            "code": "indexing-directive",
+            "path": "/products/13",
+            "verify": "Confirm the intended indexing policy before changing it."
+          },
+          {
+            "id": "page.audit",
+            "ms": 139,
+            "bytes": 1587,
+            "status": 200,
+            "code": "indexing-directive",
+            "path": "/products/13",
+            "verify": "Confirm the intended indexing policy before changing it."
+          },
+          {
+            "id": "page.audit",
+            "ms": 136,
+            "bytes": 1587,
+            "status": 200,
+            "code": "indexing-directive",
+            "path": "/products/13",
+            "verify": "Confirm the intended indexing policy before changing it."
+          },
+          {
+            "id": "page.audit",
+            "ms": 137,
+            "bytes": 1587,
+            "status": 200,
+            "code": "indexing-directive",
+            "path": "/products/13",
+            "verify": "Confirm the intended indexing policy before changing it."
+          },
+          {
+            "id": "page.audit",
+            "ms": 137,
+            "bytes": 1587,
+            "status": 200,
+            "code": "indexing-directive",
+            "path": "/products/13",
+            "verify": "Confirm the intended indexing policy before changing it."
+          }
+        ],
         "attempts": 5,
         "processMs": [
-          137,
+          160,
+          139,
           136,
-          135,
-          135,
-          135
+          137,
+          137
         ],
-        "medianMs": 135,
+        "medianMs": 137,
         "lastBytes": 1587,
         "stepsAfterInstall": 1,
         "accountRequired": false
@@ -31,7 +79,7 @@
         "fn": 125,
         "precision": 1,
         "recall": 0.75,
-        "ms": 25,
+        "ms": 37,
         "parsed": 10000,
         "found": [
           {
@@ -70,7 +118,7 @@
           "offers.price /reviews/11"
         ],
         "extra": [],
-        "ms": 5480,
+        "ms": 5478,
         "pages": 30,
         "checked": 68,
         "observed": [
@@ -86,8 +134,1450 @@
         ]
       },
       "T4": {
-        "ms": 4727,
+        "ms": 4776,
         "origins": 20,
+        "observations": {
+          "0 GPTBot /": {
+            "allowed": false,
+            "status": 403
+          },
+          "0 GPTBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "0 GPTBot /members/open": {
+            "allowed": false,
+            "status": 403
+          },
+          "0 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "0 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 Claude-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "0 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "0 Claude-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "0 PerplexityBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "0 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "0 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "1 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "1 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 ClaudeBot /": {
+            "allowed": false,
+            "status": 403
+          },
+          "1 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "1 ClaudeBot /members/open": {
+            "allowed": false,
+            "status": 403
+          },
+          "1 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "1 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "2 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "2 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "2 ChatGPT-User /": {
+            "allowed": false,
+            "status": 200
+          },
+          "2 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "2 ChatGPT-User /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "2 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "2 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 OAI-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "3 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "3 OAI-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "3 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "3 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "3 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "3 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "3 PerplexityBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "3 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "3 PerplexityBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 GPTBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 GPTBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "4 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "4 ChatGPT-User /": {
+            "allowed": true,
+            "status": 403
+          },
+          "4 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "4 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "4 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "4 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "4 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "4 Claude-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 Claude-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "4 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 GPTBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "5 GPTBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "5 GPTBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "5 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 ClaudeBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "5 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "5 ClaudeBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "5 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "5 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 PerplexityBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "5 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "5 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "6 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 ChatGPT-User /": {
+            "allowed": false,
+            "status": 200
+          },
+          "6 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "6 ChatGPT-User /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "6 ClaudeBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "6 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "6 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "6 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 OAI-SearchBot /": {
+            "allowed": false,
+            "status": 403
+          },
+          "7 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "7 OAI-SearchBot /members/open": {
+            "allowed": false,
+            "status": 403
+          },
+          "7 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "7 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 PerplexityBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "7 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "7 PerplexityBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "8 GPTBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "8 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "8 GPTBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "8 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "8 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 Claude-SearchBot /": {
+            "allowed": false,
+            "status": 403
+          },
+          "8 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "8 Claude-SearchBot /members/open": {
+            "allowed": false,
+            "status": 403
+          },
+          "8 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "8 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "9 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 ChatGPT-User /": {
+            "allowed": true,
+            "status": 403
+          },
+          "9 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "9 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "9 ClaudeBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "9 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "9 ClaudeBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "9 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "9 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 GPTBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "10 GPTBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "10 GPTBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "10 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 ChatGPT-User /": {
+            "allowed": false,
+            "status": 200
+          },
+          "10 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "10 ChatGPT-User /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "10 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "10 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 PerplexityBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "10 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "10 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "11 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 OAI-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "11 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "11 OAI-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "11 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "11 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 ClaudeBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "11 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "11 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "11 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 PerplexityBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "11 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "11 PerplexityBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 GPTBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 GPTBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "12 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "12 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "12 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "12 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "12 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "12 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "12 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "12 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "12 Claude-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 Claude-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "12 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "13 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 ClaudeBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "13 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "13 ClaudeBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "13 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "13 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "13 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "13 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 ChatGPT-User /": {
+            "allowed": false,
+            "status": 403
+          },
+          "14 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "14 ChatGPT-User /members/open": {
+            "allowed": false,
+            "status": 403
+          },
+          "14 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "14 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 GPTBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "15 GPTBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "15 GPTBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "15 OAI-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "15 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "15 OAI-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "15 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "15 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 PerplexityBot /": {
+            "allowed": false,
+            "status": 403
+          },
+          "15 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "15 PerplexityBot /members/open": {
+            "allowed": false,
+            "status": 403
+          },
+          "16 GPTBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 GPTBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "16 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "16 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "16 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "16 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "16 ClaudeBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "16 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "16 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "16 Claude-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 Claude-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "16 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "17 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "17 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "17 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "17 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 ClaudeBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "17 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "17 ClaudeBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "17 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "17 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 ChatGPT-User /": {
+            "allowed": false,
+            "status": 200
+          },
+          "18 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "18 ChatGPT-User /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "18 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "18 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "18 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "18 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "18 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 OAI-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "19 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "19 OAI-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "19 ChatGPT-User /": {
+            "allowed": true,
+            "status": 403
+          },
+          "19 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "19 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "19 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 PerplexityBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "19 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "19 PerplexityBot /members/open": {
+            "allowed": false,
+            "status": 200
+          }
+        },
         "decisions": 360,
         "correct": 360,
         "unknown": [],
@@ -264,7 +1754,7 @@
         "fn": 0,
         "precision": 0.9091,
         "recall": 1,
-        "ms": 73666,
+        "ms": 74221,
         "crawled": 300,
         "sitemapSeeds": 300,
         "expectedPages": 300,
@@ -278,7 +1768,11 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/11",
+              "/products/12"
+            ]
           },
           "indexing-directive": {
             "tp": 5,
@@ -292,6 +1786,17 @@
               "/products/45",
               "/products/46",
               "/products/47"
+            ],
+            "observed": [
+              "/products/13",
+              "/products/14",
+              "/products/15",
+              "/products/16",
+              "/products/17",
+              "/products/44",
+              "/products/45",
+              "/products/46",
+              "/products/47"
             ]
           },
           "hreflang-no-return": {
@@ -301,7 +1806,15 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/18",
+              "/products/18",
+              "/products/19",
+              "/products/19",
+              "/products/20",
+              "/products/20"
+            ]
           },
           "redirect-chain": {
             "tp": 2,
@@ -310,7 +1823,11 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/legacy/1",
+              "/legacy/2"
+            ]
           },
           "orphan-page": {
             "tp": 3,
@@ -319,7 +1836,12 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/297",
+              "/products/298",
+              "/products/299"
+            ]
           },
           "js-only-links": {
             "tp": 2,
@@ -328,7 +1850,11 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/2",
+              "/products/6"
+            ]
           },
           "schema-invalid-json": {
             "tp": 3,
@@ -337,7 +1863,12 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/24",
+              "/products/25",
+              "/products/26"
+            ]
           },
           "schema-price-mismatch": {
             "tp": 3,
@@ -346,7 +1877,12 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/1",
+              "/products/5",
+              "/products/9"
+            ]
           },
           "content-stale": {
             "tp": 3,
@@ -355,7 +1891,12 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/27",
+              "/products/28",
+              "/products/29"
+            ]
           },
           "ai-crawler-blocked": {
             "tp": 2,
@@ -364,7 +1905,11 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/31",
+              "/products/32"
+            ]
           },
           "llms-dead-link": {
             "tp": 2,
@@ -373,7 +1918,11 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/gone",
+              "/retired"
+            ]
           },
           "duplicate-title": {
             "tp": 4,
@@ -382,7 +1931,13 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/34",
+              "/products/35",
+              "/products/36",
+              "/products/37"
+            ]
           },
           "thin-page": {
             "tp": 6,
@@ -391,101 +1946,109 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/38",
+              "/products/39",
+              "/products/40",
+              "/products/41",
+              "/products/42",
+              "/products/43"
+            ]
           }
         },
         "unscoredFindings": {
-          "schema-recommended-missing": 14,
-          "canonical-target": 2,
-          "jsonld-invalid": 3,
-          "date-signals-missing": 287,
-          "time-sensitive-stale": 11,
           "canonical-to-noindex": 9,
           "links-to-non-canonical": 2,
           "sitemap-non-canonical": 2,
+          "canonical-target": 2,
+          "jsonld-invalid": 3,
+          "schema-recommended-missing": 14,
+          "date-signals-missing": 287,
+          "time-sensitive-stale": 11,
           "llms-not-in-sitemap": 2
         },
         "runs": [
           {
             "reportId": "site.template-audit",
-            "ms": 40116,
+            "ms": 40088,
             "status": "partial",
             "findings": 6,
             "failures": 0
           },
           {
-            "reportId": "site.schema-validate",
-            "ms": 60210,
+            "reportId": "site.hreflang",
+            "ms": 60054,
             "status": "partial",
-            "findings": 17,
+            "findings": 6,
             "failures": 0
           },
           {
             "reportId": "site.internal-links",
-            "ms": 60212,
+            "ms": 60110,
             "status": "partial",
             "findings": 3,
             "failures": 0
           },
           {
-            "reportId": "site.crawl",
-            "ms": 60214,
-            "status": "partial",
-            "findings": 18,
-            "failures": 0
-          },
-          {
-            "reportId": "site.freshness",
-            "ms": 60217,
-            "status": "partial",
-            "findings": 301,
-            "failures": 0
-          },
-          {
             "reportId": "site.canonicals",
-            "ms": 60218,
+            "ms": 60241,
             "status": "partial",
             "findings": 15,
             "failures": 0
           },
           {
-            "reportId": "site.hreflang",
-            "ms": 60219,
+            "reportId": "site.crawl",
+            "ms": 60246,
             "status": "partial",
-            "findings": 6,
+            "findings": 18,
+            "failures": 0
+          },
+          {
+            "reportId": "site.schema-validate",
+            "ms": 60244,
+            "status": "partial",
+            "findings": 17,
+            "failures": 0
+          },
+          {
+            "reportId": "site.freshness",
+            "ms": 60250,
+            "status": "partial",
+            "findings": 301,
             "failures": 0
           },
           {
             "reportId": "site.redirects",
-            "ms": 5204,
+            "ms": 5214,
             "status": "complete",
             "findings": 2,
             "failures": 0
           },
           {
             "reportId": "site.schema-match",
-            "ms": 1823,
+            "ms": 1825,
             "status": "partial",
             "findings": 3,
             "failures": 0
           },
           {
             "reportId": "site.bot-access",
-            "ms": 1,
+            "ms": 6,
             "status": "partial",
             "findings": 2,
             "failures": 0
           },
           {
             "reportId": "ai.llms-coverage",
-            "ms": 810,
+            "ms": 814,
             "status": "partial",
             "findings": 4,
             "failures": 0
           },
           {
             "reportId": "site.render-compare",
-            "ms": 5609,
+            "ms": 6107,
             "status": "partial",
             "findings": 2,
             "failures": 0
@@ -496,18 +2059,65 @@
     {
       "label": "candidate",
       "version": "0.6.0-dev.0",
-      "digest": "301a72b48b83a5c3d8d677a7895751721c03286e40de56fb5ff9bb1ff2cc8671",
+      "digest": "2f564c831da6e2aaf1947d07b936d524b4ac1a70886dbac9205d8887b9507877",
       "T12": {
+        "observations": [
+          {
+            "id": "page.audit",
+            "ms": 168,
+            "bytes": 1694,
+            "status": 200,
+            "code": "indexing-directive",
+            "path": "/products/13",
+            "verify": "Confirm the intended indexing policy before changing it."
+          },
+          {
+            "id": "page.audit",
+            "ms": 167,
+            "bytes": 1694,
+            "status": 200,
+            "code": "indexing-directive",
+            "path": "/products/13",
+            "verify": "Confirm the intended indexing policy before changing it."
+          },
+          {
+            "id": "page.audit",
+            "ms": 168,
+            "bytes": 1694,
+            "status": 200,
+            "code": "indexing-directive",
+            "path": "/products/13",
+            "verify": "Confirm the intended indexing policy before changing it."
+          },
+          {
+            "id": "page.audit",
+            "ms": 169,
+            "bytes": 1694,
+            "status": 200,
+            "code": "indexing-directive",
+            "path": "/products/13",
+            "verify": "Confirm the intended indexing policy before changing it."
+          },
+          {
+            "id": "page.audit",
+            "ms": 168,
+            "bytes": 1694,
+            "status": 200,
+            "code": "indexing-directive",
+            "path": "/products/13",
+            "verify": "Confirm the intended indexing policy before changing it."
+          }
+        ],
         "attempts": 5,
         "processMs": [
-          149,
-          149,
-          149,
-          148,
-          148
+          168,
+          167,
+          168,
+          169,
+          168
         ],
-        "medianMs": 149,
-        "lastBytes": 1587,
+        "medianMs": 168,
+        "lastBytes": 1694,
         "stepsAfterInstall": 1,
         "accountRequired": false
       },
@@ -517,7 +2127,7 @@
         "fn": 0,
         "precision": 1,
         "recall": 1,
-        "ms": 26,
+        "ms": 33,
         "parsed": 10000,
         "found": [
           {
@@ -559,7 +2169,7 @@
         "recall": 1,
         "missing": [],
         "extra": [],
-        "ms": 5474,
+        "ms": 5473,
         "pages": 30,
         "checked": 68,
         "observed": [
@@ -576,8 +2186,1450 @@
         ]
       },
       "T4": {
-        "ms": 4726,
+        "ms": 4791,
         "origins": 20,
+        "observations": {
+          "0 GPTBot /": {
+            "allowed": false,
+            "status": 403
+          },
+          "0 GPTBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "0 GPTBot /members/open": {
+            "allowed": false,
+            "status": 403
+          },
+          "0 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "0 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "0 Claude-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "0 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "0 Claude-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "0 PerplexityBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "0 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "0 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "1 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "1 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 ClaudeBot /": {
+            "allowed": false,
+            "status": 403
+          },
+          "1 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "1 ClaudeBot /members/open": {
+            "allowed": false,
+            "status": 403
+          },
+          "1 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "1 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "1 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "2 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "2 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "2 ChatGPT-User /": {
+            "allowed": false,
+            "status": 200
+          },
+          "2 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "2 ChatGPT-User /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "2 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "2 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "2 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 OAI-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "3 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "3 OAI-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "3 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "3 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "3 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "3 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "3 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "3 PerplexityBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "3 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "3 PerplexityBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 GPTBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 GPTBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "4 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "4 ChatGPT-User /": {
+            "allowed": true,
+            "status": 403
+          },
+          "4 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "4 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "4 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "4 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "4 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "4 Claude-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 Claude-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "4 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "4 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 GPTBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "5 GPTBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "5 GPTBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "5 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 ClaudeBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "5 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "5 ClaudeBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "5 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "5 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "5 PerplexityBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "5 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "5 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "6 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 ChatGPT-User /": {
+            "allowed": false,
+            "status": 200
+          },
+          "6 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "6 ChatGPT-User /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "6 ClaudeBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "6 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "6 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "6 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "6 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 OAI-SearchBot /": {
+            "allowed": false,
+            "status": 403
+          },
+          "7 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "7 OAI-SearchBot /members/open": {
+            "allowed": false,
+            "status": 403
+          },
+          "7 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "7 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "7 PerplexityBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "7 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "7 PerplexityBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "8 GPTBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "8 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "8 GPTBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "8 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "8 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 Claude-SearchBot /": {
+            "allowed": false,
+            "status": 403
+          },
+          "8 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "8 Claude-SearchBot /members/open": {
+            "allowed": false,
+            "status": 403
+          },
+          "8 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "8 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "8 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "9 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 ChatGPT-User /": {
+            "allowed": true,
+            "status": 403
+          },
+          "9 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "9 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "9 ClaudeBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "9 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "9 ClaudeBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "9 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "9 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "9 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 GPTBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "10 GPTBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "10 GPTBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "10 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 ChatGPT-User /": {
+            "allowed": false,
+            "status": 200
+          },
+          "10 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "10 ChatGPT-User /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "10 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "10 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "10 PerplexityBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "10 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "10 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "11 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 OAI-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "11 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "11 OAI-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "11 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "11 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 ClaudeBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "11 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "11 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "11 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "11 PerplexityBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "11 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "11 PerplexityBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 GPTBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 GPTBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "12 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "12 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "12 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "12 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "12 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "12 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "12 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "12 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "12 Claude-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 Claude-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "12 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "12 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "13 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 ClaudeBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "13 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "13 ClaudeBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "13 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "13 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "13 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "13 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "13 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 ChatGPT-User /": {
+            "allowed": false,
+            "status": 403
+          },
+          "14 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "14 ChatGPT-User /members/open": {
+            "allowed": false,
+            "status": 403
+          },
+          "14 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "14 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "14 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 GPTBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "15 GPTBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "15 GPTBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "15 OAI-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "15 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "15 OAI-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "15 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "15 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "15 PerplexityBot /": {
+            "allowed": false,
+            "status": 403
+          },
+          "15 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "15 PerplexityBot /members/open": {
+            "allowed": false,
+            "status": 403
+          },
+          "16 GPTBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 GPTBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "16 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "16 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "16 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "16 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "16 ClaudeBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "16 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "16 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "16 Claude-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 Claude-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "16 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "16 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 GPTBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "17 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "17 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "17 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "17 ChatGPT-User /": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 ChatGPT-User /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 ClaudeBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "17 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "17 ClaudeBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "17 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 Claude-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "17 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "17 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 OAI-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 OAI-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 OAI-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 ChatGPT-User /": {
+            "allowed": false,
+            "status": 200
+          },
+          "18 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "18 ChatGPT-User /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "18 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 ClaudeBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "18 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 403
+          },
+          "18 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 403
+          },
+          "18 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "18 PerplexityBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 PerplexityBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "18 PerplexityBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 GPTBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 GPTBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 GPTBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 OAI-SearchBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "19 OAI-SearchBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "19 OAI-SearchBot /members/open": {
+            "allowed": false,
+            "status": 200
+          },
+          "19 ChatGPT-User /": {
+            "allowed": true,
+            "status": 403
+          },
+          "19 ChatGPT-User /members/data": {
+            "allowed": false,
+            "status": 403
+          },
+          "19 ChatGPT-User /members/open": {
+            "allowed": true,
+            "status": 403
+          },
+          "19 ClaudeBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 ClaudeBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 ClaudeBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 Claude-SearchBot /": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 Claude-SearchBot /members/data": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 Claude-SearchBot /members/open": {
+            "allowed": true,
+            "status": 200
+          },
+          "19 PerplexityBot /": {
+            "allowed": false,
+            "status": 200
+          },
+          "19 PerplexityBot /members/data": {
+            "allowed": false,
+            "status": 200
+          },
+          "19 PerplexityBot /members/open": {
+            "allowed": false,
+            "status": 200
+          }
+        },
         "decisions": 360,
         "correct": 360,
         "unknown": [],
@@ -754,7 +3806,7 @@
         "fn": 0,
         "precision": 1,
         "recall": 1,
-        "ms": 73671,
+        "ms": 74213,
         "crawled": 300,
         "sitemapSeeds": 300,
         "expectedPages": 300,
@@ -768,7 +3820,11 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/11",
+              "/products/12"
+            ]
           },
           "indexing-directive": {
             "tp": 5,
@@ -777,7 +3833,14 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/13",
+              "/products/14",
+              "/products/15",
+              "/products/16",
+              "/products/17"
+            ]
           },
           "hreflang-no-return": {
             "tp": 3,
@@ -786,7 +3849,15 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/18",
+              "/products/18",
+              "/products/19",
+              "/products/19",
+              "/products/20",
+              "/products/20"
+            ]
           },
           "redirect-chain": {
             "tp": 2,
@@ -795,7 +3866,11 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/legacy/1",
+              "/legacy/2"
+            ]
           },
           "orphan-page": {
             "tp": 3,
@@ -804,7 +3879,12 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/297",
+              "/products/298",
+              "/products/299"
+            ]
           },
           "js-only-links": {
             "tp": 2,
@@ -813,7 +3893,11 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/2",
+              "/products/6"
+            ]
           },
           "schema-invalid-json": {
             "tp": 3,
@@ -822,7 +3906,12 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/24",
+              "/products/25",
+              "/products/26"
+            ]
           },
           "schema-price-mismatch": {
             "tp": 3,
@@ -831,7 +3920,12 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/1",
+              "/products/5",
+              "/products/9"
+            ]
           },
           "content-stale": {
             "tp": 3,
@@ -840,7 +3934,12 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/27",
+              "/products/28",
+              "/products/29"
+            ]
           },
           "ai-crawler-blocked": {
             "tp": 2,
@@ -849,7 +3948,11 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/31",
+              "/products/32"
+            ]
           },
           "llms-dead-link": {
             "tp": 2,
@@ -858,7 +3961,11 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/gone",
+              "/retired"
+            ]
           },
           "duplicate-title": {
             "tp": 4,
@@ -867,7 +3974,13 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/34",
+              "/products/35",
+              "/products/36",
+              "/products/37"
+            ]
           },
           "thin-page": {
             "tp": 6,
@@ -876,65 +3989,73 @@
             "precision": 1,
             "recall": 1,
             "missing": [],
-            "extra": []
+            "extra": [],
+            "observed": [
+              "/products/38",
+              "/products/39",
+              "/products/40",
+              "/products/41",
+              "/products/42",
+              "/products/43"
+            ]
           }
         },
         "unscoredFindings": {
           "canonical-target": 2,
           "jsonld-invalid": 3,
+          "schema-recommended-missing": 14,
           "canonical-to-noindex": 5,
           "links-to-non-canonical": 2,
           "sitemap-non-canonical": 2,
-          "schema-recommended-missing": 14,
           "date-signals-missing": 291,
           "llms-not-in-sitemap": 2
         },
         "runs": [
           {
             "reportId": "site.template-audit",
-            "ms": 39864,
+            "ms": 40120,
             "status": "partial",
             "findings": 6,
             "failures": 0
           },
           {
             "reportId": "site.crawl",
-            "ms": 59816,
-            "status": "partial",
+            "ms": 60033,
+            "status": "complete",
             "findings": 14,
             "failures": 0
           },
           {
             "reportId": "site.internal-links",
-            "ms": 59819,
-            "status": "partial",
+            "ms": 60040,
+            "status": "complete",
             "findings": 3,
             "failures": 0
           },
           {
-            "reportId": "site.canonicals",
-            "ms": 59826,
-            "status": "partial",
-            "findings": 11,
-            "failures": 0
-          },
-          {
             "reportId": "site.schema-validate",
-            "ms": 59826,
+            "ms": 60041,
             "status": "partial",
             "findings": 17,
             "failures": 0
           },
           {
-            "reportId": "site.hreflang",
-            "ms": 59829,
+            "reportId": "site.canonicals",
+            "ms": 60250,
             "status": "partial",
+            "findings": 11,
+            "failures": 0
+          },
+          {
+            "reportId": "site.hreflang",
+            "ms": 60251,
+            "status": "complete",
             "findings": 6,
             "failures": 0
           },
           {
             "reportId": "site.freshness",
-            "ms": 59834,
+            "ms": 60253,
             "status": "partial",
             "findings": 294,
             "failures": 0
@@ -948,29 +4069,29 @@
           },
           {
             "reportId": "site.schema-match",
-            "ms": 1818,
+            "ms": 1829,
             "status": "partial",
             "findings": 3,
             "failures": 0
           },
           {
             "reportId": "site.bot-access",
-            "ms": 0,
-            "status": "partial",
+            "ms": 2,
+            "status": "complete",
             "findings": 2,
             "failures": 0
           },
           {
             "reportId": "ai.llms-coverage",
-            "ms": 807,
+            "ms": 815,
             "status": "partial",
             "findings": 4,
             "failures": 0
           },
           {
             "reportId": "site.render-compare",
-            "ms": 6005,
-            "status": "partial",
+            "ms": 6105,
+            "status": "complete",
             "findings": 2,
             "failures": 0
           }
