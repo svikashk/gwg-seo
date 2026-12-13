@@ -20,7 +20,11 @@ Pick reports by question:
   `reporting.action-list` for a ranked action list.
 - Something changed: `search.daily-anomalies`, `search.before-after`,
   `search.update-impact`, `search.update-winners-losers`, `site.crawl-compare`.
-- Indexing: `index.inspect`, `index.action-plan` (URL Inspection quota is small).
+- Indexing: `index.inspect`, `index.action-plan` (URL Inspection quota is small),
+  `search.sitemaps` (submitted sitemaps, errors, staleness).
+- Search breakdowns: `search.branded-split`, `search.surfaces` (Web, Image,
+  Video, News, Discover, Google News), `search.appearance` (rich results),
+  `search.hourly` (fresh drops in the last 24 hours).
 - AI visibility: `ai.crawlability`, `ai.answerability`, `ai.llms-txt-check`,
   `ai.entity-signals`, `search.ai-referrals`, `search.ai-features` (AI Overviews
   and AI Mode clicks and impressions per page from Search Console); prompt tests

@@ -1,0 +1,689 @@
+import { z } from 'zod'
+import {
+  type AnalyticsFilter,
+  type AnalyticsRow,
+  type AnalyticsSearchType,
+  BRANDED_CLASSIFICATION_START,
+  googleErrorStatus,
+  searchAnalytics,
+} from '../google.js'
+import { type Finding, report } from '../model.js'
+import {
+  analyzeBrandedSplit,
+  analyzeHourly,
+  brandTermsRegex,
+  byKey,
+  delta,
+  EMPTY_METRICS,
+  type KeyedMetrics,
+  type Metrics,
+  sumMetrics,
+} from './search-gsc-analysis.js'
+import { finding } from './search-lib.js'
+import {
+  addDays,
+  daysBetween,
+  define,
+  isoDay,
+  previousWindow,
+  type RunContext,
+  ratio,
+  resolveWindow,
+  round,
+  site,
+  window,
+} from './shared.js'
+
+/*
+ * Search Console breakdowns the plain query/page reports cannot give:
+ * branded vs non-branded demand, traffic per search surface, rich result
+ * (search appearance) types, and fresh hourly data.
+ */
+
+const limit = z.number().int().min(1).max(1000).optional()
+const rowCap = z
+  .number()
+  .int()
+  .min(1)
+  .max(10000)
+  .optional()
+  .describe('Search Console rows to read per request (default 5000)')
+
+const keyed = (rows: AnalyticsRow[], index = 0): KeyedMetrics[] =>
+  rows.map((r) => ({
+    key: r.keys[index] ?? '',
+    clicks: r.clicks,
+    impressions: r.impressions,
+    position: r.position,
+  }))
+
+const SURFACES: AnalyticsSearchType[] = [
+  'web',
+  'image',
+  'video',
+  'news',
+  'discover',
+  'googleNews',
+  'webMultimodal',
+]
+const NO_QUERY: AnalyticsSearchType[] = ['discover', 'googleNews']
+const SURFACE_LABEL: Record<AnalyticsSearchType, string> = {
+  web: 'Search results, type Web',
+  image: 'Search results, type Image',
+  video: 'Search results, type Video',
+  news: 'Search results, type News',
+  discover: 'Discover',
+  googleNews: 'Google News',
+  webMultimodal: 'Search results (multimodal)',
+}
+
+async function brandedRun(
+  input: {
+    site: string
+    startDate?: string
+    endDate?: string
+    brandTerms?: string[]
+    limit?: number
+    maxRows?: number
+  },
+  ctx: RunContext,
+) {
+  const reasons = [
+    `Google's branded classification covers data from ${BRANDED_CLASSIFICATION_START} onward.`,
+  ]
+  const w = resolveWindow(input, ctx)
+  if (w.startDate < BRANDED_CLASSIFICATION_START) {
+    reasons.push(
+      `The window was trimmed to start on ${BRANDED_CLASSIFICATION_START}, the first date Google classifies queries as branded or non-branded.`,
+    )
+    w.startDate = BRANDED_CLASSIFICATION_START
+    if (w.endDate < w.startDate) w.endDate = w.startDate
+    w.days = daysBetween(w.startDate, w.endDate)
+  }
+  const p = previousWindow(w)
+  const hasPrevious = p.startDate >= BRANDED_CLASSIFICATION_START
+  if (!hasPrevious)
+    reasons.push(
+      'The previous equal window starts before branded classification exists, so changes are not compared.',
+    )
+  const g = ctx.google
+  const maxRows = input.maxRows ?? 5000
+  const windows = {
+    window: { startDate: w.startDate, endDate: w.endDate, days: w.days },
+    previousWindow: hasPrevious
+      ? { startDate: p.startDate, endDate: p.endDate }
+      : null,
+  }
+  const q = (
+    win: { startDate: string; endDate: string },
+    dimensions: ('query' | 'page' | 'brandedClassification')[],
+    filters?: AnalyticsFilter[],
+    rows = maxRows,
+  ) =>
+    searchAnalytics(
+      {
+        site: input.site,
+        startDate: win.startDate,
+        endDate: win.endDate,
+        dimensions,
+        filters,
+        maxRows: rows,
+      },
+      g,
+    )
+  let requests = 0
+  const [clsNow, clsBefore] = await Promise.all([
+    q(w, ['brandedClassification'], undefined, 10),
+    hasPrevious
+      ? q(p, ['brandedClassification'], undefined, 10)
+      : Promise.resolve(null),
+  ])
+  requests += clsNow.requests + (clsBefore?.requests ?? 0)
+  const classOf = (rows: AnalyticsRow[]) => {
+    const pick = (v: string) => sumMetrics(rows.filter((r) => r.keys[0] === v))
+    return { branded: pick('BRANDED'), nonBranded: pick('NON_BRANDED') }
+  }
+  const native = clsNow.rows.some((r) =>
+    ['BRANDED', 'NON_BRANDED'].includes(r.keys[0] ?? ''),
+  )
+  const matcher = brandTermsRegex(input.brandTerms ?? [])
+  let truncated = false
+  let analysisInput: Parameters<typeof analyzeBrandedSplit>[0]
+  let method: 'google-classification' | 'brand-terms'
+  if (native) {
+    method = 'google-classification'
+    reasons.push(
+      "Classified with Search Console's own brandedClassification dimension.",
+    )
+    const nb: AnalyticsFilter[] = [
+      {
+        dimension: 'brandedClassification',
+        operator: 'equals',
+        expression: 'NON_BRANDED',
+      },
+    ]
+    const [qNow, qBefore, pNow, pBefore, aNow, aBefore] = await Promise.all([
+      q(w, ['query'], nb),
+      hasPrevious ? q(p, ['query'], nb) : Promise.resolve(null),
+      q(w, ['page'], nb),
+      hasPrevious ? q(p, ['page'], nb) : Promise.resolve(null),
+      q(w, ['page']),
+      hasPrevious ? q(p, ['page']) : Promise.resolve(null),
+    ])
+    for (const r of [qNow, qBefore, pNow, pBefore, aNow, aBefore])
+      if (r) {
+        requests += r.requests
+        truncated ||= r.truncated
+      }
+    analysisInput = {
+      site: input.site,
+      current: classOf(clsNow.rows),
+      previous: clsBefore ? classOf(clsBefore.rows) : null,
+      nonBrandedQueries: {
+        current: keyed(qNow.rows),
+        previous: qBefore ? keyed(qBefore.rows) : null,
+      },
+      nonBrandedPages: {
+        current: keyed(pNow.rows),
+        previous: pBefore ? keyed(pBefore.rows) : null,
+      },
+      allPages: {
+        current: keyed(aNow.rows),
+        previous: aBefore ? keyed(aBefore.rows) : null,
+      },
+      limit: input.limit,
+    }
+  } else if (matcher) {
+    method = 'brand-terms'
+    reasons.push(
+      'Google returned no branded classification rows, so queries were classified with your brandTerms instead. Anonymized queries carry no text and are left out, so totals are lower than Search Console shows.',
+    )
+    const [now, before] = await Promise.all([
+      q(w, ['query', 'page']),
+      hasPrevious ? q(p, ['query', 'page']) : Promise.resolve(null),
+    ])
+    requests += now.requests + (before?.requests ?? 0)
+    truncated = now.truncated || !!before?.truncated
+    const split = (rows: AnalyticsRow[]) => {
+      const branded = rows.filter((r) => matcher.test(r.keys[0] ?? ''))
+      const non = rows.filter((r) => !matcher.test(r.keys[0] ?? ''))
+      return {
+        totals: { branded: sumMetrics(branded), nonBranded: sumMetrics(non) },
+        nbQueries: keyed(non, 0),
+        nbPages: keyed(non, 1),
+        allPages: keyed(rows, 1),
+      }
+    }
+    const a = split(now.rows)
+    const b = before ? split(before.rows) : null
+    analysisInput = {
+      site: input.site,
+      current: a.totals,
+      previous: b?.totals ?? null,
+      nonBrandedQueries: {
+        current: a.nbQueries,
+        previous: b?.nbQueries ?? null,
+      },
+      nonBrandedPages: { current: a.nbPages, previous: b?.nbPages ?? null },
+      allPages: { current: a.allPages, previous: b?.allPages ?? null },
+      limit: input.limit,
+    }
+  } else {
+    const r = report(
+      'search.branded-split',
+      {
+        site: input.site,
+        method: null,
+        ...windows,
+        totals: null,
+        topNonBrandedQueries: [],
+        topNonBrandedPages: [],
+        nonBrandedGrowthPages: [],
+        requests,
+      },
+      reasons,
+    )
+    r.coverage.status = 'unavailable'
+    r.coverage.reasons.push(
+      'Google returned no branded classification rows for this property and window, and no brandTerms were given to classify queries. Pass brandTerms (your brand and product names) to classify queries yourself.',
+    )
+    return r
+  }
+  if (truncated)
+    reasons.push('Row limit reached; queries and pages beyond it are left out.')
+  const { findings, ...result } = analyzeBrandedSplit(analysisInput)
+  return report(
+    'search.branded-split',
+    { site: input.site, method, ...windows, ...result, requests },
+    reasons,
+    findings,
+  )
+}
+
+export const reports = [
+  define({
+    id: 'search.branded-split',
+    category: 'search',
+    requires: ['google-search-console'],
+    description:
+      'Branded versus non-branded Search clicks, impressions, CTR and position for a window versus the previous one, with the top non-branded queries and pages and the pages whose growth comes from non-branded queries. Uses Search Console’s own branded classification (data from February 21, 2026), or your brand terms when Google has none.',
+    schema: z.strictObject({
+      site,
+      ...window,
+      brandTerms: z
+        .array(z.string().min(1).max(100))
+        .max(25)
+        .optional()
+        .describe(
+          'Brand and product names, matched case-insensitively in query text. Used only when Google returns no branded classification.',
+        ),
+      maxRows: rowCap,
+      limit,
+    }),
+    run: brandedRun,
+  }),
+  define({
+    id: 'search.surfaces',
+    category: 'search',
+    requires: ['google-search-console'],
+    description:
+      'Clicks and impressions per Google surface (Web, Image, Video and News search results, Discover, Google News) for a window versus the previous one, each surface’s share of clicks, and its top pages. Data from the Search Console Search Analytics API.',
+    schema: z.strictObject({
+      site,
+      ...window,
+      surfaces: z
+        .array(
+          z.enum(SURFACES as [AnalyticsSearchType, ...AnalyticsSearchType[]]),
+        )
+        .min(1)
+        .max(7)
+        .optional()
+        .describe('Surfaces to read (default all)'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe('Top pages per surface (default 10)'),
+    }),
+    run: async (input, ctx) => {
+      const reasons = [
+        'Surface totals are summed from daily rows, which Search Console aggregates by property.',
+        'Discover and Google News have no query dimension and no average position, so their position is null.',
+        'Share of clicks is measured against the sum of the Web, Image, Video, News, Discover and Google News surfaces; multimodal results are excluded from that sum because they may overlap with Web.',
+      ]
+      const w = resolveWindow(input, ctx)
+      const p = previousWindow(w)
+      const surfaces = [...new Set(input.surfaces ?? SURFACES)]
+      const top = input.limit ?? 10
+      const g = ctx.google
+      let requests = 0
+      const results = await Promise.all(
+        surfaces.map(async (surface) => {
+          let daily: Awaited<ReturnType<typeof searchAnalytics>>
+          try {
+            daily = await searchAnalytics(
+              {
+                site: input.site,
+                startDate: p.startDate,
+                endDate: w.endDate,
+                dimensions: ['date'],
+                searchType: surface,
+                maxRows: 1000,
+              },
+              g,
+            )
+          } catch (error) {
+            if (googleErrorStatus(error) !== 400) throw error
+            requests++
+            return { surface, available: false as const }
+          }
+          const pages = await searchAnalytics(
+            {
+              site: input.site,
+              ...w,
+              dimensions: ['page'],
+              searchType: surface,
+              maxRows: top,
+            },
+            g,
+          )
+          requests += daily.requests + pages.requests
+          const inWin = (from: string, to: string) =>
+            daily.rows.filter(
+              (r) => (r.keys[0] ?? '') >= from && (r.keys[0] ?? '') <= to,
+            )
+          const current = sumMetrics(inWin(w.startDate, w.endDate))
+          const before = sumMetrics(inWin(p.startDate, p.endDate))
+          return {
+            surface,
+            available: true as const,
+            current,
+            previous: before,
+            change: delta(before, current),
+            hasQueryData: !NO_QUERY.includes(surface),
+            topPages: pages.rows.map((r) => ({
+              page: r.keys[0] ?? '',
+              clicks: r.clicks,
+              impressions: r.impressions,
+              ctr: round(r.ctr, 4),
+              position: r.position === null ? null : round(r.position, 2),
+            })),
+          }
+        }),
+      )
+      const denominator = results.reduce(
+        (s, r) =>
+          r.available && r.surface !== 'webMultimodal'
+            ? s + r.current.clicks
+            : s,
+        0,
+      )
+      const findings: Finding[] = []
+      const out = results.map((r) => {
+        if (!r.available) {
+          reasons.push(
+            `${r.surface}: Google rejected this search type for the property (HTTP 400), so it is marked unavailable.`,
+          )
+          return {
+            surface: r.surface,
+            label: SURFACE_LABEL[r.surface],
+            available: false,
+            current: null,
+            previous: null,
+            change: null,
+            shareOfClicks: null,
+            hasQueryData: !NO_QUERY.includes(r.surface),
+            topPages: [],
+          }
+        }
+        const c = r.change
+        if (
+          c &&
+          r.previous.clicks >= 20 &&
+          c.clicksPct !== null &&
+          c.clicksPct <= -30
+        )
+          findings.push(
+            finding(
+              'surface-clicks-drop',
+              input.site,
+              `${SURFACE_LABEL[r.surface]} clicks fell ${Math.abs(c.clicksPct)}% (${r.previous.clicks} to ${r.current.clicks}) versus the previous ${w.days} days.`,
+              `In Search Console, open ${r.surface === 'discover' ? 'Performance > Discover' : r.surface === 'googleNews' ? 'Performance > Google News' : `Performance > Search results with Search type set to ${r.surface}`}, compare the two date ranges, and sort pages by click difference to see where the loss sits.`,
+            ),
+          )
+        return {
+          surface: r.surface,
+          label: SURFACE_LABEL[r.surface],
+          available: true,
+          current: r.current,
+          previous: r.previous,
+          change: r.change,
+          shareOfClicks: round(ratio(r.current.clicks, denominator), 4),
+          hasQueryData: r.hasQueryData,
+          topPages: r.topPages,
+        }
+      })
+      const rep = report(
+        'search.surfaces',
+        {
+          site: input.site,
+          window: { startDate: w.startDate, endDate: w.endDate, days: w.days },
+          previousWindow: { startDate: p.startDate, endDate: p.endDate },
+          totalClicks: round(denominator, 2),
+          surfaces: out,
+          requests,
+        },
+        reasons,
+        findings,
+      )
+      if (
+        !out.some(
+          (s) =>
+            s.available &&
+            s.current &&
+            s.current.impressions + (s.previous?.impressions ?? 0) > 0,
+        )
+      ) {
+        rep.coverage.status = 'unavailable'
+        rep.coverage.reasons.push(
+          'Google returned no rows on any surface for this window. Check the property and dates.',
+        )
+      }
+      return rep
+    },
+  }),
+  define({
+    id: 'search.appearance',
+    category: 'search',
+    requires: ['google-search-console'],
+    description:
+      'Clicks, impressions and CTR by search appearance (rich result types, video and other result features) for a window versus the previous one, with the top pages for the leading appearances and the appearance types that lost most of their impressions. Data from Search Console.',
+    schema: z.strictObject({
+      site,
+      ...window,
+      searchType: z.enum(['web', 'image', 'video', 'news']).optional(),
+      topAppearances: z
+        .number()
+        .int()
+        .min(1)
+        .max(10)
+        .optional()
+        .describe('Appearances to break down by page (default 5)'),
+      pagesPerAppearance: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe('Top pages per appearance (default 10)'),
+      minImpressions: z
+        .number()
+        .int()
+        .min(1)
+        .max(1_000_000_000)
+        .optional()
+        .describe(
+          'Previous-window impressions an appearance needs before a loss is flagged (default 100)',
+        ),
+    }),
+    run: async (input, ctx) => {
+      const reasons = [
+        'Google only groups by search appearance on its own, so pages are read separately for each leading appearance with a filter.',
+        'Appearance types depend on what Google shows; a missing type means no impressions, not an error.',
+      ]
+      const w = resolveWindow(input, ctx)
+      const p = previousWindow(w)
+      const g = ctx.google
+      const searchType = input.searchType ?? 'web'
+      const read = (win: { startDate: string; endDate: string }) =>
+        searchAnalytics(
+          {
+            site: input.site,
+            startDate: win.startDate,
+            endDate: win.endDate,
+            dimensions: ['searchAppearance'],
+            searchType,
+            maxRows: 1000,
+          },
+          g,
+        )
+      const [now, before] = await Promise.all([read(w), read(p)])
+      let requests = now.requests + before.requests
+      const cur = byKey(keyed(now.rows))
+      const prev = byKey(keyed(before.rows))
+      const appearances = [...new Set([...cur.keys(), ...prev.keys()])]
+        .map((appearance) => {
+          const c: Metrics = cur.get(appearance) ?? EMPTY_METRICS
+          const b: Metrics = prev.get(appearance) ?? EMPTY_METRICS
+          return {
+            appearance,
+            current: c,
+            previous: b,
+            change: delta(b, c),
+          }
+        })
+        .sort(
+          (a, b) =>
+            b.current.clicks - a.current.clicks ||
+            b.current.impressions - a.current.impressions ||
+            b.previous.impressions - a.previous.impressions ||
+            (a.appearance < b.appearance ? -1 : 1),
+        )
+      const leading = appearances
+        .filter((a) => a.current.impressions > 0)
+        .slice(0, input.topAppearances ?? 5)
+      const pageLists = await Promise.all(
+        leading.map((a) =>
+          searchAnalytics(
+            {
+              site: input.site,
+              ...w,
+              dimensions: ['page'],
+              searchType,
+              filters: [
+                {
+                  dimension: 'searchAppearance',
+                  operator: 'equals',
+                  expression: a.appearance,
+                },
+              ],
+              maxRows: input.pagesPerAppearance ?? 10,
+            },
+            g,
+          ),
+        ),
+      )
+      const topPages = leading.map((a, i) => {
+        const list = pageLists[i]
+        requests += list?.requests ?? 0
+        return {
+          appearance: a.appearance,
+          pages: (list?.rows ?? []).map((r) => ({
+            page: r.keys[0] ?? '',
+            clicks: r.clicks,
+            impressions: r.impressions,
+            ctr: round(r.ctr, 4),
+            position: r.position === null ? null : round(r.position, 2),
+          })),
+        }
+      })
+      const min = input.minImpressions ?? 100
+      const lost = appearances.filter(
+        (a) =>
+          a.previous.impressions >= min &&
+          a.current.impressions <= a.previous.impressions * 0.5,
+      )
+      const findings = lost.map((a) =>
+        finding(
+          'appearance-lost',
+          input.site,
+          `${a.appearance} impressions fell from ${a.previous.impressions} to ${a.current.impressions} (${a.change?.impressionsPct ?? -100}%) versus the previous ${w.days} days.`,
+          `In Search Console Performance, open Search appearance, select ${a.appearance} and compare the two date ranges; then check the matching Enhancements report and run an affected page through the Rich Results Test to see whether the markup or eligibility changed.`,
+        ),
+      )
+      const rep = report(
+        'search.appearance',
+        {
+          site: input.site,
+          searchType,
+          window: { startDate: w.startDate, endDate: w.endDate, days: w.days },
+          previousWindow: { startDate: p.startDate, endDate: p.endDate },
+          appearances,
+          topPages,
+          lost: lost.map((a) => a.appearance),
+          requests,
+        },
+        reasons,
+        findings,
+      )
+      if (!appearances.length) {
+        rep.coverage.status = 'unavailable'
+        rep.coverage.reasons.push(
+          'Google returned no search appearance rows. Sites without rich results or special result features have none; that is not an error.',
+        )
+      }
+      return rep
+    },
+  }),
+  define({
+    id: 'search.hourly',
+    category: 'search',
+    requires: ['google-search-console'],
+    description:
+      'Hourly Search clicks and impressions for about the last 10 days: a typical hour-of-day profile, daily totals, and the latest 24 hours versus the same hours a week earlier, to catch fresh drops before daily data settles. Data from Search Console’s preliminary hourly data.',
+    schema: z.strictObject({
+      site,
+      searchType: z
+        .enum(['web', 'image', 'video', 'news', 'discover', 'googleNews'])
+        .optional(),
+      days: z
+        .number()
+        .int()
+        .min(8)
+        .max(10)
+        .optional()
+        .describe(
+          'Days of hourly data to read (default 10, the most Google keeps)',
+        ),
+    }),
+    run: async (input, ctx) => {
+      const reasons = [
+        'Hourly data covers only the most recent days and is preliminary; Google can revise it before the daily data is final.',
+        'Hours are in the time zone Google reports (Pacific time), compared by clock time as written.',
+      ]
+      const today = isoDay(ctx.now ?? new Date())
+      const days = input.days ?? 10
+      const startDate = addDays(today, -(days - 1))
+      const result = await searchAnalytics(
+        {
+          site: input.site,
+          startDate,
+          endDate: today,
+          dimensions: ['hour'],
+          dataState: 'hourly_all',
+          searchType: input.searchType ?? 'web',
+          maxRows: days * 24 + 48,
+        },
+        ctx.google,
+      )
+      const a = analyzeHourly(
+        result.rows.map((r) => ({
+          hour: r.keys[0] ?? '',
+          clicks: r.clicks,
+          impressions: r.impressions,
+        })),
+        input.site,
+      )
+      if (a.skipped)
+        reasons.push(
+          `${a.skipped} rows had an unrecognized hour value and were left out.`,
+        )
+      if (a.latest24h && !a.weekEarlier)
+        reasons.push(
+          'Hourly data does not reach back a full week before the latest 24 hours, so no week-over-week comparison was made.',
+        )
+      const { findings, skipped: _s, ...data } = a
+      const rep = report(
+        'search.hourly',
+        {
+          site: input.site,
+          searchType: input.searchType ?? 'web',
+          requested: { startDate, endDate: today },
+          ...data,
+          requests: result.requests,
+        },
+        reasons,
+        findings,
+      )
+      if (!a.latest24h) {
+        rep.coverage.status = 'unavailable'
+        rep.coverage.reasons.push(
+          'Google returned no hourly rows for this property. Hourly data exists only for recent days with traffic.',
+        )
+      }
+      return rep
+    },
+  }),
+]

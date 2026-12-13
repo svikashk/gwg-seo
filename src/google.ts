@@ -83,9 +83,12 @@ async function googleJson(
   })
   if (!response.ok) {
     await response.body?.cancel()
-    throw new GwgError(
-      'GOOGLE_API',
-      `Google returned HTTP ${response.status}. Check API enablement, property access, quotas, and date ranges.`,
+    throw Object.assign(
+      new GwgError(
+        'GOOGLE_API',
+        `Google returned HTTP ${response.status}. Check API enablement, property access, quotas, and date ranges.`,
+      ),
+      { status: response.status },
     )
   }
   if (!response.body)
@@ -709,4 +712,270 @@ export async function inspectUrl(
     sitemaps: list(s.sitemap),
     referringUrls: list(s.referringUrls),
   }
+}
+
+/** HTTP status Google answered with, when an error came from a Google API call. */
+export function googleErrorStatus(error: unknown): number | undefined {
+  if (!(error instanceof GwgError) || error.code !== 'GOOGLE_API')
+    return undefined
+  const status = (error as GwgError & { status?: unknown }).status
+  return typeof status === 'number' ? status : undefined
+}
+
+/** Earliest date Search Console serves the brandedClassification dimension. */
+export const BRANDED_CLASSIFICATION_START = '2026-02-21'
+
+export type AnalyticsDimension =
+  | 'query'
+  | 'page'
+  | 'date'
+  | 'country'
+  | 'device'
+  | 'searchAppearance'
+  | 'hour'
+  | 'brandedClassification'
+export type AnalyticsSearchType =
+  | 'web'
+  | 'image'
+  | 'video'
+  | 'news'
+  | 'discover'
+  | 'googleNews'
+  | 'webMultimodal'
+export type AnalyticsFilter = {
+  dimension:
+    | 'query'
+    | 'page'
+    | 'country'
+    | 'device'
+    | 'searchAppearance'
+    | 'brandedClassification'
+  operator: SearchFilter['operator']
+  expression: string
+}
+/** A Search Analytics row; position is null where Google omits it (Discover, Google News). */
+export type AnalyticsRow = {
+  keys: string[]
+  clicks: number
+  impressions: number
+  ctr: number
+  position: number | null
+}
+const ANALYTICS_DIMENSIONS: AnalyticsDimension[] = [
+  'query',
+  'page',
+  'date',
+  'country',
+  'device',
+  'searchAppearance',
+  'hour',
+  'brandedClassification',
+]
+const ANALYTICS_TYPES: AnalyticsSearchType[] = [
+  'web',
+  'image',
+  'video',
+  'news',
+  'discover',
+  'googleNews',
+  'webMultimodal',
+]
+
+/**
+ * Search Analytics rows for any search type, dimension set and data state,
+ * including searchAppearance, hour and brandedClassification. Unlike
+ * searchConsole, rows without a position (Discover, Google News) are accepted
+ * and returned with position null.
+ */
+export async function searchAnalytics(
+  options: {
+    site: string
+    startDate: string
+    endDate: string
+    dimensions: AnalyticsDimension[]
+    searchType?: AnalyticsSearchType
+    dataState?: 'final' | 'all' | 'hourly_all'
+    filters?: AnalyticsFilter[]
+    maxRows?: number
+  },
+  context: GoogleContext = {},
+) {
+  dateRange(options.startDate, options.endDate)
+  if (
+    !options.site.startsWith('sc-domain:') &&
+    !/^https?:\/\//.test(options.site)
+  )
+    throw new GwgError(
+      'INVALID_PROPERTY',
+      'Use a Search Console URL-prefix property or sc-domain:example.com.',
+    )
+  const dims = options.dimensions
+  if (
+    dims.length > 5 ||
+    new Set(dims).size !== dims.length ||
+    dims.some((d) => !ANALYTICS_DIMENSIONS.includes(d))
+  )
+    throw new GwgError(
+      'INVALID_DIMENSIONS',
+      'Choose up to five unique Search Analytics dimensions.',
+    )
+  if (dims.includes('searchAppearance') && dims.length > 1)
+    throw new GwgError(
+      'INVALID_DIMENSIONS',
+      'Google only groups by searchAppearance on its own; filter by an appearance to break it down by page.',
+    )
+  const dataState = options.dataState ?? 'final'
+  if (dims.includes('hour') && dataState !== 'hourly_all')
+    throw new GwgError(
+      'INVALID_DIMENSIONS',
+      'The hour dimension needs dataState hourly_all.',
+    )
+  const searchType = options.searchType ?? 'web'
+  if (!ANALYTICS_TYPES.includes(searchType))
+    throw new GwgError('INVALID_INPUT', 'Unknown Search Analytics type.')
+  const maxRows = integer(options.maxRows, 1000, 25000, 'maxRows')
+  const rows: AnalyticsRow[] = []
+  let requests = 0
+  while (rows.length < maxRows) {
+    const requested = Math.min(1000, maxRows - rows.length)
+    const data = await googleJson(
+      `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(options.site)}/searchAnalytics/query`,
+      {
+        startDate: options.startDate,
+        endDate: options.endDate,
+        dimensions: dims,
+        type: searchType,
+        dataState,
+        ...(options.filters?.length
+          ? {
+              dimensionFilterGroups: [
+                {
+                  groupType: 'and',
+                  filters: options.filters.slice(0, 10).map((f) => ({
+                    dimension: f.dimension,
+                    operator: f.operator,
+                    expression: f.expression.slice(0, 4096),
+                  })),
+                },
+              ],
+            }
+          : {}),
+        rowLimit: requested,
+        startRow: rows.length,
+      },
+      context,
+    )
+    requests++
+    if (data.rows !== undefined && !Array.isArray(data.rows))
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Search Console rows were not an array.',
+      )
+    const page = (data.rows ?? []) as unknown[]
+    if (page.length > requested)
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Google returned more rows than requested.',
+      )
+    for (const row of page) {
+      const r = row as Partial<AnalyticsRow> | null
+      const keys = r?.keys ?? (dims.length ? undefined : [])
+      const okNumber = (v: unknown) =>
+        typeof v === 'number' && Number.isFinite(v) && v >= 0
+      if (
+        !r ||
+        !Array.isArray(keys) ||
+        keys.length !== dims.length ||
+        keys.some((k) => typeof k !== 'string' || k.length > 4096) ||
+        ![r.clicks, r.impressions, r.ctr].every(okNumber) ||
+        (r.position !== undefined &&
+          r.position !== null &&
+          !okNumber(r.position))
+      )
+        throw new GwgError(
+          'GOOGLE_RESPONSE',
+          'Search Console returned a malformed row.',
+        )
+      rows.push({
+        keys,
+        clicks: r.clicks as number,
+        impressions: r.impressions as number,
+        ctr: r.ctr as number,
+        position: typeof r.position === 'number' ? r.position : null,
+      })
+    }
+    if (page.length < requested) break
+  }
+  return { rows, requests, truncated: rows.length === maxRows }
+}
+
+export type SubmittedSitemap = {
+  path: string
+  lastSubmitted: string | null
+  lastDownloaded: string | null
+  isPending: boolean
+  isSitemapsIndex: boolean
+  type: string
+  warnings: number
+  errors: number
+  contents: { type: string; submitted: number }[]
+}
+/**
+ * Search Console Sitemaps API: sitemaps submitted for a property. Google no
+ * longer fills the indexed count, so only submitted counts are returned.
+ */
+export async function searchConsoleSitemaps(
+  site: string,
+  context: GoogleContext = {},
+): Promise<SubmittedSitemap[]> {
+  if (!site.startsWith('sc-domain:') && !/^https?:\/\//.test(site))
+    throw new GwgError(
+      'INVALID_PROPERTY',
+      'Use a Search Console URL-prefix property or sc-domain:example.com.',
+    )
+  const data = await googleJson(
+    `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(site)}/sitemaps`,
+    undefined,
+    context,
+  )
+  if (data.sitemap !== undefined && !Array.isArray(data.sitemap))
+    throw new GwgError(
+      'GOOGLE_RESPONSE',
+      'Search Console sitemaps were not an array.',
+    )
+  const str = (v: unknown) =>
+    typeof v === 'string' && v ? v.slice(0, 4096) : null
+  const count = (v: unknown) => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : 0
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0
+  }
+  const out: SubmittedSitemap[] = []
+  for (const raw of ((data.sitemap ?? []) as unknown[]).slice(0, 1000)) {
+    const s = raw as Record<string, unknown> | null
+    if (!s || typeof s !== 'object' || typeof s.path !== 'string')
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Search Console returned a malformed sitemap entry.',
+      )
+    out.push({
+      path: s.path.slice(0, 4096),
+      lastSubmitted: str(s.lastSubmitted),
+      lastDownloaded: str(s.lastDownloaded),
+      isPending: s.isPending === true,
+      isSitemapsIndex: s.isSitemapsIndex === true,
+      type: str(s.type) ?? 'unknown',
+      warnings: count(s.warnings),
+      errors: count(s.errors),
+      contents: (Array.isArray(s.contents) ? s.contents : [])
+        .slice(0, 20)
+        .map((c) => {
+          const x = (c ?? {}) as Record<string, unknown>
+          return {
+            type: str(x.type) ?? 'unknown',
+            submitted: count(x.submitted),
+          }
+        }),
+    })
+  }
+  return out
 }
