@@ -15,7 +15,7 @@ const csv = z.string().min(1).max(2_000_000)
 export const linkExport = z.strictObject({
   ...scope,
   csv: csv.describe(
-    'Offline CSV or TSV with source,target,anchor,rel and optional target_status. Up to 10,000 observations.',
+    'Offline CSV or TSV with source,target,anchor,rel and optional target_status. For dated referring host ratings add rating_host,rating_date and either ahrefs_dr or semrush_as. One metric and date per file. Up to 10,000 observations.',
   ),
 })
 export const rankingExport = z.strictObject({
@@ -93,6 +93,7 @@ export function suppliedLinks(
     analyzeLinkRows(
       target,
       parseObservationRows(csv, ['source', 'target', 'anchor', 'rel']),
+      scope.observedOn,
     ),
   )
   const shown = bounded(domains, limit, 1_100_000)
@@ -105,6 +106,10 @@ export function suppliedLinks(
     gaps.push(
       'Some destination statuses are unknown. Only supplied 404 and 410 responses flag a recovery check.',
     )
+  if (summary.ratings?.missingHosts)
+    gaps.push(
+      `${summary.ratings.missingHosts} referring ${summary.ratings.missingHosts === 1 ? 'host has' : 'hosts have'} no supplied rating. Each range covers only hosts with an observation.`,
+    )
   if (domains.some((d) => d.unknownRel))
     gaps.push('Some link attributes are unknown.')
   return report(
@@ -114,6 +119,11 @@ export function suppliedLinks(
     [],
     [
       sourceNote,
+      ...(summary.ratings
+        ? [
+            'Ratings are unverified user inputs, shown once per host. Own includes shared hosts. Rival-only means no link to you in this file. Compare coverage before ranges. Ratings never determine the action or ordering.',
+          ]
+        : []),
       'Other destination hosts are treated as rivals. Counts deduplicate identical URL pairs, anchor and rel after normalization. The same target can occur under several hosts.',
       'Repeated anchor text on two or more source pages linking to you suggests a template check. Neither repetition nor a restricted link proves spam or justifies removing links. No vendor rank or spam score is inferred.',
     ],

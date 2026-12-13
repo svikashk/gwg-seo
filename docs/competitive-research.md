@@ -214,6 +214,42 @@ this observation nor a nofollow, sponsored or ugc attribute measures quality.
 The supplied mode estimates no authority or spam rating. It returns up to
 100 hosts by default. Change `limit` to a value between 1 and 1,000.
 
+### Compare dated ratings without filling in missing publishers
+
+This fictional file has two publishers. Only the first has a rating.
+
+```csv
+source,target,anchor,rel,rating_host,rating_date,ahrefs_dr
+https://team.example/article,https://atlas.example/help,Guide,,team.example,2025-08-27,0
+https://team.example/article,https://atlas.example/help,Guide,,,,
+https://news.example/post,https://north.example/,Partner,sponsored,,,
+```
+
+Use this text as supplied.csv in the previous example. I found one duplicate
+link, one host with an explicit zero and one with no observation. Inspect
+`summary.ratings.own` and `summary.ratings.rivalOnly` in the data. A shared
+publisher counts once in the first group. A publisher that links only to
+competitors in this file counts once in the second. The second range has
+two null endpoints. With no comparable value I would read the placement
+before making a pitch. Add a rating for news.example on the same date and
+check the range again. Its sponsored link still merits review.
+
+Choose one column for the entire file. [Ahrefs Domain Rating](https://ahrefs.com/blog/what-is-a-good-domain-rating/)
+uses 0 to 100 and [Semrush Authority Score](https://www.semrush.com/knowledge-base/en/articles/18179709-what-is-authority-score)
+uses 1 to 100. Use `ahrefs_dr` or `semrush_as` respectively. Enter up to six
+decimal places. Use domain measurements only. Enter the exact source hostname
+in `rating_host`, ignoring www. Never assign the parent domain's value to a
+subdomain. Use one `rating_date` in YYYY-MM-DD, no later than observedOn.
+Leave all three fields empty for unknown hosts. An unrated file needs none
+of these columns. Resolve conflicting observations even on duplicate rows.
+
+The first rated input row appears as `suppliedRating.record` on the host,
+counting data records from one. Ranges use all qualifying hosts before the
+output limit. They describe only supplied values. The report neither
+authenticates the measurements nor uses them to rank opportunities.
+Plain CSV preserves the rating object in one cell. Use evidence-csv for
+individual values or the browser download for separate rating columns.
+
 ### Estimate clicks on a comparable set of buyer terms
 
 ```sh

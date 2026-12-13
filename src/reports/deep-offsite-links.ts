@@ -609,7 +609,7 @@ const linkReports: ReportDefinition[] = [
     category: 'keywords',
     requires: ['dataforseo', 'ahrefs'],
     description:
-      'Review referring hosts, repeated anchors and broken targets in supplied exports offline, or request provider metrics from DataForSEO or Ahrefs with paid approval.',
+      'Review referring hosts, supplied domain ratings, repeated anchors and broken targets in offline exports, or request provider metrics from DataForSEO or Ahrefs with paid approval.',
     schema: z.strictObject({
       supplied: linkExport.optional(),
       target,

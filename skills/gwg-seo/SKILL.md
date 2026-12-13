@@ -63,6 +63,9 @@ Pick reports by question:
   keywords.domain-summary with supplied.source, supplied.observedOn and
   supplied.csv. Confirm supplied.market for rankings. Use --params-stdin.
   Keep missing links, unknown response codes and missing positions distinct.
+  For supplied domain ratings, verify rating_host, rating_date and one
+  of ahrefs_dr or semrush_as. Compare counts of rated and missing hosts
+  before ranges. Never infer scores or combine vendors and dates.
   Call out repeated anchors as a template check only. Use only the owner's
   monthly volume and CTR scenario, disclose eligible pairs and never treat
   the result as observed traffic. See docs/competitive-research.md.

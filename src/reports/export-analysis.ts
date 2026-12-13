@@ -253,7 +253,74 @@ function linkGroup(example: string) {
     anchorPages: new Map<string, Set<string>>(),
   }
 }
-export function analyzeLinkRows(owner: string, records: Row[]) {
+type SuppliedRating = {
+  metric: 'ahrefs_dr' | 'semrush_as'
+  value: number
+  date: string
+  record: number
+}
+
+// Scope the measurement to the referring host. Check repeated observations
+// before discarding duplicate links, which can still carry conflicting data.
+function readRating(r: Row, host: string, record: number, through: string) {
+  const dr = clean(r.ahrefs_dr)
+  const score = clean(r.semrush_as)
+  const date = clean(r.rating_date)
+  const reported = clean(r.rating_host)
+    .toLowerCase()
+    .replace(/^www\./, '')
+  if (!dr && !score && !clean(r.rating_host) && !date) return null
+  if (reported !== host)
+    throw Error(
+      `On data row ${record}, rating_host must be the exact source hostname. Keep subdomains separate and omit URLs and ports.`,
+    )
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    !Number.isFinite(Date.parse(date)) ||
+    new Date(date).toISOString().slice(0, 10) !== date ||
+    date > through ||
+    date.startsWith('0000')
+  )
+    throw Error(
+      `Use a real YYYY-MM-DD rating_date through ${through} on data row ${record}.`,
+    )
+  if (Boolean(dr) === Boolean(score))
+    throw Error(
+      `Supply one of ahrefs_dr or semrush_as on data row ${record}. For a missing rating, leave all rating fields empty.`,
+    )
+  const raw = dr || score
+  const metric = dr ? 'ahrefs_dr' : 'semrush_as'
+  const min = dr ? 0 : 1
+  if (
+    !/^\d{1,3}(?:\.\d{1,6})?$/.test(raw) ||
+    Number(raw) < min ||
+    Number(raw) > 100
+  )
+    throw Error(
+      `Use a value from ${min} to 100 with up to six decimal places for ${metric} on data row ${record}.`,
+    )
+  return { metric, date, value: Number(raw), record } satisfies SuppliedRating
+}
+
+function ratingRange(rows: { suppliedRating?: SuppliedRating | null }[]) {
+  const values = rows.flatMap((d) =>
+    d.suppliedRating ? [d.suppliedRating.value] : [],
+  )
+  return {
+    hosts: rows.length,
+    rated: values.length,
+    low: values.length ? Math.min(...values) : null,
+    high: values.length ? Math.max(...values) : null,
+  }
+}
+
+export function analyzeLinkRows(
+  owner: string,
+  records: Row[],
+  through = new Date().toISOString().slice(0, 10),
+) {
+  const ratings = new Map<string, SuppliedRating>()
+  let first: SuppliedRating | undefined
   bound(records)
   const groups = new Map<string, ReturnType<typeof linkGroup>>()
   const statuses = new Map<string, number>()
@@ -266,6 +333,20 @@ export function analyzeLinkRows(owner: string, records: Row[]) {
     if (from.host === to.host || from.host === owner) {
       excluded++
       continue
+    }
+    const rating = readRating(r, from.host, i + 1, through)
+    if (rating) {
+      first ??= rating
+      if (rating.metric !== first.metric || rating.date !== first.date)
+        throw Error(
+          `Use one rating metric and date per file. Separate data rows ${first.record} and ${rating.record} into different exports.`,
+        )
+      const previous = ratings.get(from.host)
+      if (previous && previous.value !== rating.value)
+        throw Error(
+          `Resolve conflicting ratings for the same source host on data rows ${previous.record} and ${rating.record}.`,
+        )
+      if (!previous) ratings.set(from.host, rating)
     }
     const status = clean(r.target_status)
     if (status) {
@@ -325,6 +406,7 @@ export function analyzeLinkRows(owner: string, records: Row[]) {
         .sort((a, b) => b[1].size - a[1].size)[0]
       return {
         domain,
+        ...(first ? { suppliedRating: ratings.get(domain) ?? null } : {}),
         links: g.links.size,
         sourcePages: g.sources.size,
         ownTargets: g.own.size,
@@ -358,6 +440,18 @@ export function analyzeLinkRows(owner: string, records: Row[]) {
   return {
     summary: {
       referringHosts: domains.length,
+      ...(first
+        ? {
+            ratings: {
+              metric: first.metric,
+              date: first.date,
+              ratedHosts: ratings.size,
+              missingHosts: domains.length - ratings.size,
+              own: ratingRange(domains.filter((d) => d.ownTargets > 0)),
+              rivalOnly: ratingRange(domains.filter((d) => d.ownTargets === 0)),
+            },
+          }
+        : {}),
       candidateGaps: domains.filter((d) => !d.ownTargets).length,
       multipleRivals: domains.filter((d) => d.rivalHosts > 1).length,
       ownTargets: owned.size,

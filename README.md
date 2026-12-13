@@ -395,7 +395,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `links.gap` | dataforseo | Referring domains that link to one or more competitors but not to your domain (DataForSEO domain intersection). Paid; requires allowPaid: true. |
 | `links.lost` | dataforseo, web | Backlinks lost in a date window, grouped by the page they pointed to, with a live status probe of each target so links to now-broken pages surface as recovery candidates. Paid; requires allowPaid: true. |
 | `links.overview` | dataforseo | Backlink profile summary for a domain from the DataForSEO Backlinks API: rank, backlinks, referring domains, broken links, and monthly new vs lost backlinks and referring domains. Paid; requires allowPaid: true. |
-| `links.referring-domains` | dataforseo, ahrefs | Review referring hosts, repeated anchors and broken targets in supplied exports offline, or request provider metrics from DataForSEO or Ahrefs with paid approval. |
+| `links.referring-domains` | dataforseo, ahrefs | Review referring hosts, supplied domain ratings, repeated anchors and broken targets in offline exports, or request provider metrics from DataForSEO or Ahrefs with paid approval. |
 | `links.unlinked-mentions` | web, dataforseo | Find brand mentions in DataForSEO Content Analysis or supplied URLs. Check current HTML for brand text and links before suggesting review. |
 | `local.business-profiles` | dataforseo | Compare Google Business Profile ratings, reviews, categories and websites by exact Place ID. Use supplied observations offline or preview paid requests with dryRun. |
 | `local.maps-grid` | dataforseo | Measure organic Google Maps visibility by exact Place ID across a grid. Use supplied observations offline or preview a paid sample with dryRun. |

@@ -205,3 +205,107 @@ test('ten thousand rows retain totals under the report size budget and the next 
     { code: 'INVALID_INPUT' },
   )
 })
+
+const ratedHeader = 'source,target,anchor,rel,rating_host,rating_date,ahrefs_dr'
+const ownerLink = 'https://www.d.example/list,https://a.example/,A,follow'
+const rated = [
+  ratedHeader,
+  `${ownerLink},,,`,
+  `${ownerLink},D.example,2025-08-27,0`,
+  'https://d.example/also,https://rival.example/,R,follow,www.d.example,2025-08-27,0.0',
+  'https://blog.d.example/reviews,https://rival.example/,R,follow,,,',
+  'https://press.example/list,https://a.example/,A,follow,press.example,2025-08-27,42.5',
+  'https://press.example/b,https://a.example/,A,follow,press.example,2025-08-27,42.5',
+  'https://a.example/,https://rival.example/,R,follow,a.example,2025-08-27,100',
+].join('\n')
+test('referring host ratings count each host once, distinguish zero from missing and retain the source row before link deduplication', async () => {
+  const r = await local(links, input(links, rated))
+  assert.deepEqual(r.data.summary.ratings, {
+    metric: 'ahrefs_dr',
+    date: '2025-08-27',
+    ratedHosts: 2,
+    missingHosts: 1,
+    own: { hosts: 2, rated: 2, low: 0, high: 42.5 },
+    rivalOnly: { hosts: 1, rated: 0, low: null, high: null },
+  })
+  assert.equal(r.data.summary.duplicates, 1)
+  const host = (name) => r.data.domains.find((d) => d.domain === name)
+  assert.deepEqual(host('d.example').suppliedRating, {
+    metric: 'ahrefs_dr',
+    date: '2025-08-27',
+    value: 0,
+    record: 2,
+  })
+  assert.equal(host('blog.d.example').suppliedRating, null)
+  assert.equal(host('press.example').suppliedRating.record, 5)
+  assert.equal(r.coverage.status, 'partial')
+  assert.match(JSON.stringify(r.coverage), /no supplied rating/)
+  const limited = await local(links, { ...input(links, rated), limit: 1 })
+  assert.deepEqual(limited.data.summary, r.data.summary)
+  const baseline = await local(
+    links,
+    input(
+      links,
+      rated
+        .split('\n')
+        .map((row) => row.split(',').slice(0, 4).join(','))
+        .join('\n'),
+    ),
+  )
+  assert.deepEqual(
+    r.data.domains.map(({ suppliedRating, ...rest }) => rest),
+    baseline.data.domains,
+  )
+  assert.ok(!('ratings' in baseline.data.summary))
+})
+test('Semrush scores retain the original metric and do not mix bands or infer authority', async () => {
+  const data = [
+    ratedHeader.replace('ahrefs_dr', 'semrush_as'),
+    `${ownerLink},,,`,
+    'https://p.example/,https://b.example/,B,follow,p.example,2025-08-28,100',
+  ].join('\n')
+  const r = await local(links, input(links, data.replaceAll(',', '\t')))
+  const { ratings } = r.data.summary
+  assert.equal(ratings.metric, 'semrush_as')
+  assert.deepEqual(ratings.own, { hosts: 1, rated: 0, low: null, high: null })
+  assert.deepEqual(ratings.rivalOnly, {
+    hosts: 1,
+    rated: 1,
+    low: 100,
+    high: 100,
+  })
+})
+test('supplied ratings reject conflicting duplicates, host leakage, mixed dates or scales and invalid or partial metadata without any network requests', async () => {
+  const base = `${ratedHeader}\n${ownerLink},d.example,2025-08-27,7`
+  const mixed = base.replace('ahrefs_dr', 'ahrefs_dr,semrush_as')
+  for (const [bad, why] of [
+    [
+      `${base}\n${ownerLink},d.example,2025-08-27,8`,
+      /conflicting ratings.*1 and 2/,
+    ],
+    [
+      `${base}\n${ownerLink},d.example,2025-08-28,7`,
+      /one rating metric and date/,
+    ],
+    [base.replace('www.d.example', 'blog.d.example'), /rating_host/],
+    [base.replace('d.example,2025', 'a.example,2025'), /rating_host/],
+    [base.replace('d.example,2025', ',2025'), /rating_host/],
+    [base.replace('2025-08-27', '2025-08-29'), /rating_date/],
+    [base.replace('2025-08-27', '2025-02-29'), /rating_date/],
+    [base.slice(0, -1), /one of/],
+    [`${base}00`, /ahrefs_dr/],
+    [`${base.replace('ahrefs_dr', 'semrush_as').slice(0, -1)}0`, /semrush_as/],
+    [`${mixed},8`, /one of/],
+    [
+      `${mixed},\n${ownerLink},d.example,2025-08-27,,8`,
+      /one rating metric and date/,
+    ],
+    [`${base.slice(0, -1)}=1+2`, /ahrefs_dr/],
+  ]) {
+    await assert.rejects(
+      local(links, input(links, bad)),
+      (e) => e.code === 'INVALID_INPUT' && why.test(e.message),
+      bad,
+    )
+  }
+})
