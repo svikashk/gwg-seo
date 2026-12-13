@@ -1,7 +1,7 @@
 /**
  * Pure analysis for AI answer research: evidence tiers per answer, sampling
  * statistics, share-of-voice spread, deterministic fact checks, and run
- * comparisons. No IO here so the functions can run anywhere.
+ * comparisons. Hashes cover the captured text, including any part beyond the excerpt.
  *
  * Evidence tiers (never merged):
  * - generatedUrls: URLs that appear only in the answer text. The model wrote
@@ -14,6 +14,7 @@
  * - verifiedCitations: cited URLs this tool fetched and confirmed resolve to
  *   the brand domain (and, when a page is given, to that page).
  */
+import { createHash } from 'node:crypto'
 import {
   type CitedSource,
   isRedirectCitation,
@@ -85,6 +86,10 @@ export type Answer = {
   /** URLs of citedSources. */
   citations: string[]
   excerpt: string
+  /** SHA-256 over captured UTF-8 answer text before shortening the excerpt. */
+  answerDigest?: string
+  /** UTF-16 code units in that text. Earlier snapshots lack both fields. */
+  answerLength?: number
   /** Sentences that mention the brand (for fact checks), at most 10. */
   brandSentences?: string[]
   evidence?: AnswerEvidence
@@ -190,6 +195,8 @@ export function analyzeAnswer(
     citedDomains: [...new Set(citedDomains.filter(Boolean))].sort(),
     citations: answer.citedSources.map((s) => s.url),
     excerpt: answer.text.slice(0, 600),
+    answerDigest: createHash('sha256').update(answer.text).digest('hex'),
+    answerLength: answer.text.length,
     brandSentences: sentencesMentioning(answer.text, brand),
     evidence: {
       generatedUrls: answer.generatedUrls,

@@ -110,9 +110,39 @@ function publicCitation(value: string) {
   }
 }
 
-function sampleKey(a: Answer) {
+function sampleKey(
+  a: Pick<Answer, 'prompt' | 'sample'> & { provider: string },
+) {
   return JSON.stringify([a.prompt, a.provider, a.sample ?? 1])
 }
+// Resolve collisions before filtering incomplete answers. Neither copy can
+// establish a citation, even if the first looks valid and the second failed.
+function sampleCollisions(run: Research) {
+  const occupied = new Set((run.failures ?? []).filter(Boolean).map(sampleKey))
+  const conflicts = new Set<string>()
+  let duplicates = 0
+  for (const a of run.answers) {
+    if (!a) continue
+    const key = sampleKey(a)
+    if (occupied.has(key)) {
+      conflicts.add(key)
+      duplicates++
+    }
+    occupied.add(key)
+  }
+  return { conflicts, duplicates }
+}
+function validSample(a: Answer, repeats = 1) {
+  return (
+    Number.isInteger(repeats) &&
+    repeats >= 1 &&
+    repeats <= 10 &&
+    (a.sample === undefined
+      ? repeats === 1
+      : Number.isInteger(a.sample) && a.sample >= 1 && a.sample <= repeats)
+  )
+}
+
 function citationScope(run: Research) {
   const searchProviders = run.providers.filter((provider) => {
     if (run.mode === 'search') return true
@@ -123,26 +153,29 @@ function citationScope(run: Research) {
     )
   })
   const expected = new Set<string>()
-  const repeats = run.samples ?? 1
+  const repeats = run.samples === undefined ? 1 : run.samples
   if (Number.isInteger(repeats) && repeats >= 1 && repeats <= 10)
     for (const p of run.prompts)
       for (const provider of searchProviders)
         for (let i = 1; i <= repeats; i++)
           expected.add(JSON.stringify([p.text, provider, i]))
-  const seen = new Set<string>()
+  const { conflicts, duplicates } = sampleCollisions(run)
   const eligible = new Set<Answer>()
-  let excluded = 0,
-    duplicates = 0
+  let excluded = 0
   for (const a of run.answers) {
+    if (!a) {
+      excluded++
+      continue
+    }
     if (a.mode === 'model-only' && !searchProviders.includes(a.provider))
       continue
     const key = sampleKey(a)
-    if (seen.has(key)) {
-      duplicates++
-      continue
-    }
-    seen.add(key)
-    if (!citationEvidence(a) || !expected.has(key)) {
+    if (
+      !validSample(a, repeats) ||
+      conflicts.has(key) ||
+      !expected.has(key) ||
+      !citationEvidence(a)
+    ) {
       excluded++
       continue
     }
@@ -362,7 +395,7 @@ const citations = define({
       )
         incompleteSeries = true
       for (const a of data.answers as Answer[]) {
-        if (a.incomplete) {
+        if (!a || a.incomplete) {
           incompleteSeries = true
           continue
         }
@@ -998,6 +1031,7 @@ const shareOfVoice = define({
     }
     const aiByWeek = new Map<string, Answer[]>()
     const failedWeeks = new Set<string>()
+    let shortRuns = 0
     let brandName: string | undefined
     for (const { report: r } of runs) {
       const d = r.data
@@ -1014,9 +1048,28 @@ const shareOfVoice = define({
       brandName = label
       const w = weekOf(r.generatedAt)
       const answers = aiByWeek.get(w) ?? []
+      const { conflicts } = sampleCollisions(d)
+      // Legacy weekly inputs can omit the schedule. When it exists, two
+      // identically clipped weeks still cannot support a comparison.
+      const prompts = d.prompts && new Set(d.prompts.map((p) => p.text))
+      const providers = d.providers && new Set(d.providers)
+      if (
+        prompts &&
+        providers &&
+        (prompts.size !== d.prompts.length ||
+          providers.size !== d.providers.length ||
+          d.answers.length !== prompts.size * providers.size * (d.samples ?? 1))
+      ) {
+        failedWeeks.add(w)
+        shortRuns++
+      }
       for (const a of d.answers) {
         if (
           !a ||
+          (prompts && !prompts.has(a.prompt)) ||
+          (providers && !providers.has(a.provider)) ||
+          !validSample(a, d.samples) ||
+          conflicts.has(sampleKey(a)) ||
           !countableAnswer(a) ||
           typeof a.prompt !== 'string' ||
           typeof a.brand?.mentioned !== 'boolean' ||
@@ -1045,7 +1098,11 @@ const shareOfVoice = define({
     if (excluded)
       reasons.push(
         String(excluded) +
-          ' incomplete, failed or unobserved answer samples were excluded.',
+          ' incomplete, conflicting, failed or unobserved answer samples were excluded.',
+      )
+    if (shortRuns)
+      reasons.push(
+        `${shortRuns} saved AI runs had incomplete or inconsistent sample schedules. Weekly changes were withheld.`,
       )
     const clicksByWeek = new Map<string, Map<string, number>>()
     const endDate = addDays(today, -3)

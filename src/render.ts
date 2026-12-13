@@ -20,6 +20,38 @@ function mainTable(r: Report): {
   columns?: string[]
 } {
   const d = fields(r)
+  if (
+    r.id === 'ai.visibility-score' &&
+    record(d.review) &&
+    Array.isArray(d.review.rows)
+  ) {
+    const review = d.review
+    return {
+      key: 'Independent answer review',
+      columns: [
+        'id',
+        'snapshot',
+        'seed',
+        'requested',
+        'provider',
+        'model',
+        'prompt',
+        'sample',
+        'excerpt',
+        'excerptComplete',
+        'mentioned',
+        'cited',
+      ],
+      items: d.review.rows.filter(record).map((row) => ({
+        ...row,
+        snapshot: d.savedSnapshot,
+        seed: review.seed,
+        requested: review.requested,
+        mentioned: null,
+        cited: null,
+      })),
+    }
+  }
   if (r.id === 'bing.backlinks' && record(d.evidenceCoverage)) {
     const e = d.evidenceCoverage
     const pages: Row[] = rows(d.topLinkedPages) ? d.topLinkedPages : [{}]
@@ -345,6 +377,36 @@ function highlights(value: Report) {
     const v = d[key]
     if ((typeof v === 'string' && v.trim()) || typeof v === 'number')
       items.push(`${title(key)}: ${v}`)
+  }
+  if (value.id === 'ai.visibility-score' && record(d.review)) {
+    const review = d.review
+    items.push(
+      'Independent review · ' +
+        text(review.selected) +
+        ' selected from ' +
+        text(review.eligible) +
+        ' eligible answers',
+    )
+    for (const field of ['mentions', 'citations']) {
+      const m = review[field]
+      if (record(m))
+        items.push(
+          title(field) +
+            ' · ' +
+            text(m.compared) +
+            ' compared, ' +
+            text(m.agreements) +
+            ' agreements, ' +
+            text(m.disagreements) +
+            ' disagreements, ' +
+            text(m.unmeasured) +
+            ' unmeasured, ' +
+            text(m.missing) +
+            ' missing, ' +
+            text(m.abstained) +
+            ' abstentions',
+        )
+    }
   }
   if (value.id === 'search.ai-referrals' && record(d.selectedEvent)) {
     const e = d.selectedEvent

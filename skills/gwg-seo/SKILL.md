@@ -218,6 +218,15 @@ before saving or sending any material to a model. Keep fictional exercises label
 No provider options belong in capture mode. Mentions can be counted. A pasted URL
 cannot establish a search, a retrieved source, a citation or a visit.
 
+For independent review use `ai.visibility-score` with one authorized local
+snapshot. Pick `review.seed` and `review.size` (1 to 50) before inspecting
+answers. Export CSV privately. Wait for independent decisions in
+`review.labelsCsv` or `review.labels` with original IDs and nullable
+`mentioned` and `cited` booleans. Keep the seed, size and snapshot fixed.
+Check clipped excerpts against original records. Show eligible and selected
+slots, disagreements, abstentions and both compared denominators. Never
+infer human agreement from scripted labels.
+
 Use `ai.prompt-run` with explicit providers, `mode: "search"`, `samples: 3` and
 `estimateOnly: true` to preview a buyer question. Show the planned calls, cost
 scenarios, data recipients and model overrides. Wait for approval before paid

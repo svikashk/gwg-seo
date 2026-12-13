@@ -39,6 +39,16 @@ import { hostOf } from './ai-html.js'
 import { googleAiMode, googleAiOverview } from './deep-offsite-links.js'
 import type { RunContext } from './shared.js'
 
+export const CAPTURE_SURFACES = [
+  'chatgpt',
+  'claude',
+  'gemini',
+  'perplexity',
+  'google-ai-overview',
+  'google-ai-mode',
+  'copilot',
+] as const satisfies readonly CaptureSurface[]
+
 export const MAX_PROMPTS = 25
 /** Paid model calls per run (prompts x providers x samples, plus judge calls). */
 export const MAX_CALLS = 200
@@ -958,6 +968,144 @@ export async function runResearch(input: ResearchInput, ctx: RunContext) {
   return { research, reasons }
 }
 
+// A schedule may have holes. An answer and a failure for the same attempt,
+// or two answers with the same identity, make every derived rate ambiguous.
+// Older one-shot runs did not record sample numbers or a search mode.
+export function validateSampleSlots(r: Research) {
+  const invalid = (reason: string): never => {
+    throw new GwgError(
+      'SNAPSHOT_INVALID',
+      `Invalid saved AI run (${reason}). Select the original ai.prompt-run or ai.prompt-changes snapshot with one outcome per planned attempt.`,
+    )
+  }
+  const samples = r.samples === undefined ? 1 : r.samples
+  const capture = r.capture
+  if (
+    !Array.isArray(r.prompts) ||
+    !r.prompts.length ||
+    r.prompts.length > MAX_PROMPTS ||
+    !Array.isArray(r.providers) ||
+    !r.providers.length ||
+    r.providers.length > (capture ? 1 : LLM_PROVIDERS.length) ||
+    !Number.isInteger(samples) ||
+    samples < 1 ||
+    samples > 10 ||
+    r.providers.length * r.prompts.length * samples >
+      (capture ? 100 : MAX_CALLS) ||
+    !Array.isArray(r.answers) ||
+    r.answers.length > r.providers.length * r.prompts.length * samples ||
+    !Array.isArray(r.failures) ||
+    !Array.isArray(r.competitors) ||
+    r.competitors.length > 10
+  )
+    invalid('schedule or result count')
+  const prompts = new Set(r.prompts.map((p) => p?.text))
+  const providers = new Set<string>(r.providers)
+  const names = [r.brand, ...r.competitors].map((e) => {
+    if (
+      typeof e?.name !== 'string' ||
+      !e.name.trim() ||
+      typeof e.domain !== 'string'
+    )
+      invalid('missing entity')
+    return e.name.toLowerCase()
+  })
+  if (
+    prompts.size !== r.prompts.length ||
+    [...prompts].some(
+      (p) => typeof p !== 'string' || !p.trim() || p.length > 1000,
+    ) ||
+    providers.size !== r.providers.length ||
+    new Set(names).size !== names.length
+  )
+    invalid('ambiguous prompt, provider or entity')
+  if (capture) {
+    if (
+      r.mode !== 'manual' ||
+      !['fixture', 'manual'].includes(capture.kind) ||
+      !CAPTURE_SURFACES.includes(capture.surface) ||
+      !providers.has(`${capture.kind}:${capture.surface}`) ||
+      !z.iso.datetime({ offset: true }).safeParse(capture.observedAt).success ||
+      typeof capture.context !== 'string' ||
+      !capture.context.trim()
+    )
+      invalid('capture identity')
+  } else if (
+    (r.mode !== undefined &&
+      !['provider-default', 'model-only', 'search'].includes(r.mode)) ||
+    r.providers.some((p) => !LLM_PROVIDERS.includes(p as LlmProvider))
+  )
+    invalid('provider or mode')
+
+  const seen = new Set<string>()
+  const claim = (row: Research['failures'][number] | Answer) => {
+    const sample = samples === 1 && row?.sample === undefined ? 1 : row?.sample
+    if (
+      !prompts.has(row?.prompt) ||
+      !providers.has(row?.provider) ||
+      !Number.isInteger(sample) ||
+      sample === undefined ||
+      sample < 1 ||
+      sample > samples
+    )
+      invalid('unplanned prompt, provider or sample')
+    const key = JSON.stringify([row.prompt, row.provider, sample])
+    if (seen.has(key)) invalid('duplicate or conflicting attempt')
+    seen.add(key)
+  }
+  for (const answer of r.answers) {
+    claim(answer)
+    const mode =
+      r.mode === 'provider-default'
+        ? modeFor(r.mode, answer.provider as LlmProvider)
+        : r.mode
+    if (
+      answer.mode !== mode ||
+      typeof answer.model !== 'string' ||
+      typeof answer.brand?.mentioned !== 'boolean' ||
+      !answer.competitors ||
+      Object.keys(answer.competitors).length !== r.competitors.length ||
+      r.competitors.some(
+        (c) => typeof answer.competitors[c.name]?.mentioned !== 'boolean',
+      ) ||
+      (answer.incomplete !== undefined &&
+        typeof answer.incomplete !== 'boolean') ||
+      (capture && (answer.evidence || answer.searchObserved))
+    )
+      invalid('answer metadata')
+    const { answerLength, answerDigest, excerpt } = answer
+    if (
+      (answerLength !== undefined || answerDigest !== undefined) &&
+      (typeof answerLength !== 'number' ||
+        !Number.isSafeInteger(answerLength) ||
+        answerLength < 1 ||
+        typeof answerDigest !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(answerDigest) ||
+        typeof excerpt !== 'string' ||
+        excerpt.length !== Math.min(600, answerLength) ||
+        (excerpt.length === answerLength &&
+          createHash('sha256').update(excerpt).digest('hex') !== answerDigest))
+    )
+      invalid('answer length or digest')
+  }
+  for (const f of r.failures) {
+    // A separate judge call can fail alongside a successful provider answer.
+    // Google SERP calls are also outside the repeated model schedule.
+    if (
+      !capture &&
+      [
+        'judge:openai',
+        'judge:anthropic',
+        'judge:gemini',
+        'ai-mode',
+        'ai-overview',
+      ].includes(f?.provider)
+    )
+      continue
+    claim(f)
+  }
+}
+
 export async function loadSnapshot(
   id: string,
   ctx: RunContext,
@@ -974,6 +1122,7 @@ export async function loadSnapshot(
       'SNAPSHOT_MISSING',
       'Snapshot was not found or is not an AI mention research result.',
     )
+  validateSampleSlots(saved.data)
   for (const a of saved.data.answers)
     if (!a.evidence && !saved.data.capture) {
       a.citations = []

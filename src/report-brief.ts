@@ -190,6 +190,28 @@ export function briefReport(report: Report) {
         )
     }
   }
+  if (
+    report.id === 'ai.visibility-score' &&
+    data.review &&
+    typeof data.review === 'object'
+  ) {
+    const review = data.review as Record<string, unknown>
+    for (const key of [
+      'requested',
+      'eligible',
+      'selected',
+      'labelsReceived',
+      'mentions',
+      'citations',
+    ]) {
+      if (Object.hasOwn(review, key))
+        append(
+          brief.evidence,
+          { ref: `/data/review/${key}`, value: review[key] },
+          2800,
+        )
+    }
+  }
   if (report.id === 'ai.bing-citations') {
     for (const field of ['comparable', 'incomplete']) {
       if (

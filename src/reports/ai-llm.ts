@@ -36,7 +36,9 @@ import {
   SAMPLE_NOTE,
   snapshotField,
   statsOf,
+  validateSampleSlots,
 } from './ai-research.js'
+import { answerReview, reviewField } from './ai-review.js'
 import { define, round } from './shared.js'
 
 export type { Answer } from './ai-evidence.js'
@@ -169,6 +171,12 @@ const promptObservations = define({
         saved.data.promptSetKey !== research.promptSetKey
       )
         continue
+      try {
+        validateSampleSlots(saved.data)
+      } catch {
+        skipped++
+        continue
+      }
       const at = Date.parse(saved.data.capture?.observedAt ?? saved.generatedAt)
       if (
         at < cutoff &&
@@ -364,9 +372,26 @@ const scorecard = define({
   category: 'ai',
   requires: ['llm', 'snapshots'],
   description:
-    'Share-of-voice scorecard from an ai.prompt-run run (new or saved): mention rate, citation rate, and mention and citation positions per provider. Supply promptValues for business priorities.',
-  schema: z.strictObject({ ...researchFields, ...snapshotField, promptValues }),
+    'Share-of-voice scorecard from an ai.prompt-run run (new or saved): mention rate, citation rate, and mention and citation positions per provider. Use promptValues for business priorities or review for a seeded, offline answer check.',
+  schema: z.strictObject({
+    ...researchFields,
+    ...snapshotField,
+    promptValues,
+    review: reviewField,
+  }),
   run: async (input, ctx) => {
+    const { review, ...request } = input
+    if (
+      review &&
+      (!input.snapshot ||
+        Object.keys(request).some(
+          (k) => !['snapshot', 'promptValues'].includes(k),
+        ))
+    )
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Review one saved snapshot offline. Supply snapshot, review and optional promptValues only.',
+      )
     const {
       raw,
       research,
@@ -374,7 +399,28 @@ const scorecard = define({
       savedSnapshot,
       commercial,
       evidenceCoverage,
-    } = await commercialRun(input, ctx)
+    } = await commercialRun(request, ctx)
+    const checked =
+      review && input.snapshot
+        ? answerReview(raw, input.snapshot, review)
+        : undefined
+    if (checked) {
+      reasons.push(
+        'Review draws without replacement from eligible answers. Repeated wording can occur in different attempts. Inspect original records when excerpts are clipped or uncertain. Agreement compares supplied labels only. An attached citation does not establish source support, a verified fetch or a visit.',
+      )
+      if (checked.selected < checked.requested)
+        reasons.push(
+          'Fewer eligible answers than requested. All eligible slots are included.',
+        )
+      if (
+        checked.labelsReceived &&
+        (checked.mentions.compared < checked.selected ||
+          checked.citations.compared < checked.selected)
+      )
+        reasons.push(
+          'Some selected answers lack a decision or measurable evidence. Check compared, unmeasured, missing and abstained for each signal.',
+        )
+    }
     const entities = [research.brand, ...research.competitors]
     const pickFor = (e: Entity) => (a: Answer) =>
       e === research.brand ? a.brand : a.competitors[e.name]
@@ -425,6 +471,7 @@ const scorecard = define({
         commercial,
         evidenceCoverage,
         scorecard: table,
+        ...(checked ? { review: checked } : {}),
         spread: shareOfVoiceSpread(
           research.answers,
           research.brand,

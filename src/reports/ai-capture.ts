@@ -4,27 +4,17 @@ import { GwgError } from '../model.js'
 import {
   type Answer,
   analyzeAnswer,
-  type CaptureSurface,
   type Mention,
   samplingStats,
 } from './ai-evidence.js'
 import {
+  CAPTURE_SURFACES,
   entity,
   MAX_PROMPTS,
   type Research,
   type ResearchInput,
   validDomain,
 } from './ai-research.js'
-
-const surfaces = [
-  'chatgpt',
-  'claude',
-  'gemini',
-  'perplexity',
-  'google-ai-overview',
-  'google-ai-mode',
-  'copilot',
-] as const satisfies readonly CaptureSurface[]
 
 export const captureField = z
   .strictObject({
@@ -33,7 +23,7 @@ export const captureField = z
       .describe(
         'Declare an actual manual observation or a fictional exercise. Never mix these.',
       ),
-    surface: z.enum(surfaces),
+    surface: z.enum(CAPTURE_SURFACES),
     observedAt: z.iso
       .datetime({ offset: true })
       .describe('Time this batch was observed, including time zone.'),

@@ -368,7 +368,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `ai.prompt-changes` | llm, snapshots | Compare mention and citation rates against the nearest earlier matching prompt run. Save a fresh run or inspect a snapshot offline. Optionally label a deployment date for a before/after comparison. |
 | `ai.prompt-run` | llm | Analyze captured answer text offline, or sample up to 25 prompts with OpenAI, Anthropic, Gemini and Perplexity. Set mode to search for web tools. Separate generated links, retrieval, citations, URL verification and query fan-out. Use estimateOnly before paid calls. |
 | `ai.query-coverage` | web, google-search-console | Compare one page with the Search Console queries it already appears for: which query terms are missing from the title, H1, subheadings, or body text. Term coverage is a review aid, not a ranking formula. |
-| `ai.visibility-score` | llm, snapshots | Share-of-voice scorecard from an ai.prompt-run run (new or saved): mention rate, citation rate, and mention and citation positions per provider. Supply promptValues for business priorities. |
+| `ai.visibility-score` | llm, snapshots | Share-of-voice scorecard from an ai.prompt-run run (new or saved): mention rate, citation rate, and mention and citation positions per provider. Use promptValues for business priorities or review for a seeded, offline answer check. |
 | `search.ai-features` | google-search-console | Clicks, impressions and CTR from Google AI Overviews and AI Mode (combined) per page, from Search Console’s generative AI data: which pages earn AI clicks, which are shown in AI answers but rarely clicked, and which are declining, with each page’s AI share of its Search impressions. Data starts May 18, 2026; Google gives no query breakdown or position for AI features. |
 
 ### Keywords, SERP and backlinks (DataForSEO, Ahrefs and Bing) (27)
@@ -490,6 +490,8 @@ measurements of visibility. `site.access-logs` reads a local file and runs from
 the CLI; an MCP server only allows it when started with `mcp serve --allow-files`.
 
 ## Repeated AI answers and citations
+
+[Review a seeded sample of saved answers](docs/answer-review.md) without making provider calls. Export a prediction-free CSV, enter independent decisions and check disagreements, abstentions and missing source evidence. The reproducible offline exercise covers 120 attempts across four provider formats.
 
 I tested the provider requests and parsers with fixtures. I also ran the cost preview below locally on December 13, 2026. I did not run paid requests. The API samples describe the selected models and settings. Consumer apps such as ChatGPT and Claude can return different answers.
 
