@@ -35,6 +35,8 @@ Pick reports by question:
   `ai.bing-citations` (from a Bing AI Performance CSV export).
 - Keywords and links: `keywords.*`, `links.*` (DataForSEO), `bing.overview`,
   `keywords.ai-overview`.
+- Bing (free key): `bing.keywords` (Bing impressions and related terms),
+  `bing.index-check`, `bing.backlinks`, `bing.query-pages`.
 - Deeper technical: `site.schema-validate`, `site.hreflang`,
   `site.canonicals`, `site.freshness`, `site.link-suggestions`,
   `site.render-compare` (needs Playwright).

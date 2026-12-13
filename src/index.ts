@@ -38,8 +38,17 @@ export { geminiAnswer } from './providers/llm.js'
 export type { ReportId, RunContext } from './registry.js'
 export { describeReport, listReports, runReport } from './registry.js'
 export { renderReport } from './render.js'
+<<<<<<< HEAD
 export type { BingCitationsOptions } from './reports/aeo-bing-analysis.js'
 export { analyzeBingCitations } from './reports/aeo-bing-analysis.js'
+=======
+export type {
+  BingKeywordSummary,
+  BingKeywordWeek,
+  BingRelatedKeyword,
+} from './reports/bing-analysis.js'
+export { summarizeBingKeywords } from './reports/bing-analysis.js'
+>>>>>>> feat/0.5-bing
 export { classifyQuery } from './reports/deep-search-classify.js'
 export { AI_CHANNEL, reconcileAiChannel } from './reports/search.js'
 export type { AiFeaturesInput } from './reports/search-ai-analysis.js'

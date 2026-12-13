@@ -683,6 +683,34 @@ const BASE: Entry[] = [
     'Open Crawl information in Bing Webmaster Tools.',
     'Errors already fixed but not yet recrawled.',
   ),
+  row(
+    'bing-crawl-error-status',
+    "Bing's last crawl of the URL returned a 4xx or 5xx status.",
+    'Bing (and assistants built on it) may drop or never show the page.',
+    'Request the URL, then use URL Inspection in Bing Webmaster Tools.',
+    'Already fixed but not yet recrawled.',
+  ),
+  row(
+    'bing-not-crawled-recently',
+    'Bing last crawled the URL 90 or more days ago.',
+    'Bing may be serving a stale copy or deprioritising the page.',
+    'Check sitemap and internal links, then submit via Bing or IndexNow.',
+    'Rarely changed pages are recrawled less often by design.',
+  ),
+  row(
+    'bing-links-to-missing-page',
+    'Bing counts inbound links to a URL whose last crawl returned 404 or 410.',
+    'Those links no longer pass value to a live page.',
+    'Confirm the URL is gone and 301 it to the closest live page.',
+    'Bing link and crawl data can lag behind a recent fix.',
+  ),
+  row(
+    'bing-query-split',
+    "Two or more pages each take at least 20% of a query's Bing impressions.",
+    'Split pages can compete with each other and dilute clicks.',
+    'Search the query on Bing and compare the pages and intent.',
+    'Distinct pages for distinct intents can legitimately share a query.',
+  ),
 ]
 export const ISSUES: Entry[] = [
   ...BASE,

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { encoded, GwgError, type Report } from './model.js'
 import { reports as aeo } from './reports/aeo.js'
 import { reports as ai } from './reports/ai.js'
+import { reports as bing } from './reports/bing-reports.js'
 import { reports as core } from './reports/core.js'
 import { reports as deepOffsite } from './reports/deep-offsite.js'
 import { reports as deepRender } from './reports/deep-render.js'
@@ -39,6 +40,7 @@ for (const definition of [
   ...ai,
   ...aeo,
   ...keywords,
+  ...bing,
   ...deepSearch,
   ...deepSite,
   ...deepOffsite,

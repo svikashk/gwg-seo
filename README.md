@@ -89,10 +89,14 @@ is not proof of a fix when the set of acquired pages changed.
 ## Implemented reports
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 94 reports in six groups. `Needs` lists what a report uses: `web` (public
 =======
 >>>>>>> feat/0.5-gsc
 98 reports in six groups. `Needs` lists what a report uses: `web` (public
+=======
+97 reports in six groups. `Needs` lists what a report uses: `web` (public
+>>>>>>> feat/0.5-bing
 HTTP fetches, no key), `google-search-console` / `google-analytics` (your Google
 identity), `bing-webmaster`, `dataforseo`, `llm` and `pagespeed` (your own provider
 keys), `snapshots` (local storage) and `local-file` (operator-approved file reads).
@@ -133,24 +137,34 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `site.sitemap` | web | Parse a single XML sitemap or index with bounded entries. Does not fetch listed URLs. |
 | `site.crawl-watch` | web, snapshots | Crawl, compare with the latest saved crawl of the same start URL (status regressions, new noindex, canonical changes, new findings), and save the new crawl. |
 
+<<<<<<< HEAD
 ### Index (URL Inspection and sitemaps) (4)
+=======
+### Index (URL Inspection) (4)
+>>>>>>> feat/0.5-bing
 
 | ID | Needs | What it does |
 | --- | --- | --- |
+| `bing.index-check` | bing-webmaster | What Bing knows about up to 50 URLs on a verified site: HTTP status, last crawl and discovery dates, document size, and anchor count, with stale-crawl and error-status flags. Uses Bing Webmaster Tools. |
 | `index.action-plan` | google-search-console | Inspect URLs and bucket them into concrete actions: blocked, noindex, fetch failures, canonical mismatch, crawled or discovered not indexed, unknown to Google. |
 | `index.inspect` | google-search-console | Google URL Inspection for up to 100 URLs (listed or from a sitemap): verdict, coverage state, canonicals, last crawl. |
 | `index.changes` | google-search-console, snapshots | Inspect URLs, save the results locally, and report verdict, coverage, and canonical changes since the previous run for the same property. |
 | `search.sitemaps` | google-search-console | Every sitemap submitted in Search Console: last submitted and downloaded, pending or index, warnings, errors, and submitted URL counts by type (the API no longer returns indexed counts). Flags errors, pending sitemaps and sitemaps Google has not downloaded in 30+ days. Optional `fetchSitemaps` counts the entries each sitemap lists today. |
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 ### Search Console, GA4 and Bing (30)
 =======
 ### Search Console, GA4 and Bing (33)
 >>>>>>> feat/0.5-gsc
+=======
+### Search Console, GA4 and Bing (30)
+>>>>>>> feat/0.5-bing
 
 | ID | Needs | What it does |
 | --- | --- | --- |
 | `bing.overview` | bing-webmaster | Bing Webmaster Tools overview for a verified site: daily clicks and impressions, top queries, top pages, crawl stats, and crawl issues. Free API; needs BING_WEBMASTER_API_KEY. |
+| `bing.query-pages` | bing-webmaster | Which of your pages Bing shows for each query, with clicks, impressions, and average position per page, flagging queries split across pages. Uses Bing Webmaster Tools for a verified site. |
 | `google.analytics` | google-analytics | Read GA4 organic-search landing pages with sessions, engaged sessions, and key events. |
 | `google.search` | google-search-console | Read bounded Search Console rows for explicit dates and dimensions. |
 | `google.sites` | google-search-console | List Search Console properties accessible to the configured Google identity. |
@@ -216,10 +230,12 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `ai.llms-coverage` | web | Compare llms.txt (and llms-full.txt) with the sitemap: share of sitemap pages linked, by section, sections with no coverage, and llms.txt links that are dead, redirect, or are not in the sitemap. |
 | `ai.bing-citations` | local-file | Analyze a Bing Webmaster Tools AI Performance CSV export (Copilot and Bing AI citations; Bing has no API for it): citations by page, day and grounding query, week-over-week trend, concentration, and pages cited once. Accepts a file path or the CSV text. |
 
-### Keywords, SERP and backlinks (DataForSEO) (16)
+### Keywords, SERP and backlinks (DataForSEO and Bing) (18)
 
 | ID | Needs | What it does |
 | --- | --- | --- |
+| `bing.backlinks` | bing-webmaster | Inbound links Bing has found to a verified site: most-linked pages, top referring domains, and anchor text, from Bing Webmaster Tools' link data. |
+| `bing.keywords` | bing-webmaster | Keyword research from Bing's own search data: weekly impressions history, a 12-week trend, and related keywords sorted by impressions. No verified site needed. |
 | `keywords.ai-overview` | dataforseo | For each keyword, a live Google SERP with AI Overview data: whether an AI Overview appeared, whether your domain is cited in it, which domains are cited, and your organic position. Paid per keyword; requires allowPaid: true. |
 | `keywords.competitor-only` | dataforseo | Keywords one or more competitors rank for where the target domain does not rank (DataForSEO Labs domain intersection). One paid request per competitor; requires allowPaid: true. |
 | `keywords.domain-summary` | dataforseo | Estimated organic and paid visibility for a domain plus its top organic competitors (DataForSEO Labs). Two paid requests; requires allowPaid: true. |
@@ -299,7 +315,7 @@ into reports. `setup.status` shows which keys are present without printing them.
 | Variable | Provider | Reports | Cost |
 | --- | --- | --- | --- |
 | `PAGESPEED_API_KEY` | Google PageSpeed Insights | `site.pagespeed` | Free; the keyless quota is often exhausted, so set a key |
-| `BING_WEBMASTER_API_KEY` | Bing Webmaster Tools | `bing.overview` | Free |
+| `BING_WEBMASTER_API_KEY` | Bing Webmaster Tools | `bing.*` | Free |
 | `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD` | DataForSEO | `keywords.*` (except `keywords.lists`) and `links.*` | Paid per request |
 | `INDEXNOW_KEY` | IndexNow | `site.indexnow` | Free; key file must be hosted on your site |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `PERPLEXITY_API_KEY` | AI assistants | `ai.prompt-run`, `ai.prompt-changes`, `ai.visibility-score`, `ai.competitor-gaps` | Paid per request |
