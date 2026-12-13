@@ -4,12 +4,14 @@
  * and a weekly progress summary. Ranking, ledger and verdict rules live in
  * outcomes-analysis.ts as pure functions.
  */
+
 import { lookup } from 'node:dns/promises'
 import http from 'node:http'
 import https from 'node:https'
 import ipaddr from 'ipaddr.js'
 import { z } from 'zod'
 import {
+  coverageGaps,
   type Finding,
   failure,
   GwgError,
@@ -17,6 +19,8 @@ import {
   report,
   webUrl,
 } from '../model.js'
+import { type AuditData, auditSampleKey } from '../sample.js'
+import { scheduledEvidence } from '../schedule.js'
 import { LocalStore, type Project } from '../store.js'
 import {
   type CommercialInput,
@@ -31,7 +35,7 @@ import {
   outcomeGoalSchema,
   wrongGoal,
 } from './conversion-checkpoints.js'
-import { conversions } from './conversions.js'
+import { conversions, pathOnly } from './conversions.js'
 import {
   addDays,
   applyUpdate,
@@ -175,6 +179,7 @@ function render(
   columns: string[],
   summary: string,
 ) {
+  if (fmt === 'csv' || fmt === 'markdown') data.renderedFormat = fmt
   if (fmt === 'csv') data.rendered = toCsv(rows, columns)
   else if (fmt === 'markdown')
     data.rendered = `${summary}\n\n${rows.length ? markdownTable(rows, columns) : '_No rows._'}\n`
@@ -363,7 +368,7 @@ export async function postWebhook(
 
 type Win = { startDate: string; endDate: string }
 function pageFetcher(ctx: RunContext, site: string) {
-  const cache = new Map<string, Promise<{ rows: Row[]; reasons: string[] }>>()
+  const cache = new Map<string, ReturnType<typeof fetchRows>>()
   return (w: Win) => {
     const key = `${w.startDate}/${w.endDate}`
     let p = cache.get(key)
@@ -399,11 +404,13 @@ async function attachTraffic(
   ctx: RunContext,
   site: string,
   reasons: string[],
+  notes: string[],
 ) {
   try {
     const w = resolveWindow({}, ctx)
     const f = await pageFetcher(ctx, site)(w)
-    reasons.push(...f.reasons)
+    reasons.push(...f.gaps)
+    notes.push(...f.notes)
     const byPage = new Map<string, Row>()
     const duplicates = new Set<string>()
     for (const row of f.rows) {
@@ -448,51 +455,22 @@ async function attachTraffic(
   }
 }
 
-const conversionUrls = (profile: Profile, project: Project) =>
-  [
-    ...new Set(
-      [...profile.conversionPages, ...profile.highValuePages]
-        .filter((r) => !r.match.includes('*'))
-        .flatMap((r) => {
-          try {
-            const url = webUrl(r.match, project.url)
-            return new URL(url).origin === new URL(project.url).origin
-              ? [url]
-              : []
-          } catch {
-            return []
-          }
-        }),
-    ),
-  ].slice(0, 100)
-
-type AuditData = {
-  url: string
-  score: number
-  checks: {
-    id: string
-    status: string
-    evidence: string
-    affectedUrls?: string[]
-  }[]
-  pages: {
-    url: string
-    status: number
-    truncated?: string[]
-    images?: number
-    schemaBlocks?: number
-    indexable?: boolean | null
-    titleLength?: number
-  }[]
-  failures?: { url: string; code: string }[]
-  sample?: {
-    attempted: number
-    returned: number
-    usable: number
-    failures: number
-    truncated: number
-  }
-}
+const conversionUrls = (profile: Profile, project: Project) => [
+  ...new Set(
+    [...profile.conversionPages, ...profile.highValuePages]
+      .filter((r) => !r.match.includes('*'))
+      .flatMap((r) => {
+        try {
+          const url = webUrl(r.match, project.url)
+          return new URL(url).origin === new URL(project.url).origin
+            ? [url]
+            : []
+        } catch {
+          return []
+        }
+      }),
+  ),
+]
 
 const checkFor = (audit: AuditData, code: string) =>
   audit.checks.find((c) => `audit-${c.id}` === code)
@@ -617,14 +595,58 @@ function auditDeployment(
   }
 }
 
-const freshInspection = (time: string | undefined, shipped: string) =>
-  !!time &&
-  Number.isFinite(Date.parse(time)) &&
-  Date.parse(time) > Date.parse(`${shipped}T23:59:59.999Z`)
+// A negative crawl after shipment can still predate a later verification.
+// It must not undo that verification or raise a new regression alert.
+function freshInspection(
+  time: string | undefined,
+  issue: Issue,
+  negative: boolean,
+  at: string,
+) {
+  const verified =
+    negative && ['verified', 'resolved-observed'].includes(issue.status)
+      ? (issue.history.findLast((h) => h.to === issue.status)?.at ??
+        issue.lastAbsent)
+      : undefined
+  if (!issue.shippedAt && !verified) return true
+  const crawl = Date.parse(time ?? '')
+  return (
+    Number.isFinite(crawl) &&
+    crawl <= Date.parse(at) &&
+    (!issue.shippedAt ||
+      crawl > Date.parse(`${issue.shippedAt}T23:59:59.999Z`)) &&
+    (!verified || crawl > Date.parse(verified))
+  )
+}
+async function webhookAllowed(ctx: RunContext, project: string, url: string) {
+  const saved = await loadProfile(storeOf(ctx), project)
+  const scheduled = scheduledEvidence(ctx)
+  return (
+    saved.webhookUrl === url &&
+    (!scheduled ||
+      (saved.scheduledNotifications === true && scheduled.accepts(url)))
+  )
+}
+function webhookCoverage(
+  reasons: string[],
+  unavailable: boolean,
+  nextStep: string,
+) {
+  const count = new Set(reasons).size
+  return {
+    status: unavailable ? 'unavailable' : count ? 'partial' : 'complete',
+    gaps: count,
+    ...(count || unavailable ? { nextStep } : {}),
+  }
+}
+const safeCode = (code: string) =>
+  /^[a-z][a-z0-9-]{0,63}$/.test(code) ? code : 'withheld'
+
 const redactUrl = (value: string) => {
   try {
     const u = new URL(webUrl(value))
-    return u.origin + u.pathname
+    const path = pathOnly(u.pathname)
+    return path.startsWith('/') ? u.origin + path : '[URL withheld]'
   } catch {
     return '[URL withheld]'
   }
@@ -786,6 +808,7 @@ async function baselineReport(
   const project = await store.project(input.project)
   const profile = await loadProfile(store, input.project)
   const reasons: string[] = []
+  const notes: string[] = []
   const b: Baseline = { capturedAt: nowOf(ctx) }
   if (project.searchConsoleSite) {
     try {
@@ -800,7 +823,8 @@ async function baselineReport(
           maxRows: 10000,
         }),
       ])
-      reasons.push(...daily.reasons, ...pages.reasons)
+      reasons.push(...daily.gaps, ...pages.gaps)
+      notes.push(...daily.notes, ...pages.notes)
       if (!daily.rows.length)
         throw new GwgError(
           'NO_DATA',
@@ -841,10 +865,12 @@ async function baselineReport(
         { url: project.url, maxPages: input.maxPages ?? 10 },
         ctx,
       )
-      reasons.push(...a.coverage.reasons)
+      reasons.push(...coverageGaps(a.coverage))
+      notes.push(...(a.coverage.notes ?? []))
       if (a.coverage.status !== 'unavailable') {
-        const d = a.data as { url: string; score: number }
+        const d = a.data as AuditData
         b.audit = {
+          sampleKey: auditSampleKey(d),
           url: d.url,
           score: d.score,
           projectUrl: project.url,
@@ -855,7 +881,7 @@ async function baselineReport(
       reasons.push(`Web audit baseline failed: ${failure(e).message}`)
     }
   }
-  const r = report('project.baseline', {}, reasons)
+  const r = report('project.baseline', {}, reasons, [], notes)
   if (!b.search && !b.audit) {
     r.coverage.status = 'unavailable'
     r.data = { project: input.project, baseline: null, saved: false }
@@ -893,7 +919,10 @@ async function syncReport(
   const site = project.searchConsoleSite
   const reasons: string[] = []
   const at = nowOf(ctx)
-  const convUrls = conversionUrls(profile, project)
+  const notes: string[] = []
+  const targets = conversionUrls(profile, project)
+  const daily = scheduledEvidence(ctx)?.job === 'daily'
+  const convUrls = targets.slice(0, daily ? 200 : 100)
   const sources = input.sources
     ? [...new Set(input.sources)]
     : site
@@ -925,6 +954,9 @@ async function syncReport(
         findings: 0,
         error: 'No Search Console property on the project.',
       })
+      reasons.push(
+        'A requested source needs a Search Console property. Configure it before retrying.',
+      )
       continue
     } else if (id === 'reporting.action-list') params = { site, limit: 200 }
     else {
@@ -936,13 +968,56 @@ async function syncReport(
           error:
             'No exact conversion or high-value pages on the project origin.',
         })
+        reasons.push(
+          'Index checks need at least one exact conversion or high-value page on the project origin. Set one in project.profile.',
+        )
         continue
       }
-      params = { site, urls: convUrls, maxUrls: 100 }
+      if (targets.length > convUrls.length)
+        reasons.push(
+          `Inspections cover the first 100 of ${targets.length} exact pages. Check additional pages separately with index.inspect.`,
+        )
+      params = { site, urls: convUrls.slice(0, 100), maxUrls: 100 }
     }
     let r: Report
     try {
       r = await runSource(id, params, ctx)
+      // A profile can hold 100 conversion and 100 high-value pages.
+      // Never repeat a failed batch or discard an earlier successful one.
+      if (id === 'index.inspect' && convUrls.length > 100) {
+        if (r.coverage.status !== 'complete') {
+          reasons.push(
+            'The first 100 inspections were incomplete. Additional pages were left pending to avoid repeating a failed provider read.',
+          )
+        } else {
+          try {
+            const rest = await runSource(
+              id,
+              { ...params, urls: convUrls.slice(100) },
+              ctx,
+            )
+            const first = r.data as { results: unknown[] }
+            const second = rest.data as { results: unknown[] }
+            r = report(
+              id,
+              { results: [...first.results, ...second.results] },
+              coverageGaps(rest.coverage),
+              [...r.findings, ...rest.findings],
+              [...(r.coverage.notes ?? []), ...(rest.coverage.notes ?? [])],
+            )
+          } catch {
+            r = report(
+              id,
+              r.data,
+              [
+                'Additional inspections failed after the first 100. Earlier results were retained. Retry the remaining pages separately.',
+              ],
+              r.findings,
+              r.coverage.notes,
+            )
+          }
+        }
+      }
     } catch (e) {
       const f = failure(e)
       ran.push({ id, status: 'failed', findings: 0, error: f.message })
@@ -952,8 +1027,17 @@ async function syncReport(
       continue
     }
     ran.push({ id, status: r.coverage.status, findings: r.findings.length })
+    const gaps = coverageGaps(r.coverage)
+    notes.push(...(r.coverage.notes ?? []))
+    reasons.push(...gaps.map((g) => `${id}: ${g}`))
+    if (r.coverage.status === 'partial' && !gaps.length)
+      reasons.push(
+        `${id} supplied only partial observations. Review the source before interpreting missing findings.`,
+      )
     if (r.coverage.status === 'unavailable') {
-      reasons.push(`${id} returned no data; its issues were left unchanged.`)
+      reasons.push(
+        `${id} returned no usable data. Its issues were left unchanged.`,
+      )
       continue
     }
     let obs = id === 'site.seo-audit' ? auditObservations(r) : observe(r)
@@ -971,26 +1055,30 @@ async function syncReport(
       obs = obs.filter((o) => {
         const prior = priorById.get(o.id)
         const row = rows.find((x) => x.url === o.url)
-        return (
-          observedUrls.has(o.url) &&
-          (!prior?.shippedAt ||
-            freshInspection(row?.lastCrawlTime, prior.shippedAt))
-        )
+        if (!observedUrls.has(o.url)) return false
+        if (prior && !freshInspection(row?.lastCrawlTime, prior, true, at)) {
+          reasons.push(
+            'An inspection lacked a fresh crawl after shipment or verification. No regression was inferred. Retry after a recrawl.',
+          )
+          return false
+        }
+        return true
       })
       for (const o of obs) o.severity = 'error'
       scope.set(
         id,
         (issue) =>
           issue.urls.length > 0 &&
-          issue.urls.every((u) =>
-            rows.some(
-              (x) =>
-                x.url === u &&
-                x.verdict === 'PASS' &&
-                (!issue.shippedAt ||
-                  freshInspection(x.lastCrawlTime, issue.shippedAt)),
-            ),
-          ),
+          issue.urls.every((u) => {
+            const row = rows.find((x) => x.url === u && x.verdict === 'PASS')
+            if (!row) return false
+            if (freshInspection(row.lastCrawlTime, issue, false, at))
+              return true
+            reasons.push(
+              'An inspection lacks a fresh crawl after shipment. Verification remains pending.',
+            )
+            return false
+          }),
       )
       if (observedUrls.size !== convUrls.length)
         reasons.push(
@@ -1036,6 +1124,7 @@ async function syncReport(
         return [o]
       })
       profile.lastAudit = {
+        sampleKey: auditSampleKey(audit),
         at,
         score: audit.score,
         url: audit.url,
@@ -1078,7 +1167,8 @@ async function syncReport(
       `Snapshot ${sid} adds new issues only and never changes existing ones, because it is not a fresh run.`,
     )
   }
-  if (site && observed.length) await attachTraffic(observed, ctx, site, reasons)
+  if (site && observed.length)
+    await attachTraffic(observed, ctx, site, reasons, notes)
   else if (!site)
     reasons.push(
       'No Search Console property: issues carry no traffic, so ranking uses severity and effort.',
@@ -1095,7 +1185,20 @@ async function syncReport(
     ...Object.values(changes).flat(),
   ])
   for (const i of issues) if (touched.has(i.id)) await saveIssue(store, i)
-  await store.write(`profile-${input.project}`, profile)
+  // Never restore a webhook or notification choice that changed mid-run.
+  if (ran.some((s) => s.id === 'site.seo-audit')) {
+    const latest = await loadProfile(store, input.project)
+    if (
+      ran.some(
+        (s) =>
+          s.id === 'site.seo-audit' &&
+          ['complete', 'partial'].includes(s.status),
+      )
+    )
+      latest.lastAudit = profile.lastAudit
+    else delete latest.lastAudit
+    await store.write(`profile-${input.project}`, latest)
+  }
   const byId = new Map(issues.map((i) => [i.id, i]))
   const alerts: Alert[] = [
     ...changes.regressed.map((id) => {
@@ -1123,17 +1226,35 @@ async function syncReport(
   ]
   const alertFile = await recordAlerts(store, input.project, alerts)
   let webhook: Awaited<ReturnType<typeof postWebhook>> | undefined
-  if (input.notify && profile.webhookUrl && alerts.length)
+  if (
+    input.notify &&
+    profile.webhookUrl &&
+    alerts.length &&
+    !(await webhookAllowed(ctx, input.project, profile.webhookUrl))
+  )
+    reasons.push(
+      'Notification settings changed during the run. No alert was sent.',
+    )
+  else if (input.notify && profile.webhookUrl && alerts.length)
     webhook = await postWebhook(
       profile.webhookUrl,
       {
         type: 'gwg-seo.alerts',
         project: input.project,
         generatedAt: at,
+        coverage: webhookCoverage(
+          reasons,
+          false,
+          'Review issues.sync source coverage and recheck each finding locally.',
+        ),
         alerts: alerts.map((a) => ({
           ...a,
+          code: safeCode(a.code),
           urls: a.urls.map(redactUrl),
-          message: a.type === 'new-error' ? `New error: ${a.code}` : a.message,
+          message:
+            a.type === 'new-error'
+              ? `New error: ${safeCode(a.code)}`
+              : `Regressed: ${safeCode(a.code)} is reported again after it was verified fixed.`,
         })),
       },
       ctx,
@@ -1147,7 +1268,12 @@ async function syncReport(
   const counts: Record<string, number> = {}
   for (const s of STATUSES)
     counts[s] = issues.filter((i) => i.status === s).length
-  const summary = `Synced ${input.project}: ${observed.length} findings from ${ran.filter((x) => x.status !== 'failed' && x.status !== 'skipped').length} sources. ${changes.opened.length} new, ${changes.resolved.length} no longer reported, ${changes.verified.length} verified, ${changes.regressed.length} regressed, ${alerts.length} alerts. Open now: ${(counts.open ?? 0) + (counts.accepted ?? 0) + (counts.regressed ?? 0)}.`
+  const usableSources = ran.filter(
+    (x) => x.status === 'complete' || x.status === 'partial',
+  ).length
+  const summary = !usableSources
+    ? 'No usable sources. The ledger was left unchanged. Review source coverage before retrying.'
+    : `${reasons.length ? 'Partial coverage. ' : ''}Synced ${input.project}: ${observed.length} findings from ${usableSources} sources. ${changes.opened.length} new, ${changes.resolved.length} no longer reported, ${changes.verified.length} verified, ${changes.regressed.length} regressed, ${alerts.length} alerts. Open now: ${(counts.open ?? 0) + (counts.accepted ?? 0) + (counts.regressed ?? 0)}.`
   const findings: Finding[] = alerts.map((a) =>
     finding(
       a.type === 'regressed' ? 'issue-regressed' : 'issue-new-error',
@@ -1178,13 +1304,9 @@ async function syncReport(
     ),
     reasons,
     findings,
+    notes,
   )
-  if (
-    !ran.some(
-      (source) => source.status === 'complete' || source.status === 'partial',
-    )
-  )
-    result.coverage.status = 'unavailable'
+  if (!usableSources) result.coverage.status = 'unavailable'
   return result
 }
 
@@ -1659,7 +1781,7 @@ async function outcomesReport(
         (x) =>
           issue.urls.includes(x.url) &&
           ['PASS', 'FAIL', 'NEUTRAL'].includes(x.verdict) &&
-          freshInspection(x.lastCrawlTime, shippedAt),
+          freshInspection(x.lastCrawlTime, issue, x.verdict !== 'PASS', at),
       )
       const bad = matching.filter((x) => x.verdict !== 'PASS')
       if (bad.length)
@@ -1844,8 +1966,16 @@ async function outcomesReport(
     : goal
       ? ` ${wrongGoal}`
       : ''
+  const retryCount = results.reduce<number>(
+    (n, item) =>
+      n +
+      (item as { newCheckpoints: Checkpoint[] }).newCheckpoints.filter(
+        (c) => c.retry,
+      ).length,
+    0,
+  )
   const summary = shipped.length
-    ? `${shipped.length} shipped issues checked; ${searchRows.length} new checkpoints. ${searchRows.filter((r) => r.verdict === 'improved').length} improved, ${searchRows.filter((r) => r.verdict === 'worse').length} worse, ${searchRows.filter((r) => r.verdict === 'no clear change').length} no clear change, ${findings.filter((f) => f.code === 'fix-not-deployed').length} not deployed.` +
+    ? `${shipped.length} shipped issues reviewed. ${searchRows.length - retryCount} completed checkpoints, ${retryCount} pending. Search observations including pending checks showed ${searchRows.filter((r) => r.verdict === 'improved').length} improved, ${searchRows.filter((r) => r.verdict === 'worse').length} worse, ${searchRows.filter((r) => r.verdict === 'no clear change').length} no clear change, ${findings.filter((f) => f.code === 'fix-not-deployed').length} not deployed.` +
       goalSummary
     : 'No shipped issues to check. Mark a fix with issues.update action ship.'
   const r = report(
@@ -1923,6 +2053,20 @@ async function progressReport(
   const since = new Date(now.getTime() - days * 86_400_000).toISOString()
   const { scoped, scope } = rankingScope(issues, todayOf(ctx))
   const { reasons, notes } = rankingCoverage(scope)
+  const previous = scheduledEvidence(ctx)?.previous
+  const staleLedger =
+    previous?.some(
+      (s) =>
+        s.report === 'issues.sync' &&
+        s.status !== 'complete' &&
+        s.status !== 'partial',
+    ) ?? false
+  if (previous?.some((s) => s.status !== 'complete'))
+    reasons.push(
+      'Preceding scheduled reports were incomplete. Check the sync and due outcomes before interpreting activity or the current priority.',
+    )
+  if (!issues.length)
+    reasons.push('The ledger is empty. Run issues.sync first.')
   const moved = (to: IssueStatus) =>
     issues.filter((i) =>
       i.history.some(
@@ -1976,6 +2120,10 @@ async function progressReport(
   ).slice(0, 3)
   const baseline = profile.baseline
   let compare: Record<string, unknown> | null = null
+  if (baseline?.search && !project.searchConsoleSite)
+    reasons.push(
+      'The baseline Search Console property is missing. Restore it before comparing search totals.',
+    )
   if (baseline?.search && project.searchConsoleSite) {
     try {
       if (project.searchConsoleSite !== baseline.search.site)
@@ -1990,6 +2138,8 @@ async function progressReport(
         dimensions: ['date'],
         maxRows: 500,
       })
+      notes.push(...f.notes)
+      reasons.push(...f.gaps)
       if (!f.rows.length)
         throw new GwgError(
           'NO_DATA',
@@ -2029,7 +2179,13 @@ async function progressReport(
       baseline.audit.projectUrl === project.url &&
       last.projectUrl === project.url &&
       last.url === baseline.audit.url &&
-      last.maxPages === baseline.audit.maxPages
+      last.maxPages === baseline.audit.maxPages &&
+      !!last.sampleKey &&
+      last.sampleKey === baseline.audit.sampleKey &&
+      !staleLedger
+    reasons.push(
+      'Audit scores cover the sampled URLs only. A change cannot establish a sitewide improvement or regression.',
+    )
     compare = {
       kind: 'audit',
       baseline: { at: baseline.capturedAt, score: baseline.audit.score },
@@ -2042,7 +2198,7 @@ async function progressReport(
       )
     else if (!matched)
       reasons.push(
-        'Audit URLs or page limits differ or are unknown. Capture a baseline and sync with the same settings.',
+        'Audit URLs, page limits, usable samples or scored checks differ, are stale or are unknown. Capture a baseline and sync with the same settings.',
       )
   } else
     reasons.push(
@@ -2099,7 +2255,8 @@ async function progressReport(
         rowCountKnown: d.rowCountKnown,
       }
       goalText = `GA4 ${label} (${startDate} to ${endDate}): ${d.totals.count ?? 'unknown'} occurrences across all channels${limited ? ' in limited rows' : ''}. Repeat actions can count more than once.`
-      reasons.push(...observed.coverage.reasons)
+      reasons.push(...coverageGaps(observed.coverage))
+      notes.push(...(observed.coverage.notes ?? []))
     } catch {
       goalText = `GA4 ${label} could not be checked. The last saved event remains unchanged.`
       reasons.push(
@@ -2122,7 +2279,9 @@ async function progressReport(
         ? 'no comparable follow-up audit'
         : `audit score ${(compare.baseline as { score: number }).score} to ${(compare.now as { score: number } | null)?.score ?? 'n/a'}`
   const summary = [
-    `Last ${days} days for ${input.project}: ${activity.opened} opened, ${activity.shipped} shipped, ${activity.verified} verified, ${activity.regressed} regressed, ${activity.resolvedObserved} no longer reported. ${outcomes.length} outcome checkpoints reached. ${open} actionable issues; ${cmpText}.`,
+    !issues.length
+      ? `No ledger activity is available. Run issues.sync before drawing conclusions. Baseline review found ${cmpText}.`
+      : `Last ${days} days for ${input.project}: ${staleLedger ? 'The scheduled sync failed. Historical ledger activity only. ' : reasons.length ? 'Partial coverage. ' : ''}${activity.opened} opened, ${activity.shipped} shipped, ${activity.verified} verified, ${activity.regressed} regressed, ${activity.resolvedObserved} no longer reported. ${outcomes.length} outcome checkpoints reached. ${open} actionable issues; ${cmpText}.`,
     ...(goalText ? [goalText] : []),
     ...(eventChecks.length
       ? [
@@ -2135,7 +2294,15 @@ async function progressReport(
     ),
   ].join('\n')
   let webhook: Awaited<ReturnType<typeof postWebhook>> | undefined
-  if (input.notify && profile.webhookUrl)
+  if (
+    input.notify &&
+    profile.webhookUrl &&
+    !(await webhookAllowed(ctx, input.project, profile.webhookUrl))
+  )
+    reasons.push(
+      'Notification settings changed during the run. No summary was sent.',
+    )
+  else if (input.notify && profile.webhookUrl)
     webhook = await postWebhook(
       profile.webhookUrl,
       {
@@ -2143,13 +2310,19 @@ async function progressReport(
         project: input.project,
         generatedAt: now.toISOString(),
         days,
-        activity,
-        outcomes: outcomes.length,
-        open,
+        coverage: webhookCoverage(
+          reasons,
+          !issues.length,
+          'Check the issue ledger, baseline and outcome windows in reporting.progress.',
+        ),
+        ...(previous ? { previous } : {}),
+        activity: issues.length ? activity : null,
+        outcomes: issues.length ? outcomes.length : null,
+        open: issues.length && !staleLedger ? open : null,
         baseline: compare,
-        next: top.map((t) => ({
+        next: (staleLedger ? [] : top).map((t) => ({
           id: t.id,
-          code: t.code,
+          code: safeCode(t.code),
           urls: t.urls.map(redactUrl),
           score: t.score,
         })),
@@ -2189,10 +2362,7 @@ async function progressReport(
     [],
     notes,
   )
-  if (!issues.length) {
-    r.coverage.status = 'unavailable'
-    r.coverage.reasons.push('The ledger is empty. Run issues.sync first.')
-  }
+  if (!issues.length) r.coverage.status = 'unavailable'
   return r
 }
 

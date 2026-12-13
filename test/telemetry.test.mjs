@@ -138,7 +138,11 @@ test('CLI sends one event per run and honors telemetry off', async () => {
       res.writeHead(202).end()
     })
   })
-  const site = await listen((_req, res) => {
+  const site = await listen((req, res) => {
+    if (req.url === '/robots.txt') {
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      return res.end('User-agent: *\nAllow: /')
+    }
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end(
       '<!doctype html><html lang="en"><head><title>Fixture page</title></head><body><h1>Hi</h1></body></html>',

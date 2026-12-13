@@ -150,7 +150,7 @@ URL Inspection on conversion pages. Regressions and new error findings go to
 `alerts-<project>.json` and `alerts-<project>.log` in the storage directory and
 to stderr. A profile `webhookUrl` (HTTPS) receives alerts and the weekly summary
 as JSON only when a run sets `notify` (scheduled delivery requires scheduledNotifications in the profile). `--format csv`
-works for every report.
+exports one main table. Use `--format evidence-csv` to keep typed values, evidence paths and limits together. [See the export examples](docs/report-exports.md).
 
 Output files are created exclusively and will not overwrite existing files.
 Snapshots remain until you remove them from the local storage directory. A
@@ -194,6 +194,9 @@ I also tested the HubSpot reader on an authorized small cohort. The contact sear
 
 ## Worked examples and verification
 
+- [Choose an export, check missing values and reuse a snapshot](docs/report-exports.md)
+- [Find a report and request a compact agent response](docs/mcp-evidence.md)
+- [Interpret daily inspections and weekly summaries](docs/scheduled-evidence.md)
 - [How to check search coverage and missing comparisons](docs/search-coverage.md)
 - [When commercial evidence changes today's ranking](docs/priority-scope.md)
 - [Citations, missing samples and GA4 referrals](docs/citation-ledger.md)

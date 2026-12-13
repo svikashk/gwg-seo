@@ -48,9 +48,11 @@ gwg-seo snapshots gate BEFORE AFTER
 | 0 | No newly observed error code and URL pairs | Check sample coverage before signing off. |
 | 1 | Invalid input, missing snapshot or mismatched target | Correct the IDs and scope. |
 | 2 | A new error or an escalation from review to error | Read the observation and verification step. |
-| 3 | Unavailable evidence, or partial coverage with `--strict` | Restore the failed checks or review why coverage was partial. |
+| 3 | Unavailable evidence, changed or unknown samples, or partial coverage with `--strict` | Restore the failed checks or review why coverage was partial. |
 
-A change in the wording or count of an existing error on a URL leaves this gate green. Inspect `snapshots diff BEFORE AFTER` for detailed differences. The gate cannot detect a defect on a page outside the sample. The Node library exports `checkRegression`, `issueTicket`, `ledgerIssue` and `editContent`. The public hosted service has no local file access.
+Suppose both audit runs returned ten pages. If one crawl replaced pricing with a new guide, the comparison returns exit 3 even with no new errors. Match the sampled URLs and weighted checks before claiming a pass. If both samples cover the same pages and the guide gains a title error already present on pricing, the gate detects the additional affected URL and returns exit 2. It uses structured affected URLs where available. A wording change alone leaves the gate green.
+
+The sample check covers `site.crawl`, `site.seo-audit` and `index.inspect`. Other reports show `sample.status` as `not-checked`. Confirm their settings and denominator independently. A changed sample can still display observed differences for diagnosis. The gate withholds a verdict on those differences. Inspect `snapshots diff BEFORE AFTER` for detailed differences. The gate cannot detect a defect on a page outside the sample. The Node library exports `checkRegression`, `issueTicket`, `ledgerIssue` and `editContent`. The public hosted service has no local file access.
 
 ## Prompt to copy
 

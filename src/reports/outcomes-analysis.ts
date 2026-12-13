@@ -4,7 +4,7 @@
  * same rules can run in a browser, a test, or a scheduled job.
  */
 import { createHash } from 'node:crypto'
-import type { Finding, Report } from '../model.js'
+import { type Finding, GwgError, type Report } from '../model.js'
 import type { ConversionCheck, OutcomeGoal } from './conversion-checkpoints.js'
 
 /* ------------------------------ types ------------------------------ */
@@ -19,7 +19,13 @@ export type Baseline = {
     totals: { clicks: number; impressions: number }
     conversionPages: { url: string; clicks: number; impressions: number }[]
   }
-  audit?: { url: string; projectUrl?: string; maxPages?: number; score: number }
+  audit?: {
+    url: string
+    projectUrl?: string
+    maxPages?: number
+    score: number
+    sampleKey?: string
+  }
 }
 export type Profile = {
   project: string
@@ -42,6 +48,7 @@ export type Profile = {
     url?: string
     projectUrl?: string
     maxPages?: number
+    sampleKey?: string
     score: number
   }
   updatedAt?: string
@@ -945,6 +952,11 @@ export function yearAdjust(
 /** CSV with a fixed header; values are quoted when needed. */
 export function toCsv(rows: Record<string, unknown>[], columns?: string[]) {
   const cols = columns ?? [...new Set(rows.flatMap((r) => Object.keys(r)))]
+  if (cols.length * rows.length > 2_000_000)
+    throw new GwgError(
+      'OUTPUT_LIMIT',
+      'CSV would expand into more than two million cells. Use JSON or reduce the input.',
+    )
   const cell = (v: unknown) => {
     const s =
       v === undefined || v === null
@@ -953,12 +965,17 @@ export function toCsv(rows: Record<string, unknown>[], columns?: string[]) {
           ? JSON.stringify(v)
           : String(v)
     const safe =
-      typeof v !== 'number' && /^(?:[\t\r\n]|\s*[=+\-@])/.test(s) ? `'${s}` : s
+      typeof v !== 'number' &&
+      /^(?:[\t\r\n]|[\s\p{Cc}\p{Cf}]*[=+\-@＝＋－＠])/u.test(s)
+        ? `'${s}`
+        : s
     return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
   }
   return [
     cols.map(cell).join(','),
-    ...rows.map((r) => cols.map((c) => cell(r[c])).join(',')),
+    ...rows.map((r) =>
+      cols.map((c) => cell(Object.hasOwn(r, c) ? r[c] : undefined)).join(','),
+    ),
   ].join('\n')
 }
 

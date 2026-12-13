@@ -176,3 +176,75 @@ test('CDN log imports honor field order, reject malformed records and omit raw i
   assert.equal(clipped.data.parsed, 0)
   assert.equal(clipped.coverage.status, 'unavailable')
 })
+test('gate compares the actual URL set and weighted checks even when the page count stays constant', () => {
+  const audit = (paths, affected) =>
+    report(
+      'site.seo-audit',
+      {
+        url,
+        sample: {
+          attempted: paths.length,
+          returned: paths.length,
+          usable: paths.length,
+          failures: 0,
+          truncated: 0,
+        },
+        checks: [
+          { id: 'titles', max: 10, status: 'fail', affectedUrls: affected },
+        ],
+        pages: paths.map((url) => ({ url, status: 200 })),
+        failures: [],
+      },
+      [],
+      [{ ...finding, code: 'audit-titles' }],
+    )
+  const guide = url + '/guide',
+    contact = url + '/contact'
+  const before = audit([url, guide], [url])
+  const after = audit([guide, url], [url, guide])
+  const regression = checkRegression(before, after)
+  assert.equal(regression.exitCode, 2)
+  assert.equal(regression.sample.status, 'matched')
+  assert.deepEqual(
+    regression.newErrors.map((f) => f.url),
+    [guide],
+  )
+  assert.equal(checkRegression(after, before).exitCode, 0)
+  const drift = checkRegression(before, audit([url, contact], [url, contact]))
+  assert.equal(drift.exitCode, 3)
+  assert.equal(drift.sample.status, 'changed')
+  after.data.checks[0].max = 20
+  assert.equal(checkRegression(before, after).exitCode, 3)
+  after.data.pages[0].truncated = ['Body']
+  assert.equal(checkRegression(before, after).sample.status, 'unknown')
+})
+test('missing crawl and inspection pages cannot make a passing release gate', () => {
+  const crawl = report('site.crawl', {
+    start: url,
+    pages: [{ url }],
+    failures: [],
+    limits: { maxPages: 10, maxDepth: 2 },
+  })
+  const next = structuredClone(crawl)
+  next.data.failures.push({ url: url + '/other' })
+  assert.equal(checkRegression(crawl, next).exitCode, 3)
+  next.data.failures = []
+  next.data.limits.maxDepth = 3
+  assert.equal(checkRegression(crawl, next).exitCode, 3)
+  const inspect = (verdict) =>
+    report('index.inspect', {
+      site: url,
+      results: [{ url, verdict }],
+      failures: [],
+    })
+  assert.equal(checkRegression(inspect('PASS'), inspect('')).exitCode, 3)
+  assert.equal(
+    checkRegression(inspect('PASS'), inspect('PASS')).sample.status,
+    'matched',
+  )
+  const event = (eventName) =>
+    report('analytics.conversions', { property: '123456', eventName })
+  assert.throws(() => checkRegression(event('submit'), event('click')), {
+    code: 'SCOPE_MISMATCH',
+  })
+})

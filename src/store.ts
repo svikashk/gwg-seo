@@ -12,6 +12,7 @@ import {
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { encoded, GwgError, type Report, webUrl } from './model.js'
+import { compareSample, targetScope } from './sample.js'
 
 export type Project = {
   name: string
@@ -214,14 +215,10 @@ export function compareReports(before: Report, after: Report) {
       'REPORT_MISMATCH',
       'Compare snapshots of the same report type.',
     )
-  const scope = (r: Report) => {
-    const d = r.data as Record<string, unknown>
-    return d.start ?? d.url ?? d.site ?? d.property
-  }
-  if (scope(before) !== scope(after))
+  if (targetScope(before) !== targetScope(after))
     throw new GwgError(
       'SCOPE_MISMATCH',
-      'Compare reports for the same URL or property.',
+      'Compare the same target, project, property, event and audience.',
     )
   const key = (f: Report['findings'][number]) =>
     JSON.stringify([f.code, f.url, f.observation])
@@ -230,6 +227,7 @@ export function compareReports(before: Report, after: Report) {
   return {
     before: before.generatedAt,
     after: after.generatedAt,
+    sample: compareSample(before, after),
     added: after.findings.filter((f) => !old.has(key(f))),
     absent: before.findings.filter((f) => !next.has(key(f))),
     coverage: { before: before.coverage, after: after.coverage },

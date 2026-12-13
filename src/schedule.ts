@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, rename, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
-import { GwgError, type Report } from './model.js'
+import { coverageGaps, GwgError, type Report } from './model.js'
 import type { RunContext } from './reports/shared.js'
 import type { LocalStore } from './store.js'
 
@@ -191,6 +191,47 @@ export async function installSchedule(plan: ReturnType<typeof scheduleFiles>) {
 
 type Runner = (id: string, params: unknown, ctx: RunContext) => Promise<Report>
 
+type Status = Report['coverage']['status'] | 'skipped' | 'failed'
+type Step = {
+  report: string
+  status: Status
+  summary?: string
+  error?: string
+  sources?: { id: string; status: Status }[]
+  gaps?: number
+  notes?: number
+  nextStep?: string
+}
+
+// Internal metadata lets progress qualify its webhook before it leaves this process.
+// Never add endpoint credentials, arbitrary report text or findings to this metadata.
+const scheduling = Symbol('gwg-seo-schedule')
+type JobContext = RunContext & {
+  [scheduling]?: {
+    job: 'daily' | 'weekly'
+    previous: Pick<Step, 'report' | 'status'>[]
+    accepts: (url: string) => boolean
+  }
+}
+export const scheduledEvidence = (ctx: RunContext) =>
+  (ctx as JobContext)[scheduling]
+
+const sourceIds = new Set([
+  'site.seo-audit',
+  'index.inspect',
+  'reporting.action-list',
+])
+const isStatus = (s: string): s is Status =>
+  ['complete', 'partial', 'unavailable', 'failed', 'skipped'].includes(s)
+const retry = (report: string, daily: boolean) =>
+  daily
+    ? 'Check Search Console access, exact conversion or high-value pages and inspection dates. Retry the daily check.'
+    : report === 'issues.sync'
+      ? 'Review source coverage in issues.sync before assuming an issue was fixed.'
+      : report === 'issues.outcomes'
+        ? 'Check shipped dates and pending windows in issues.outcomes. Preview with record false.'
+        : 'Review the ledger, baseline dates and conversion coverage in reporting.progress.'
+
 /** Run one scheduled job and collect alerts for stdout. */
 export async function runScheduledJob(
   project: string,
@@ -205,43 +246,98 @@ export async function runScheduledJob(
   }>(`profile-${project}`)
   const notify =
     profile?.scheduledNotifications === true && !!profile.webhookUrl
-  const steps: {
-    report: string
-    status: string
-    summary?: string
-    error?: string
-  }[] = []
+  const steps: Step[] = []
   const alerts: string[] = []
   const step = async (id: string, params: Record<string, unknown>) => {
+    const nextStep = retry(id, job === 'daily')
     try {
-      const r = await run(id, { project, ...params }, ctx)
+      const context: JobContext = {
+        ...ctx,
+        [scheduling]: {
+          job,
+          previous: steps.map(({ report, status }) => ({ report, status })),
+          accepts: (url) => notify && url === profile?.webhookUrl,
+        },
+      }
+      const r = await run(id, { project, ...params }, context)
       const d = r.data as {
-        summary?: string
+        sources?: { id: string; status: string }[]
         webhook?: { delivered: boolean }
         alerts?: { id: string; type: string; code: string }[]
+        activity?: { shipped: number; verified: number; regressed: number }
+        issues?: { newCheckpoints?: { retry?: boolean }[] }[]
       }
-      // Scheduled stdout and stderr persist on disk. Never include query
-      // strings, raw findings, source response bodies or webhook tokens.
+      const sources = d.sources?.flatMap((s) =>
+        sourceIds.has(s.id) && isStatus(s.status)
+          ? [{ id: s.id, status: s.status }]
+          : [],
+      )
+      const gaps = coverageGaps({
+        ...r.coverage,
+        reasons: r.coverage.reasons ?? [],
+      }).length
+      const status = r.coverage.status
+      if (!isStatus(status)) throw new Error('invalid status')
+      // Scheduled stdout and stderr persist on disk. Never include raw
+      // report summaries, third-party messages, URL paths or credentials.
+      const information: string[] = []
+      if (status === 'unavailable')
+        information.push('No usable report. No zero was inferred.')
+      else if (id === 'issues.sync') {
+        if (sources)
+          information.push(...sources.map((s) => `${s.id} ${s.status}.`))
+        information.push(`${d.alerts?.length ?? 0} recorded issue alerts.`)
+      } else if (id === 'issues.outcomes' && d.issues) {
+        const checkpoints = d.issues.flatMap((i) => i.newCheckpoints ?? [])
+        information.push(
+          `${checkpoints.filter((c) => !c.retry).length} completed checkpoints, ${checkpoints.filter((c) => c.retry).length} pending.`,
+        )
+      } else if (d.activity) {
+        const { shipped, verified, regressed } = d.activity
+        if (
+          [shipped, verified, regressed].every(
+            (n) => Number.isSafeInteger(n) && n >= 0,
+          )
+        )
+          information.push(
+            `Ledger activity included ${shipped} shipped, ${verified} verified and ${regressed} regressed.`,
+          )
+      }
+      const messages: string[] = []
+      if (d.webhook && !d.webhook.delivered)
+        messages.push(`${id}: webhook delivery failed`)
+      if (status !== 'unavailable') {
+        for (const a of d.alerts ?? [])
+          if (
+            /^[a-f0-9]{12}$/.test(a.id) &&
+            ['new-error', 'regressed'].includes(a.type)
+          )
+            messages.push(
+              `Issue ${a.id} ${a.type}${/^[a-z][a-z0-9-]{0,63}$/.test(a.code) ? ` (${a.code})` : ''}`,
+            )
+        for (const f of r.findings)
+          if (f.code === 'fix-not-deployed')
+            messages.push(
+              `${f.code}: ${f.observation.match(/Issue [0-9a-f]{12}\b/)?.[0] ?? 'review issues.outcomes'}`,
+            )
+      }
       steps.push({
         report: id,
-        status: r.coverage.status,
-        summary: d.summary?.split('\n')[0],
+        status,
+        gaps,
+        notes: r.coverage.notes?.length ?? 0,
+        ...(sources?.length ? { sources } : {}),
+        summary: [`${status}.`, ...information].join(' '),
+        ...(status !== 'complete' ? { nextStep } : {}),
       })
-      if (d.webhook && !d.webhook.delivered)
-        alerts.push(`${id}: webhook delivery failed`)
-      for (const a of d.alerts ?? [])
-        alerts.push(`Issue ${a.id} ${a.type} (${a.code})`)
-      for (const f of r.findings)
-        if (f.code === 'fix-not-deployed')
-          alerts.push(
-            `${f.code}: ${f.observation.match(/Issue [0-9a-f]{12}/)?.[0] ?? 'review issues.outcomes'}`,
-          )
+      alerts.push(...messages)
     } catch {
       steps.push({
         report: id,
         status: 'failed',
         error:
           'Run the report manually to inspect its coverage and configuration.',
+        nextStep,
       })
     }
   }
@@ -255,11 +351,18 @@ export async function runScheduledJob(
     steps.push({
       report: 'issues.sync',
       status: 'skipped',
-      error: 'No Search Console property; daily index checks need one.',
+      error: 'No Search Console property. Daily index checks need one.',
+      nextStep: retry('issues.sync', true),
     })
+  const status = steps.every((s) => s.status === 'complete')
+    ? 'complete'
+    : steps.some((s) => s.status === 'partial' || s.status === 'complete')
+      ? 'partial'
+      : 'unavailable'
   return {
     project,
     job,
+    status,
     ranAt: (ctx.now ?? new Date()).toISOString(),
     steps,
     alerts,

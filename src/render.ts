@@ -1,54 +1,356 @@
-import { coverageGaps, encoded, type Report } from './model.js'
+import { parse } from 'csv-parse/sync'
+import { coverageGaps, encoded, GwgError, type Report } from './model.js'
 import { toCsv } from './reports/outcomes-analysis.js'
 
-/**
- * CSV for any report: a report-provided CSV (data.rendered from format: csv)
- * when present, else the first array of objects in data (rows, issues,
- * actions, pages, results first), else the findings.
- */
-function reportCsv(value: Report) {
-  const data = (value.data ?? {}) as Record<string, unknown>
-  if (typeof data.rendered === 'string' && data.rendered.includes(','))
-    return data.rendered
-  const isRows = (v: unknown): v is Record<string, unknown>[] =>
-    Array.isArray(v) &&
-    v.length > 0 &&
-    v.every((x) => x && typeof x === 'object' && !Array.isArray(x))
-  for (const key of ['rows', 'issues', 'actions', 'pages', 'results'])
-    if (isRows(data[key])) return toCsv(data[key] as Record<string, unknown>[])
-  for (const v of Object.values(data)) if (isRows(v)) return toCsv(v)
-  return toCsv(value.findings, [
-    'code',
-    'severity',
-    'url',
-    'observation',
-    'verify',
-  ])
+export type ExportFormat = 'json' | 'markdown' | 'html' | 'csv' | 'evidence-csv'
+type Row = Record<string, unknown>
+const record = (v: unknown): v is Row =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+const rows = (v: unknown): v is Row[] =>
+  Array.isArray(v) && v.length > 0 && v.every(record)
+const fields = (r: Report) => (record(r.data) ? r.data : {})
+const text = (v: unknown) =>
+  v == null ? 'Unknown' : typeof v === 'object' ? JSON.stringify(v) : String(v)
+const findingColumns = ['code', 'severity', 'url', 'observation', 'verify']
+
+/** Keep today's top recommendation even when there are no alternatives. */
+function mainTable(r: Report): {
+  key: string
+  items: Row[]
+  columns?: string[]
+} {
+  const d = fields(r)
+  if (r.id === 'issues.next') {
+    const picks = [
+      d.today,
+      ...(Array.isArray(d.alternates) ? d.alternates : []),
+    ].filter(record)
+    return {
+      key: 'today and alternates',
+      items: picks,
+      columns: picks.length
+        ? undefined
+        : ['rank', 'id', 'code', 'change', 'verification'],
+    }
+  }
+  if (r.id === 'reporting.progress' && rows(d.next))
+    return { key: 'next', items: d.next }
+  if (
+    r.id === 'analytics.conversions' &&
+    d.summaryOnly === true &&
+    rows(d.byChannel)
+  )
+    return { key: 'byChannel', items: d.byChannel }
+  if (r.id === 'search.ai-referrals' && rows(d.byAssistant))
+    return { key: 'byAssistant', items: d.byAssistant }
+  for (const key of [
+    'rows',
+    'issues',
+    'actions',
+    'pages',
+    'results',
+    ...Object.keys(d),
+  ]) {
+    const items = d[key]
+    if (rows(items)) return { key, items }
+  }
+  if (!r.findings.length) {
+    const scalars = Object.fromEntries(
+      Object.entries(d).filter(
+        ([k, v]) =>
+          k !== 'rendered' &&
+          k !== 'renderedFormat' &&
+          v !== undefined &&
+          (v === null || typeof v !== 'object'),
+      ),
+    )
+    if (Object.keys(scalars).length) return { key: 'summary', items: [scalars] }
+  }
+  return { key: 'findings', items: r.findings, columns: findingColumns }
 }
 
-export function renderReport(
-  value: Report,
-  format: 'json' | 'html' | 'markdown' | 'csv' = 'json',
-) {
-  if (format === 'json') return encoded(value)
-  if (format === 'csv') return reportCsv(value)
-  const escapeHtml = (input: string) =>
-    input.replace(
-      /[&<>"']/g,
-      (c) =>
-        ({
-          '&': '&amp;',
-          '<': '&lt;',
-          '>': '&gt;',
-          '"': '&quot;',
-          "'": '&#39;',
-        })[c] ?? c,
+/** Only the ledger produces a preformatted table. Old snapshots lack a
+ * format tag. Parse and re-escape cells instead of emitting arbitrary text. */
+function ledgerCsv(r: Report) {
+  const d = fields(r)
+  if (
+    ![
+      'project.profile',
+      'project.baseline',
+      'issues.sync',
+      'issues.list',
+      'issues.next',
+      'issues.outcomes',
+      'reporting.progress',
+    ].includes(r.id) ||
+    typeof d.rendered !== 'string' ||
+    (d.renderedFormat !== undefined && d.renderedFormat !== 'csv')
+  )
+    return
+  const header = d.rendered.split('\n', 1)[0] ?? ''
+  if (!/^[A-Za-z][A-Za-z0-9]*(?:,[A-Za-z][A-Za-z0-9]*)+$/.test(header)) return
+  try {
+    const [columns, ...records] = parse(d.rendered) as string[][]
+    if (!columns || new Set(columns).size !== columns.length) return
+    return toCsv(
+      records.map((row) =>
+        Object.fromEntries(
+          columns.map((key, i) => {
+            const v = row[i] ?? ''
+            const n = Number(v)
+            return [
+              key,
+              /^-\d/.test(v) && Number.isFinite(n) && String(n) === v ? n : v,
+            ]
+          }),
+        ),
+      ),
+      columns,
     )
+  } catch (error) {
+    if (error instanceof GwgError) throw error
+    return
+  }
+}
+
+/** Long form. One row per JSON leaf at its original pointer. Null, an
+ * observed zero and an empty result must survive spreadsheet filtering. */
+function evidenceCsv(report: Report) {
+  const columns = [
+    'reportId',
+    'generatedAt',
+    'coverage',
+    'kind',
+    'path',
+    'valueType',
+    'value',
+  ]
+  const context = {
+    reportId: report.id,
+    generatedAt: report.generatedAt,
+    coverage: report.coverage.status,
+  }
+  const lines = [columns.join(',')]
+  let bytes = Buffer.byteLength(lines[0] ?? '')
+  const fail = () => {
+    throw new GwgError(
+      'OUTPUT_LIMIT',
+      'Evidence CSV exceeds 2 MB. Export JSON or narrow the original report.',
+    )
+  }
+  const add = (
+    kind: string,
+    path: string,
+    valueType: string,
+    value: unknown,
+  ) => {
+    const row = toCsv([{ ...context, kind, path, valueType, value }], columns)
+    const line = row.slice(row.indexOf('\n') + 1)
+    bytes += 1 + Buffer.byteLength(line)
+    if (bytes > 2_000_000) fail()
+    lines.push(line)
+  }
+  const visit = (kind: string, path: string, v: unknown, depth = 0): void => {
+    if (v === undefined) return
+    if (depth > 128 || path.length > 2_000_000) fail()
+    if (v === null || typeof v !== 'object') {
+      add(kind, path, v === null ? 'null' : typeof v, v)
+      return
+    }
+    const entries = Object.entries(v).filter(([, item]) => item !== undefined)
+    if (!entries.length)
+      add(
+        kind,
+        path,
+        Array.isArray(v) ? 'array' : 'object',
+        Array.isArray(v) ? '[]' : '{}',
+      )
+    for (const [k, item] of entries)
+      visit(
+        kind,
+        `${path}/${k.replaceAll('~', '~0').replaceAll('/', '~1')}`,
+        item,
+        depth + 1,
+      )
+  }
+  add('scope', '/schemaVersion', 'number', report.schemaVersion)
+  add('scope', '/coverage/status', 'string', report.coverage.status)
+  const gaps = new Set(coverageGaps(report.coverage))
+  for (const [i, reason] of report.coverage.reasons.entries()) {
+    add(
+      gaps.has(reason) ? 'limit' : 'method',
+      `/coverage/reasons/${i}`,
+      'string',
+      reason,
+    )
+  }
+  visit('finding', '/findings', report.findings)
+  visit('data', '/data', report.data)
+  return lines.join('\n')
+}
+
+const html = (input: string) =>
+  input.replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[
+        c
+      ] ?? c,
+  )
+const md = (input: string) =>
+  html(input.replace(/[\p{Cc}\p{Cf}]/gu, ' ')).replace(
+    /[\\`*_{}[\]()#!|~]/g,
+    (c) => `\\${c}`,
+  )
+const title = (key: string) =>
+  key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (s) => s.toUpperCase())
+function highlights(value: Report) {
+  const d = fields(value)
+  const items: string[] = []
+  for (const key of [
+    'site',
+    'property',
+    'url',
+    'domain',
+    'project',
+    'startDate',
+    'endDate',
+    'eventName',
+    'countScope',
+    'confidence',
+    'nextStep',
+  ]) {
+    const v = d[key]
+    if ((typeof v === 'string' && v.trim()) || typeof v === 'number')
+      items.push(`${title(key)}: ${v}`)
+  }
+  if (typeof d.summary === 'string')
+    for (const line of d.summary.split(/\n+/)) if (line) items.push(line)
+  for (const key of ['summary', 'totals', 'trafficScope']) {
+    const v = d[key]
+    if (!record(v)) continue
+    const metrics = Object.entries(v)
+      .filter(
+        ([, x]) => x !== undefined && (x === null || typeof x !== 'object'),
+      )
+      .map(([k, x]) => `${title(k)}: ${text(x)}`)
+    if (metrics.length) items.push(`${title(key)} · ${metrics.join(' / ')}`)
+  }
+  return items
+}
+
+function preview(value: Report, markdown: boolean) {
+  const { key, items, columns } = mainTable(value)
+  if (key === 'findings' || !items.length) return ''
+  const sample = items.slice(0, 10)
+  const names = columns ?? [
+    ...new Set(sample.flatMap((row) => Object.keys(row))),
+  ]
+  const simple = names.filter((k) =>
+    sample.some(
+      (row) =>
+        row[k] !== undefined && (row[k] === null || typeof row[k] !== 'object'),
+    ),
+  )
+  const preferred = new Set(simple)
+  const selected = [...simple, ...names.filter((k) => !preferred.has(k))].slice(
+    0,
+    7,
+  )
+  if (!selected.length) return ''
+  const cell = (v: unknown) => {
+    const s = text(v)
+    return s.length > 160 ? `${s.slice(0, 157)}...` : s
+  }
+  const caption =
+    title(key) +
+    ' · ' +
+    sample.length +
+    ' of ' +
+    items.length +
+    ' rows. Selected fields only. See the JSON for full values.'
+  const matrix = sample.map((row) =>
+    selected.map((k) => (Object.hasOwn(row, k) ? cell(row[k]) : 'Unknown')),
+  )
+  if (markdown) {
+    const line = (cells: string[]) => `| ${cells.map(md).join(' | ')} |`
+    return [
+      '## Table preview',
+      md(caption),
+      [
+        line(selected),
+        line(selected.map(() => '---')),
+        ...matrix.map(line),
+      ].join('\n'),
+    ].join('\n\n')
+  }
+  return (
+    '<h2>Table preview</h2><div class="scroll" role="region" aria-label="Report table" tabindex="0"><table><caption>' +
+    html(caption) +
+    '</caption><thead><tr>' +
+    selected.map((k) => `<th scope="col">${html(k)}</th>`).join('') +
+    '</tr></thead><tbody>' +
+    matrix
+      .map(
+        (row) =>
+          '<tr>' + row.map((s) => `<td>${html(s)}</td>`).join('') + '</tr>',
+      )
+      .join('') +
+    '</tbody></table></div>'
+  )
+}
+
+export function renderReport(value: Report, format: ExportFormat = 'json') {
+  if (format === 'json') return encoded(value)
+  if (format === 'evidence-csv') return evidenceCsv(value)
+  if (format === 'csv') {
+    const rendered = ledgerCsv(value)
+    if (rendered !== undefined) return rendered
+    const { items, columns } = mainTable(value)
+    return toCsv(items, columns)
+  }
   const groups = [
     { label: 'Coverage limits', lines: coverageGaps(value.coverage) },
     { label: 'Method notes', lines: value.coverage.notes ?? [] },
+    { label: 'Report details', lines: highlights(value) },
   ].filter(({ lines }) => lines.length)
-  if (format === 'markdown')
-    return `# ${value.id}\n\nGenerated: ${value.generatedAt}\n\nCoverage: ${value.coverage.status}\n\n${groups.map(({ label, lines }) => `## ${label}\n\n${lines.map((r) => `- ${escapeHtml(r)}`).join('\n')}`).join('\n\n')}\n\n${'`'.repeat(6)}json\n${encoded(value).replace(/`/g, '\\u0060')}\n${'`'.repeat(6)}\n`
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${escapeHtml(value.id)} | GWG SEO</title><style>body{margin:3rem auto;padding:0 1rem;max-width:72rem;background:#f5f3ed;color:#1b1d19;font:17px/1.6 system-ui}h1{letter-spacing:-.04em}small,pre{font-family:monospace}pre{white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid;padding-top:1rem}li{margin:.7rem 0}a{color:#20753c}</style></head><body><small>GET WICKED GROWTH / SEO REPORT</small><h1>${escapeHtml(value.id)}</h1><p>${escapeHtml(value.generatedAt)} · Coverage: ${escapeHtml(value.coverage.status)}</p>${groups.map(({ label, lines }) => `<h2>${label}</h2><ul>${lines.map((r) => `<li>${escapeHtml(r)}</li>`).join('')}</ul>`).join('')}<h2>Observations</h2><ol>${value.findings.map((f) => `<li><strong>${escapeHtml(f.code)}</strong>: ${escapeHtml(f.observation)}<br><small>${escapeHtml(f.url)}</small><br>${escapeHtml(f.verify)}</li>`).join('')}</ol><h2>Acquired evidence</h2><pre>${escapeHtml(encoded(value.data))}</pre></body></html>`
+  if (format === 'markdown') {
+    const observations = value.findings.map(
+      (f) =>
+        '- **' +
+        md(f.severity) +
+        ' / ' +
+        md(f.code) +
+        '** ' +
+        md(f.observation) +
+        '  \n  ' +
+        md(f.url) +
+        '  \n  Verify: ' +
+        md(f.verify),
+    )
+    const fence = '`'.repeat(6)
+    return [
+      `# ${md(value.id)}`,
+      `Generated: ${md(value.generatedAt)}`,
+      `Coverage: ${md(value.coverage.status)}`,
+      ...groups.map(
+        ({ label, lines }) =>
+          `## ${label}\n\n${lines.map((r) => `- ${md(r)}`).join('\n')}`,
+      ),
+      observations.length
+        ? `## Observations\n\n${observations.join('\n')}`
+        : '',
+      preview(value, true),
+      '## Full report',
+      fence +
+        'json\n' +
+        encoded(value).replace(/`/g, '\\u0060') +
+        '\n' +
+        fence +
+        '\n',
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+  }
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${html(value.id)} | GWG SEO</title><style>body{margin:3rem auto;padding:0 1rem;max-width:72rem;background:#f5f3ed;color:#1b1d19;font:17px/1.6 system-ui;overflow-wrap:anywhere}h1{letter-spacing:-.04em}small,pre,caption{font-family:monospace}pre{white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid;padding-top:1rem}li{margin:.7rem 0}small,caption{color:#20753c}h2{border-top:1px solid;padding-top:1rem}.scroll{overflow:auto}table{border-collapse:collapse;font-size:.92em;width:100%}th,td,caption{text-align:left;vertical-align:top;padding:.5rem;border-bottom:1px solid #bbb}th,td{min-width:7rem}caption{caption-side:top;font-size:.85em}</style></head><body><small>GET WICKED GROWTH / SEO REPORT</small><h1>${html(value.id)}</h1><p>${html(value.generatedAt)} · Coverage: ${html(value.coverage.status)}</p>${groups.map(({ label, lines }) => `<h2>${label}</h2><ul>${lines.map((r) => `<li>${html(r)}</li>`).join('')}</ul>`).join('')}${value.findings.length ? `<h2>Observations</h2><ol>${value.findings.map((f) => `<li><strong>${html(f.severity)} / ${html(f.code)}</strong>: ${html(f.observation)}<br><small>${html(f.url)}</small><br>Verify: ${html(f.verify)}</li>`).join('')}</ol>` : ''}${preview(value, false)}<h2>Acquired evidence</h2><pre>${html(encoded(value.data))}</pre></body></html>`
 }

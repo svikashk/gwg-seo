@@ -114,6 +114,9 @@ try {
     'dist/cli.js',
     'dist/mcp.js',
     'docs/manual-answers.md',
+    'docs/mcp-evidence.md',
+    'docs/scheduled-evidence.md',
+    'docs/report-exports.md',
     'docs/captured-answers.json',
     'skills/gwg-seo/SKILL.md',
     'LICENSE',
@@ -130,6 +133,7 @@ try {
       type: 'module',
     }),
   )
+  const started = performance.now()
   await run(
     'npm',
     [
@@ -175,11 +179,59 @@ try {
   assert.equal(JSON.parse(exercise).capture.kind, 'fixture')
   const demo = exec(
     process.execPath,
-    [cli, 'reports', 'run', 'ai.prompt-run', '--params-stdin'],
+    [cli, 'reports', 'run', 'ai.prompt-run', '--params-stdin', '--save'],
     { cwd: consumer, env, timeout: 30000 },
   )
   demo.child.stdin.end(exercise)
-  const sample = JSON.parse((await demo).stdout).data
+  const demoOutput = await demo
+  const full = JSON.parse(demoOutput.stdout)
+  const sample = full.data
+  const startupMs = Math.ceil(performance.now() - started)
+  console.log(
+    'Local archive installation through first offline report in ' +
+      startupMs +
+      ' ms, including CLI checks. Cache and environment affect this time.',
+  )
+  assert.ok(startupMs < 300000)
+  const id = demoOutput.stderr.match(/Saved (snapshot-[a-z0-9-]+)/)?.[1]
+  assert.ok(id)
+  const show = async (...args) =>
+    (
+      await run(
+        process.execPath,
+        [cli, 'snapshots', 'show', id, ...args],
+        consumer,
+      )
+    ).stdout
+  const brief = JSON.parse(await show('--view', 'brief'))
+  assert.equal(brief.coverage.status, full.coverage.status)
+  assert.equal(brief.view, 'brief')
+  assert.match(
+    await show('--format', 'evidence-csv'),
+    /\/data\/samplingStats\/0\/brand\/citationRate,null,/,
+  )
+  assert.match(await show('--format', 'html'), /Acquired evidence/)
+  assert.match(await show('--format', 'markdown'), /## Full report/)
+  assert.deepEqual(JSON.parse(await show()), full)
+  const discovery = JSON.parse(
+    (
+      await run(
+        process.execPath,
+        [
+          cli,
+          'reports',
+          'list',
+          '--view',
+          'brief',
+          '--query',
+          'GA4 analytics.conversions',
+        ],
+        consumer,
+      )
+    ).stdout,
+  )
+  assert.equal(discovery.length, 1)
+  assert.equal(discovery[0].id, 'analytics.conversions')
   assert.equal(sample.samplingStats[0].brand.mentionRate, 0.5)
   assert.equal(sample.samplingStats[0].brand.citationRate, null)
   const config = JSON.parse(
@@ -205,7 +257,7 @@ try {
   )
   await writeFile(
     join(consumer, 'consumer.ts'),
-    "import { runReport, type Report } from '@getwickedgrowth/seo'; import { createMcpServer } from '@getwickedgrowth/seo/mcp'; const result: Promise<Report> = runReport('page.audit', {url:'https://example.com/'}); void result; void createMcpServer;\n",
+    "import { runReport, type Report, type ExportFormat, renderReport, briefReport, discoverReports } from '@getwickedgrowth/seo'; import { createMcpServer } from '@getwickedgrowth/seo/mcp'; const result: Promise<Report> = runReport('page.audit', {url:'https://example.com/'}); const format: ExportFormat = 'evidence-csv'; result.then(r => [renderReport(r,format),briefReport(r),discoverReports({query:'audit'})]); void createMcpServer;\n",
   )
   await run(
     process.execPath,
@@ -236,6 +288,24 @@ try {
   try {
     await client.connect(transport)
     assert.equal((await client.listTools()).tools.length, 3)
+    const reply = await client.callTool({
+      name: 'seo_reports',
+      arguments: { view: 'brief', query: 'GA4 analytics.conversions' },
+    })
+    assert.deepEqual(JSON.parse(reply.content[0].text), discovery)
+    const compact = await client.callTool({
+      name: 'seo_run',
+      arguments: {
+        id: 'ai.prompt-run',
+        view: 'brief',
+        params: JSON.parse(exercise),
+      },
+    })
+    assert.ok(!compact.isError)
+    const result = JSON.parse(compact.content[0].text)
+    assert.equal(result.view, 'brief')
+    assert.equal(result.id, full.id)
+    assert.equal(result.coverage.status, full.coverage.status)
   } finally {
     await client.close()
   }

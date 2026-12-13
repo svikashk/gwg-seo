@@ -1,5 +1,10 @@
 import { CrawlSession, parseSitemap } from '../crawl.js'
-import { googleSites, inspectUrl, type UrlInspection } from '../google.js'
+import {
+  googleErrorStatus,
+  googleSites,
+  inspectUrl,
+  type UrlInspection,
+} from '../google.js'
 import { type Finding, failure, GwgError, report, webUrl } from '../model.js'
 import type { RunContext } from './shared.js'
 import { recordIds, saveRecord, storeOf } from './technical-crawl.js'
@@ -47,7 +52,7 @@ async function targets(input: IndexInput, ctx: RunContext, reasons: string[]) {
 }
 
 export async function inspectAll(input: IndexInput, ctx: RunContext) {
-  const reasons = [QUOTA]
+  const reasons: string[] = []
   const { urls, fromSitemap } = await targets(input, ctx, reasons)
   const results: (UrlInspection & { inSitemap: boolean })[] = [],
     failures: { url: string; code: string; message: string }[] = []
@@ -60,17 +65,37 @@ export async function inspectAll(input: IndexInput, ctx: RunContext) {
     } catch (error) {
       const f = failure(error)
       failures.push({ url, ...f })
-      if (f.code === 'GOOGLE_AUTH') break
+      const status = googleErrorStatus(error)
+      if (
+        f.code === 'GOOGLE_AUTH' ||
+        status === 401 ||
+        status === 403 ||
+        status === 429 ||
+        (status !== undefined && status >= 500)
+      ) {
+        if (results.length + failures.length < urls.length)
+          reasons.push(
+            'Inspection stopped after an access, quota or provider failure. Remaining URLs were not checked.',
+          )
+        break
+      }
     }
   }
   if (failures.length)
     reasons.push('Some URLs could not be inspected; see failures.')
-  return { results, failures, reasons }
+  const usable = results.filter((r) =>
+    ['PASS', 'NEUTRAL', 'FAIL'].includes(r.verdict),
+  )
+  if (usable.length < results.length)
+    reasons.push(
+      'Some URLs have no usable index verdict. Check the inspection response and retry before inferring a change.',
+    )
+  return { results, usable, failures, reasons }
 }
 
 export async function indexInspect(input: IndexInput, ctx: RunContext) {
-  const { results, failures, reasons } = await inspectAll(input, ctx)
-  const findings: Finding[] = results
+  const { results, usable, failures, reasons } = await inspectAll(input, ctx)
+  const findings: Finding[] = usable
     .filter((r) => r.verdict !== 'PASS')
     .map((r) => ({
       code: 'not-indexed',
@@ -82,11 +107,12 @@ export async function indexInspect(input: IndexInput, ctx: RunContext) {
     }))
   const result = report(
     'index.inspect',
-    { site: input.site, results, failures },
+    { site: input.site, results, usable: usable.length, failures },
     reasons,
     findings,
+    [QUOTA],
   )
-  if (!results.length) result.coverage.status = 'unavailable'
+  if (!usable.length) result.coverage.status = 'unavailable'
   return result
 }
 
@@ -178,10 +204,10 @@ const BUCKETS: {
 ]
 
 export async function coveragePlan(input: IndexInput, ctx: RunContext) {
-  const { results, failures, reasons } = await inspectAll(input, ctx)
+  const { results, usable, failures, reasons } = await inspectAll(input, ctx)
   const buckets = new Map<string, string[]>()
   const findings: Finding[] = []
-  for (const r of results) {
+  for (const r of usable) {
     const b = BUCKETS.find((x) => x.test(r)) ?? {
       id: 'other',
       action: 'Inspect manually in Search Console.',
@@ -209,11 +235,18 @@ export async function coveragePlan(input: IndexInput, ctx: RunContext) {
     }))
   const result = report(
     'index.action-plan',
-    { site: input.site, inspected: results.length, plan, failures },
+    {
+      site: input.site,
+      inspected: results.length,
+      usable: usable.length,
+      plan,
+      failures,
+    },
     reasons,
     findings,
+    [QUOTA],
   )
-  if (!results.length) result.coverage.status = 'unavailable'
+  if (!usable.length) result.coverage.status = 'unavailable'
   return result
 }
 
@@ -227,7 +260,7 @@ type IndexRecord = {
   >[]
 }
 export async function indexWatch(input: IndexInput, ctx: RunContext) {
-  const { results, failures, reasons } = await inspectAll(input, ctx)
+  const { results, usable, failures, reasons } = await inspectAll(input, ctx)
   const store = storeOf(ctx)
   const previousId = (await recordIds(ctx, 'index', input.site))[0]
   const previous = previousId
@@ -237,7 +270,7 @@ export async function indexWatch(input: IndexInput, ctx: RunContext) {
     kind: 'gwg-index',
     site: input.site,
     generatedAt: new Date().toISOString(),
-    results: results
+    results: usable
       .map((r) => ({
         url: r.url,
         verdict: r.verdict,
@@ -254,17 +287,39 @@ export async function indexWatch(input: IndexInput, ctx: RunContext) {
     before: string
     after: string
   }[] = []
+  const stale = new Set<string>()
   if (previous?.kind === 'gwg-index') {
-    const old = new Map(previous.results.map((r) => [r.url, r]))
+    const old = new Map(
+      previous.results
+        .filter((r) => ['PASS', 'NEUTRAL', 'FAIL'].includes(r.verdict))
+        .map((r) => [r.url, r]),
+    )
+    if (
+      usable.some((r) => !old.has(r.url)) ||
+      [...old.keys()].some((url) => !usable.some((r) => r.url === url))
+    )
+      reasons.push(
+        'Only URLs with usable verdicts in both samples can be compared. Review missing URLs separately.',
+      )
     for (const r of record.results) {
       const o = old.get(r.url)
       if (!o) continue
+      if (
+        o.lastCrawlTime &&
+        !(Date.parse(r.lastCrawlTime) >= Date.parse(o.lastCrawlTime))
+      ) {
+        stale.add(r.url)
+        reasons.push(
+          'An inspection lacks a crawl date or predates the previous crawl. No change was inferred for that URL.',
+        )
+        continue
+      }
       for (const field of [
         'verdict',
         'coverageState',
         'googleCanonical',
       ] as const)
-        if (o[field] !== r[field]) {
+        if (o[field] && r[field] && o[field] !== r[field]) {
           changes.push({ url: r.url, field, before: o[field], after: r[field] })
           if (field === 'verdict' && o.verdict === 'PASS')
             findings.push({
@@ -281,7 +336,8 @@ export async function indexWatch(input: IndexInput, ctx: RunContext) {
     reasons.push(
       'No previous index snapshot for this property; this run is the baseline.',
     )
-  const id = results.length
+  record.results = record.results.filter((r) => !stale.has(r.url))
+  const id = record.results.length
     ? await saveRecord(ctx, 'index', input.site, record)
     : null
   const result = report(
@@ -291,14 +347,16 @@ export async function indexWatch(input: IndexInput, ctx: RunContext) {
       savedAs: id,
       previous: previousId ?? null,
       inspected: results.length,
+      usable: record.results.length,
       changes,
       results: record.results,
       failures,
     },
     reasons,
     findings,
+    [QUOTA],
   )
-  if (!results.length) result.coverage.status = 'unavailable'
+  if (!record.results.length) result.coverage.status = 'unavailable'
   return result
 }
 

@@ -14,7 +14,12 @@ function mock(t, body = () => '') {
       url: redirected ? `${base}/else/` : url,
       status: path === '/gone/' ? 404 : path === '/denied/' ? 429 : 200,
       headers: {
-        'content-type': path === '/file/' ? 'application/pdf' : 'text/html',
+        'content-type':
+          path === '/robots.txt'
+            ? 'text/plain'
+            : path === '/file/'
+              ? 'application/pdf'
+              : 'text/html',
       },
       body: path === '/robots.txt' ? 'User-agent: *\nAllow: /' : body(path),
       bytes: 0,

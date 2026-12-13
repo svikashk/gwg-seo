@@ -80,8 +80,16 @@ export async function importSearchCsv(
       const number = (name: string) => {
         const raw = String(record[name]).trim(),
           percent = raw.endsWith('%')
-        const n = Number(raw.replace(/,/g, '').replace(/%$/, ''))
-        if (!raw || !Number.isFinite(n) || n < 0 || (percent && name !== 'ctr'))
+        const numberText = percent ? raw.slice(0, -1).trimEnd() : raw
+        const n = Number(numberText.replaceAll(',', ''))
+        if (
+          !/^(?:(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?|\.[0-9]+)$/.test(
+            numberText,
+          ) ||
+          !Number.isFinite(n) ||
+          (percent && name !== 'ctr') ||
+          (['clicks', 'impressions'].includes(name) && !Number.isSafeInteger(n))
+        )
           throw new GwgError(
             'CSV_NUMBER',
             `Invalid ${name} value near row ${rows.length + 2}.`,
@@ -95,10 +103,10 @@ export async function importSearchCsv(
         ctr: number('ctr'),
         position: number('position'),
       }
-      if (row.ctr > 1 || row.keys.some((k) => k.length > 4096))
+      if (row.ctr > 1 || row.keys.some((k) => k.length > 4096 || !k.trim()))
         throw new GwgError(
           'CSV_ROW',
-          'CTR must be a fraction or percent, and dimension values must be under 4096 characters.',
+          'CTR must be a fraction or percent, and each dimension needs a nonblank value up to 4096 characters.',
         )
       rows.push(row)
     }
@@ -111,12 +119,19 @@ export async function importSearchCsv(
   } finally {
     parser.destroy()
   }
-  const reasons = [
+  const notes = [
     'Imported data was not verified against Google. Property and dates were supplied by the caller.',
     'Search Console exports can exclude anonymized queries and other rows.',
   ]
+  const reasons = [
+    'The source, dates and completeness of this local export are unverified.',
+  ]
+  if (!rows.length)
+    reasons.push(
+      'No data rows were found. Export a populated Search Console table with its column headers.',
+    )
   if (capped) reasons.push('Import row limit reached.')
-  return report(
+  const result = report(
     'search.import',
     {
       site: options.site,
@@ -130,5 +145,9 @@ export async function importSearchCsv(
       },
     },
     reasons,
+    [],
+    notes,
   )
+  if (!rows.length) result.coverage.status = 'unavailable'
+  return result
 }

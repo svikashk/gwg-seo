@@ -193,3 +193,52 @@ test('orphan review needs every sitemap address and a complete link graph, even 
     assert.equal(r.data.sitemaps.length, 50)
   }
 })
+
+test('a successful HTML error page, corrupted policy or invalid robots file cannot imply permission', async (t) => {
+  let body = '',
+    type = 'text/plain',
+    pages = 0
+  const server = createServer((req, res) => {
+    if (req.url === '/robots.txt') {
+      res.setHeader('content-type', type)
+      return res.end(body)
+    }
+    pages++
+    res.setHeader('content-type', 'text/html')
+    res.end('<h1>Public</h1>')
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const url = 'http://127.0.0.1:' + server.address().port
+  const ctx = { network: { allowPrivate: true } }
+  for (const [content, mime] of [
+    ['<html>Login</html>', 'text/html'],
+    ['<html>Login</html>', 'text/plain'],
+    ['No service', 'text/plain'],
+    ['User-agent: *\nDisallow: /\ufffd', 'text/plain'],
+    ['User-agent: *\nAllow: /' + 'x'.repeat(2050), 'text/plain'],
+    ['{}', 'application/json'],
+  ]) {
+    body = content
+    type = mime
+    for (const id of ['site.robots', 'site.bot-access', 'page.audit']) {
+      await assert.rejects(runReport(id, { url }, ctx), {
+        code: 'ROBOTS_UNAVAILABLE',
+      })
+    }
+  }
+  assert.equal(pages, 0)
+  type = 'text/plain'
+  for (const s of ['', '# Empty', 'Sitemap: https://example.com/sitemap.xml']) {
+    body = s
+    assert.equal(
+      (await runReport('site.robots', { url }, ctx)).data.allowed,
+      true,
+    )
+  }
+  body = 'User-agent: *\r\nDisallow: /'
+  assert.equal(
+    (await runReport('site.robots', { url }, ctx)).data.allowed,
+    false,
+  )
+})

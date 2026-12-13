@@ -3,6 +3,7 @@ import {
   CrawlSession,
   crawlCore,
   incompleteResponse,
+  robotsBody,
   robotsUnavailable,
 } from '../crawl.js'
 import type { Page } from '../html.js'
@@ -104,7 +105,7 @@ export async function crawlerRules(
   )
   const reasons: string[] = []
   let body = ''
-  if (response.status === 200) body = response.body
+  if (response.status === 200) body = robotsBody(response)
   else if (robotsUnavailable(response.status))
     reasons.push(
       'No robots.txt rules were available (HTTP ' +

@@ -60,8 +60,14 @@ export { Network, resolvePublic } from './network.js'
 export { PRICE_TABLE, PRICES_CHECKED } from './providers/cost.js'
 export { geminiAnswer } from './providers/llm.js'
 export type { ReportId, RunContext } from './registry.js'
-export { describeReport, listReports, runReport } from './registry.js'
-export { renderReport } from './render.js'
+export {
+  describeReport,
+  discoverReports,
+  listReports,
+  runReport,
+} from './registry.js'
+export { type ExportFormat, renderReport } from './render.js'
+export { briefReport } from './report-brief.js'
 export type { BingCitationsOptions } from './reports/aeo-bing-analysis.js'
 export { analyzeBingCitations } from './reports/aeo-bing-analysis.js'
 export { AI_SOURCES, assistant } from './reports/ai-sources.js'

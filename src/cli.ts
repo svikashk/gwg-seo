@@ -1,6 +1,16 @@
 #!/usr/bin/env node
-import { appendFile, open, readFile, realpath, stat } from 'node:fs/promises'
+import {
+  access,
+  appendFile,
+  constants,
+  lstat,
+  open,
+  readFile,
+  realpath,
+  stat,
+} from 'node:fs/promises'
 import { homedir } from 'node:os'
+import { dirname } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { configureCheckpoints } from './checkpoint-setup.js'
@@ -11,8 +21,14 @@ import { installSkill, mcpConfig, packageVersion } from './install.js'
 import { serveMcp } from './mcp.js'
 import { encoded, failure, GwgError, type Report } from './model.js'
 import { today } from './priority-setup.js'
-import { describeReport, listReports, runReport } from './registry.js'
-import { renderReport } from './render.js'
+import {
+  describeReport,
+  discoverReports,
+  listReports,
+  runReport,
+} from './registry.js'
+import { type ExportFormat, renderReport } from './render.js'
+import { briefReport } from './report-brief.js'
 import {
   checkRegression,
   editContent,
@@ -28,7 +44,7 @@ const help = `GWG SEO: local website audits and search reports
   gwg-seo start                         Interactive page audit
   gwg-seo audit <url>                   Inspect one page
   gwg-seo crawl <url>                   Crawl same-origin pages
-  gwg-seo reports list                  Discover implemented reports
+  gwg-seo reports list [--query <terms>] [--view brief]   Find reports locally
   gwg-seo reports describe <id>         Read an input schema
   gwg-seo reports run <id> --params '{}' Run a report
   gwg-seo project add <name> --url <url> Save a local project
@@ -58,7 +74,9 @@ Report options:
   --start-date YYYY-MM-DD  --end-date YYYY-MM-DD
   --max-pages <1..500>  --max-depth <0..10>  --max-rows <1..10000>
   --max-urls <1..10000>  --dimensions query,page
-  --format json|html|markdown|csv  --output <new-file>  --save
+  --format json|html|markdown|csv|evidence-csv  --output <new-file>  --save
+  --view brief  Compact JSON only. A saved snapshot keeps the full report.
+  csv exports one table. evidence-csv keeps coverage and typed values with paths.
   --allow-private  Explicitly permit private/local network addresses
   --allow-files    (mcp serve) let MCP clients run reports that read local files
 
@@ -94,6 +112,8 @@ async function main() {
       'max-urls': { type: 'string' },
       dimensions: { type: 'string' },
       format: { type: 'string' },
+      view: { type: 'string' },
+      query: { type: 'string' },
       output: { type: 'string' },
       save: { type: 'boolean' },
       'allow-private': { type: 'boolean' },
@@ -130,8 +150,68 @@ async function main() {
       )
   }
   const format = flags.format ?? 'json'
-  if (!['json', 'html', 'markdown', 'csv'].includes(format))
-    throw new GwgError('FORMAT', 'Use json, html, markdown, or csv.')
+  if (!['json', 'html', 'markdown', 'csv', 'evidence-csv'].includes(format))
+    throw new GwgError(
+      'FORMAT',
+      'Use json, html, markdown, csv or evidence-csv.',
+    )
+  const reportCommand =
+    ['audit', 'crawl', 'start', 'import'].includes(command ?? '') ||
+    (command === 'project' && action === 'today') ||
+    (command === 'reports' && action === 'run') ||
+    (command === 'snapshots' && action === 'show')
+  const listing = command === 'reports' && action === 'list'
+  if (flags.query !== undefined && !listing)
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Use --query only with reports list. Provide report parameters via --params.',
+    )
+  if (
+    flags.view !== undefined &&
+    (!['brief', 'full'].includes(flags.view) ||
+      (!reportCommand && !listing) ||
+      format !== 'json')
+  )
+    throw new GwgError(
+      'VIEW',
+      'Use --view brief or full with reports list or a JSON report such as reports run or snapshots show.',
+    )
+  if (format === 'evidence-csv' && !reportCommand)
+    throw new GwgError(
+      'FORMAT',
+      'Use evidence-csv with a report or snapshots show.',
+    )
+  // Fail before running a paid or stateful report for an unusable path.
+  // The write still uses exclusive creation to handle a race after preflight.
+  if (reportCommand && flags.output !== undefined) {
+    if (!flags.output)
+      throw new GwgError('OUTPUT_PATH', 'Provide a new filename for --output.')
+    const exists = await lstat(flags.output).then(
+      () => true,
+      (e: NodeJS.ErrnoException) => {
+        if (e.code === 'ENOENT') return false
+        throw new GwgError(
+          'OUTPUT_PATH',
+          'Cannot inspect the output path. Choose a new file in a writable directory.',
+        )
+      },
+    )
+    if (exists)
+      throw new GwgError(
+        'OUTPUT_EXISTS',
+        'Output already exists. Choose a new filename. The report did not run.',
+      )
+    try {
+      const dir = dirname(flags.output)
+      if (!(await stat(dir)).isDirectory()) throw new Error()
+      await access(dir, constants.W_OK | constants.X_OK)
+    } catch {
+      throw new GwgError(
+        'OUTPUT_PATH',
+        'Choose an existing writable directory. The report did not run.',
+      )
+    }
+  }
   async function emit(value: unknown, isReport = false) {
     let text: string
     if (isReport) {
@@ -140,14 +220,32 @@ async function main() {
         const id = await store.save(r)
         process.stderr.write(`Saved ${id}\n`)
       }
-      text = renderReport(r, format as 'json' | 'html' | 'markdown' | 'csv')
+      text =
+        flags.view === 'brief'
+          ? JSON.stringify(briefReport(r))
+          : renderReport(r, format as ExportFormat)
+      if (
+        format === 'csv' &&
+        (r.coverage.status !== 'complete' || r.coverage.reasons.length)
+      ) {
+        process.stderr.write(
+          `Coverage: ${r.coverage.status}. This table omits coverage details. For limits and methods use --format evidence-csv or JSON.\n`,
+        )
+      }
     } else text = encoded(value)
     if (flags.output) {
-      const file = await open(flags.output, 'wx', 0o600)
       try {
-        await file.writeFile(`${text}\n`)
-      } finally {
-        await file.close()
+        const file = await open(flags.output, 'wx', 0o600)
+        try {
+          await file.writeFile(`${text}\n`)
+        } finally {
+          await file.close()
+        }
+      } catch {
+        throw new GwgError(
+          'OUTPUT_WRITE',
+          'Could not write a complete new file. Check the directory, free space and saved snapshots before repeating any operation.',
+        )
       }
       process.stderr.write(`Wrote ${flags.output}\n`)
     } else process.stdout.write(`${text}\n`)
@@ -265,7 +363,12 @@ async function main() {
   if (command === 'reports') {
     if (action === 'list') {
       exact(2)
-      await emit(listReports())
+      await emit(
+        discoverReports({
+          query: flags.query,
+          view: flags.view === 'brief' ? 'brief' : 'full',
+        }),
+      )
       return
     }
     if (action === 'describe') {

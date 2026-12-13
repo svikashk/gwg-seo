@@ -1,0 +1,195 @@
+import { coverageGaps, type Finding, type Report } from './model.js'
+import { pathOnly } from './reports/conversions.js'
+
+// Use a positive list. Never copy arbitrary provider payloads, answer bodies,
+// project profiles or input arguments just to fill the remaining space.
+const fields = `
+  dryRun estimateOnly pricesChecked estimatedUsdMax estimatedAhrefsUnitsMax
+  estimatedCost cost costUsd providerCostUsd usage skippedCalls submission
+  saved webhook savedAs savedSnapshot snapshot freshSnapshot previousSnapshot savedBaseline
+  project site url start startDate endDate window previousWindow scope mode
+  domain host origin siteUrl pageUrl target available limitation
+  provider searchType dimensions eventName countScope rowCountKnown returnedRows
+  totalRows observed remembered summaryOnly truncated thresholded sampled groupedOther
+  basis currency attribution qualifiedStage confidence sample limits
+  status score points allowed actionable counts evidenceCoverage previousCoverage
+  oldCount newCount samples samplingStats providers models trafficScope
+  contactsRead contactsAnalyzed evidence totals conversionGoal commercial today next
+  summary triggerCheck nextCheck nextStep interpretation criteria requests attempted
+  discovered remaining bytes total count clicks impressions ctr position wordCount
+  months conversion highestPositiveContribution notes
+  protocol authorized port registeredAt ageDays httpStatus asOf formFactor
+  robotsStatus userAgent sitemapUrls sitemapUrlsLinked linksComplete sitemapComplete
+  crawlId nodes edges pagesCrawled parsed verified inspected usable keyVerified urlCount
+  requested measured unknown found top3 meanRankWhenFound dimensionHeaders metricHeaders
+  unverified unknownPermissions beforeId afterId current previous
+`
+  .trim()
+  .split(/\s+/)
+const tables = `
+  calls pairs events byChannel rows actions results pages issues checks runs byAssistant
+  landingPages byLandingPage byConversionPage topFixes failures
+  crawlers templates traces topPages domains anchors keywords groups linkChecks
+  suggestions periods metrics crawls icons cells plan changes broken entries
+`
+  .trim()
+  .split(/\s+/)
+
+const size = (item: unknown) => Buffer.byteLength(JSON.stringify(item, null, 2))
+
+// Preserve complete observations or omit them. Clipping prose can drop
+// qualifications, and truncating a number or URL can change its meaning.
+function clean<T>(value: T) {
+  let redacted = false
+  const safe = JSON.stringify(value, (key, v) => {
+    if (
+      /^(?:password|secret|webhookUrl|authorization|(?:access|refresh)[_-]?token|token|email|phone|api[_-]?key)$/i.test(
+        key,
+      )
+    ) {
+      redacted = true
+      return '[redacted]'
+    }
+    if (typeof v !== 'string') return v
+    const text = v
+      .replace(/https?:\/\/[^\s<>"']+/gi, (url: string) => {
+        try {
+          const u = new URL(url)
+          const path = pathOnly(u.pathname)
+          if (!path.startsWith('/') || u.username || u.password)
+            return '[redacted]'
+          return u.search || u.hash ? u.origin + path : url
+        } catch {
+          return '[redacted]'
+        }
+      })
+      .replace(/\b[^\s<>@]+@[^\s<>@]+/g, '[redacted]')
+      .replace(
+        /\b(?:bearer\s+|(?:token|secret|password|api[_-]?key)\s*=\s*)[^\s]+/gi,
+        '[redacted]',
+      )
+    const result = text.startsWith('/') ? pathOnly(text) : text
+    if (v !== result) redacted = true
+    return result
+  })
+  return { value: JSON.parse(safe) as T, redacted }
+}
+
+/** A presentation of a report, never a substitute for the original snapshot.
+ * References are JSON Pointers into the original, before any redaction. */
+export function briefReport(report: Report) {
+  const gaps = coverageGaps(report.coverage)
+  const notes = report.coverage.notes ?? []
+  const data =
+    report.data &&
+    typeof report.data === 'object' &&
+    !Array.isArray(report.data)
+      ? (report.data as Record<string, unknown>)
+      : { value: report.data }
+  const values = Object.values(data).filter((v) => v !== undefined)
+  const omitted = {
+    gaps: gaps.length,
+    notes: notes.length,
+    findings: report.findings.length,
+    dataFields: values.length,
+    rows: values.filter(Array.isArray).reduce((sum, v) => sum + v.length, 0),
+  }
+  const brief = {
+    view: 'brief' as const,
+    reportSchemaVersion: report.schemaVersion,
+    id: report.id,
+    generatedAt: report.generatedAt,
+    coverage: {
+      status: report.coverage.status,
+      gaps: [] as string[],
+      notes: [] as string[],
+    },
+    findings: [] as (Finding & { ref: string })[],
+    evidence: [] as { ref: string; value: unknown }[],
+    omitted,
+    redacted: false,
+    recovery:
+      'Coverage describes the source. Inspect the full report for omitted or redacted details. Check saved results first. Repeating a run can incur charges or repeat changes.',
+  }
+  const append = <T>(list: T[], item: T, max: number) => {
+    if (size(item) > max) return false
+    const safe = clean(item)
+    list.push(safe.value)
+    if (size(brief) > 12000) {
+      list.pop()
+      return false
+    }
+    if (safe.redacted) brief.redacted = true
+    return true
+  }
+  for (const [kind, messages] of [
+    ['gaps', gaps],
+    ['notes', notes],
+  ] as const) {
+    for (const message of messages.slice(0, 4))
+      if (append(brief.coverage[kind], message, 500)) omitted[kind]--
+  }
+  for (const [i, finding] of report.findings.slice(0, 3).entries()) {
+    const { code, url, severity, observation, verify } = finding
+    const hide = code.startsWith('indexnow-key-')
+    if (
+      append(
+        brief.findings,
+        {
+          code,
+          url: hide ? '[redacted]' : url,
+          severity,
+          observation,
+          verify,
+          ref: `/findings/${i}`,
+        },
+        900,
+      )
+    ) {
+      if (hide) brief.redacted = true
+      omitted.findings--
+    }
+  }
+  for (const key of fields) {
+    if (!Object.hasOwn(data, key)) continue
+    const value = data[key]
+    if (value === undefined) continue
+    const ref = `/data/${key}`
+    const decision = key === 'today' || key === 'next'
+    if (append(brief.evidence, { ref, value }, decision ? 2600 : 1300)) {
+      omitted.dataFields--
+      if (Array.isArray(value)) omitted.rows -= value.length
+    } else if (decision && value && typeof value === 'object') {
+      // When the full decision cannot fit, only show intact fields. The
+      // parent still counts as omitted, and its original confidence is kept.
+      for (const field of ['confidence', 'code', 'change', 'verification']) {
+        const v = (value as Record<string, unknown>)[field]
+        if (v !== undefined)
+          append(brief.evidence, { ref: `${ref}/${field}`, value: v }, 500)
+      }
+    }
+  }
+  let samples = 0
+  for (const key of tables) {
+    const table = data[key]
+    if (!Array.isArray(table) || samples >= 6) continue
+    if (
+      !table.length &&
+      append(brief.evidence, { ref: `/data/${key}`, value: [] }, 100)
+    )
+      omitted.dataFields--
+    let shown = 0
+    for (const [i, row] of table.slice(0, 2).entries()) {
+      if (samples >= 6) break
+      if (
+        append(brief.evidence, { ref: `/data/${key}/${i}`, value: row }, 1250)
+      ) {
+        samples++
+        shown++
+        omitted.rows--
+      }
+    }
+    if (shown && shown === table.length) omitted.dataFields--
+  }
+  return brief
+}

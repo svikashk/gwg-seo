@@ -83,6 +83,30 @@ export function listReports() {
     description: d.description,
   }))
 }
+
+/** Search catalog metadata locally without contacting a provider. */
+export function discoverReports(
+  options: { query?: string; view?: 'brief' | 'full' } = {},
+) {
+  const query = options.query?.trim() ?? ''
+  if (query.length > 160)
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Keep the catalog query within 160 characters.',
+    )
+  const terms = query.toLowerCase().split(/\s+/)
+  const matches = listReports().filter(
+    ({ id, category, requires, description }) => {
+      const words = [id, category, ...requires, description]
+        .join(' ')
+        .toLowerCase()
+      return terms.every((term) => words.includes(term))
+    },
+  )
+  return options.view === 'brief'
+    ? matches.map(({ id, category, requires }) => ({ id, category, requires }))
+    : matches
+}
 export function describeReport(id: string) {
   const d = lookup(id)
   return {

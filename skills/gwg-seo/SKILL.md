@@ -138,6 +138,18 @@ is not proof of a fix if acquisition coverage changed. Use `--format html` with
 `--output <new-file>` for a standalone report the user can share.
 
 
+## Keep a review small
+
+Filter local discovery with `gwg-seo reports list --query "GA4 analytics.conversions" --view brief`
+or pass query and view to `seo_reports`. Use `seo_describe` for the schema.
+Ask before any provider read. Set `view: "brief"` alongside `id` and `params`
+in local `seo_run`. Inspect omissions, redactions and coverage before relying
+on the first finding. A reference identifies its location in the full report.
+When a snapshot exists, read that first. Use `--format evidence-csv` for
+typed values and limits. Verify the destination and contents before sharing.
+For scheduled steps, check source statuses and missing evidence before
+counting alerts. A changed audit sample makes a release gate inconclusive.
+
 ## Sample AI answers
 
 Offer the local text exercise first when keys or spending approval are unavailable.

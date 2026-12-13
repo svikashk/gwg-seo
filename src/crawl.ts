@@ -8,7 +8,7 @@ const robotsParser: typeof import('robots-parser').default = createRequire(
 import { SaxesParser } from 'saxes'
 import { inspectHtml, type Page } from './html.js'
 import { failure, GwgError, integer, report, webUrl } from './model.js'
-import { Network, type NetworkOptions } from './network.js'
+import { Network, type NetworkOptions, type ResponseData } from './network.js'
 
 export type CrawlOptions = NetworkOptions & {
   url: string
@@ -26,6 +26,38 @@ export function robotsUnavailable(status: number) {
   return status >= 400 && status < 500 && ![408, 425, 429].includes(status)
 }
 
+/** Reject successful error pages before an empty parsed policy can be
+ * mistaken for evidence of permission. Empty and comment-only files are valid. */
+export function robotsBody(response: ResponseData) {
+  const body = response.body
+  const type = response.headers['content-type'] ?? ''
+  const directives = body
+    .split(/\r\n?|\n/)
+    .map((line) => line.replace(/#.*$/, '').trim())
+    .filter(Boolean)
+  if (directives.some((line) => line.length > 2048))
+    throw new GwgError(
+      'ROBOTS_UNAVAILABLE',
+      'A robots.txt directive exceeded 2,048 characters. Review the original policy before retrying.',
+    )
+  if (
+    /^(?:text\/html|application\/(?:xhtml\+xml|json))/i.test(type) ||
+    /<\s*(?:!doctype|html|body|head)\b/i.test(
+      body.slice(0, 1024).replace(/#.*$/gm, ''),
+    ) ||
+    body.includes(String.fromCharCode(0)) ||
+    body.includes('\uFFFD') ||
+    (directives.length &&
+      !directives.some((line) =>
+        /^(?:user-agent|sitemap)\s*:\s*\S+/i.test(line),
+      ))
+  )
+    throw new GwgError(
+      'ROBOTS_UNAVAILABLE',
+      'The robots.txt response did not contain a usable policy. Check the content type, encoding and body before retrying.',
+    )
+  return body
+}
 export class CrawlSession {
   readonly policyNotes = new Set<string>()
   readonly network: Network
@@ -58,7 +90,7 @@ export class CrawlSession {
             'ROBOTS_UNAVAILABLE',
             `Robots policy returned HTTP ${response.status}; crawling paused for this origin.`,
           )
-        return robotsParser(endpoint, response.body)
+        return robotsParser(endpoint, robotsBody(response))
       })()
       this.policies.set(origin, pending)
     }

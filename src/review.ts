@@ -4,40 +4,47 @@ import { open, realpath, rename, unlink } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
 import { GwgError, type Report } from './model.js'
 import type { Issue } from './reports/outcomes-analysis.js'
+import { type AuditData, targetScope } from './sample.js'
 import { compareReports, type LocalStore } from './store.js'
 
 /** Compare error identities separately from verbose observations that vary between samples. */
 export function checkRegression(before: Report, after: Report, strict = false) {
   const comparison = compareReports(before, after)
-  const scope = (r: Report) => {
-    const d = r.data as Record<string, unknown>
-    return (
-      d.start ??
-      d.url ??
-      d.site ??
-      d.property ??
-      d.project ??
-      d.host ??
-      d.domain
-    )
-  }
-  if (!scope(before) || scope(before) !== scope(after))
+  if (!targetScope(before))
     throw new GwgError(
       'SCOPE_MISMATCH',
       'Use two snapshots for the same explicit target.',
     )
   const key = (f: Report['findings'][number]) => JSON.stringify([f.code, f.url])
-  const seen = new Set(
-    before.findings.filter((f) => f.severity === 'error').map(key),
-  )
-  const newErrors = after.findings.filter(
-    (f) => f.severity === 'error' && !seen.has(key(f)),
-  )
-  const uncertain = [before, after].some(
-    (r) =>
-      r.coverage.status === 'unavailable' ||
-      (strict && r.coverage.status !== 'complete'),
-  )
+  // Scored audit findings are grouped at the start URL. Keep the actual
+  // affected URLs when the rubric provides them, even if the grade is unchanged.
+  const errors = (r: Report) => {
+    const checks =
+      r.id === 'site.seo-audit' ? (r.data as AuditData).checks : undefined
+    const targets = new Map(
+      (Array.isArray(checks) ? checks : [])
+        .filter((c) => c?.id && Array.isArray(c.affectedUrls))
+        .map((c) => ['audit-' + c.id, c.affectedUrls]),
+    )
+    return r.findings
+      .filter((f) => f.severity === 'error')
+      .flatMap((f) => {
+        const urls = targets.get(f.code)
+        return urls?.length
+          ? [...new Set(urls)].map((url) => ({ ...f, url }))
+          : [f]
+      })
+  }
+  const seen = new Set(errors(before).map(key))
+  const newErrors = errors(after).filter((f) => !seen.has(key(f)))
+  const uncertain =
+    comparison.sample.status === 'changed' ||
+    comparison.sample.status === 'unknown' ||
+    [before, after].some(
+      (r) =>
+        !['complete', 'partial'].includes(r.coverage.status) ||
+        (strict && r.coverage.status !== 'complete'),
+    )
   const state = uncertain
     ? 'inconclusive'
     : newErrors.length
@@ -47,8 +54,11 @@ export function checkRegression(before: Report, after: Report, strict = false) {
     state,
     newErrors,
     coverage: comparison.coverage,
+    sample: comparison.sample,
     exitCode: uncertain ? 3 : newErrors.length ? 2 : 0,
-    note: 'Compared error code and URL. A missing URL or change in sampling can hide a defect. Check both scopes before release.',
+    note:
+      comparison.sample.reason ??
+      'Compared error code and URL. A missing URL or change in sampling can hide a defect. Check both scopes before release.',
   }
 }
 
