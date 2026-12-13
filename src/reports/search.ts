@@ -270,6 +270,103 @@ const AI_SOURCES: [string, RegExp][] = [
 ]
 const AI_FILTER =
   'chatgpt\\.com|openai\\.com|perplexity|claude\\.ai|gemini\\.google|bard\\.google|copilot|deepseek|meta\\.ai|you\\.com|phind|grok\\.com|mistral'
+/** GA4 default channel group for sessions from AI assistants. */
+export const AI_CHANNEL = 'AI Assistant'
+
+type Ga4Row = Record<string, string | number>
+/**
+ * Compare GWG's referrer-list matching with GA4's own "AI Assistant" default
+ * channel group. `gwgRows` are sessionSource (+ any other dimension) rows from
+ * the source-list query; `channelRows` and `previousChannelRows` are
+ * sessionSource rows already filtered to the AI Assistant channel.
+ */
+export function reconcileAiChannel(
+  gwgRows: Ga4Row[],
+  channelRows: Ga4Row[],
+  previousChannelRows: Ga4Row[] = [],
+) {
+  const key = (v: unknown) =>
+    String(v ?? '')
+      .trim()
+      .toLowerCase()
+  const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0)
+  const bySource = (rows: Ga4Row[]) => {
+    const m = new Map<
+      string,
+      { sessions: number; engagedSessions: number; keyEvents: number }
+    >()
+    for (const r of rows) {
+      const k = key(r.sessionSource)
+      const a = m.get(k) ?? { sessions: 0, engagedSessions: 0, keyEvents: 0 }
+      a.sessions += n(r.sessions)
+      a.engagedSessions += n(r.engagedSessions)
+      a.keyEvents += n(r.keyEvents)
+      m.set(k, a)
+    }
+    return m
+  }
+  const gwg = new Map(
+    [...bySource(gwgRows)].filter(([s]) => assistant(s) !== undefined),
+  )
+  const ch = bySource(channelRows)
+  const before = bySource(previousChannelRows)
+  const total = (m: typeof ch) =>
+    [...m.values()].reduce((s, x) => s + x.sessions, 0)
+  const sources = [...ch]
+    .map(([source, m]) => ({
+      source,
+      assistant: assistant(source) ?? null,
+      ...m,
+      keyEvents: round(m.keyEvents, 2),
+      inSourceList: gwg.has(source),
+    }))
+    .sort((a, b) => b.sessions - a.sessions || cmp(a.source, b.source))
+  const sessions = total(ch),
+    previousSessions = total(before)
+  const channel = {
+    name: AI_CHANNEL,
+    available: ch.size > 0,
+    sessions,
+    engagedSessions: sources.reduce((s, x) => s + x.engagedSessions, 0),
+    keyEvents: round(
+      sources.reduce((s, x) => s + x.keyEvents, 0),
+      2,
+    ),
+    previousSessions,
+    sessionsChange: sessions - previousSessions,
+    bySource: sources,
+  }
+  const gwgSessions = total(gwg)
+  const both = [...gwg.keys()].filter((s) => ch.has(s)).sort()
+  const onlySourceList = [...gwg]
+    .filter(([s]) => !ch.has(s))
+    .map(([source, m]) => ({
+      source,
+      assistant: assistant(source) ?? null,
+      sessions: m.sessions,
+    }))
+    .sort((a, b) => b.sessions - a.sessions || cmp(a.source, b.source))
+  const onlyChannel = sources
+    .filter((x) => !gwg.has(x.source))
+    .map((x) => ({ source: x.source, sessions: x.sessions }))
+  const list = (l: { source: string }[]) =>
+    l.length ? l.map((x) => x.source).join(', ') : 'none'
+  const line = channel.available
+    ? `Source list: ${gwgSessions} sessions; GA4 ${AI_CHANNEL} channel: ${sessions} sessions (difference ${gwgSessions - sessions}). Only in the source list: ${list(onlySourceList)}. Only in the GA4 channel: ${list(onlyChannel)}.`
+    : `Source list: ${gwgSessions} sessions; GA4 reported no ${AI_CHANNEL} channel rows for this property and window.`
+  return {
+    channel,
+    reconciliation: {
+      sourceListSessions: gwgSessions,
+      channelSessions: sessions,
+      difference: gwgSessions - sessions,
+      sourcesInBoth: both,
+      onlyInSourceList: onlySourceList,
+      onlyInChannel: onlyChannel,
+      line,
+    },
+  }
+}
 export function assistant(source: string) {
   const host =
     source
@@ -2160,7 +2257,7 @@ const definitions = [
     category: 'search',
     requires: ['google-analytics'],
     description:
-      'GA4 sessions referred by AI assistants (ChatGPT, Perplexity, Claude, Gemini, Copilot and others), by assistant and landing page, versus the previous window.',
+      "GA4 sessions referred by AI assistants (ChatGPT, Perplexity, Claude, Gemini, Copilot and others), by assistant and landing page, versus the previous window, reconciled with GA4's own AI Assistant channel so you can see sources either side misses.",
     schema: z.strictObject({ property, ...window, maxRows: rowCap, limit }),
     run: async (input, ctx) => {
       const today = isoDay(ctx.now ?? new Date())
@@ -2197,9 +2294,33 @@ const definitions = [
         orderBys: [{ metric: { metricName: 'sessions' }, desc: true }],
         limit: input.maxRows ?? 5000,
       })
-      const [cur, prev] = await Promise.all([
+      // GA4's own classification: the "AI Assistant" default channel group.
+      const channelRequest = (r: Window) => ({
+        dateRanges: [{ startDate: r.startDate, endDate: r.endDate }],
+        dimensions: [{ name: 'sessionSource' }],
+        metrics: [
+          { name: 'sessions' },
+          { name: 'engagedSessions' },
+          { name: 'keyEvents' },
+        ],
+        dimensionFilter: {
+          filter: {
+            fieldName: 'sessionDefaultChannelGroup',
+            stringFilter: {
+              matchType: 'EXACT',
+              value: AI_CHANNEL,
+              caseSensitive: false,
+            },
+          },
+        },
+        orderBys: [{ metric: { metricName: 'sessions' }, desc: true }],
+        limit: 1000,
+      })
+      const [cur, prev, chCur, chPrev] = await Promise.all([
         ga4Rows(input.property, request(w), ctx.google),
         ga4Rows(input.property, request(p), ctx.google),
+        ga4Rows(input.property, channelRequest(w), ctx.google),
+        ga4Rows(input.property, channelRequest(p), ctx.google),
       ])
       const label = (rows: Record<string, string | number>[]) =>
         rows.flatMap((r) => {
@@ -2261,6 +2382,22 @@ const definitions = [
       ]
       if (cur.totalRows > cur.rows.length)
         reasons.push('More GA4 rows exist than were retrieved.')
+      const { channel, reconciliation } = reconcileAiChannel(
+        cur.rows,
+        chCur.rows,
+        chPrev.rows,
+      )
+      reasons.push(
+        `GA4's "${AI_CHANNEL}" channel only includes sources GA4 recognizes as AI assistants; GA4 maintains that list and it can differ from the source list used here.`,
+      )
+      if (!channel.available)
+        reasons.push(
+          `The property has no "${AI_CHANNEL}" channel rows in this window. Either GA4 has not classified any sessions into that channel yet, or the property uses a custom channel group; the source-list count above still applies.`,
+        )
+      if (chCur.totalRows > chCur.rows.length)
+        reasons.push(
+          'More AI Assistant channel rows exist than were retrieved.',
+        )
       return report(
         'search.ai-referrals',
         {
@@ -2270,6 +2407,8 @@ const definitions = [
           totals: { current: sum(c), previous: sum(b) },
           byAssistant,
           landingPages,
+          channel,
+          reconciliation,
         },
         reasons,
       )

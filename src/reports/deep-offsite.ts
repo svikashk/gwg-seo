@@ -131,9 +131,9 @@ const citations = define({
         competitors: z.array(competitorInput).max(10).optional(),
         prompts: z.array(z.string().min(3).max(1000)).max(25).optional(),
         providers: z
-          .array(z.enum(['openai', 'anthropic', 'perplexity']))
+          .array(z.enum(['openai', 'anthropic', 'perplexity', 'gemini']))
           .min(1)
-          .max(3)
+          .max(4)
           .optional(),
       })
       .optional()

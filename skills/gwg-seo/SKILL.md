@@ -24,7 +24,8 @@ Pick reports by question:
 - AI visibility: `ai.crawlability`, `ai.answerability`, `ai.llms-txt-check`,
   `ai.entity-signals`, `search.ai-referrals`, `search.ai-features` (AI Overviews
   and AI Mode clicks and impressions per page from Search Console); prompt tests
-  via `ai.prompt-run`.
+  via `ai.prompt-run` (OpenAI, Anthropic, Perplexity, Gemini). FAQ questions a
+  page should answer, from its question and agent queries: `search.faq-brief`.
 - Keywords and links: `keywords.*`, `links.*` (DataForSEO), `bing.overview`,
   `keywords.ai-overview`.
 - Deeper technical: `site.schema-validate`, `site.hreflang`,
