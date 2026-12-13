@@ -99,7 +99,7 @@ const CUR = String.raw`[$€£¥₹]|\b(?:usd|eur|gbp|jpy|cny|inr|cad|aud|nzd|sg
 /** Prices written next to a currency symbol or code, with their currencies. */
 export function pricesIn(value: string) {
   const re = new RegExp(
-    `(${CUR})\\s?(\\d[\\d.,\\u00a0\\u202f']*)|(\\d[\\d.,\\u00a0\\u202f']*)\\s?(${CUR})`,
+    `(${CUR})\\s?(\\d[\\d.,\\u00a0\\u202f']*)|(\\d[\\d.,\\u00a0\\u202f']*)\\s?(${CUR})(?!\\s*\\d)`,
     'gi',
   )
   const out: { amount: number; currencies: string[]; text: string }[] = []
@@ -336,7 +336,8 @@ export function matchSchema(p: ParsedPage, now: Date) {
           const amount = Number(value.replace(/,/g, ''))
           if (!Number.isFinite(amount)) continue
           const near = prices.filter((x) => same(x.amount, amount))
-          const plain = numbers.some((x) => same(x, amount))
+          // A model number cannot outweigh an explicit, different price.
+          const plain = !prices.length && numbers.some((x) => same(x, amount))
           const wrongCurrency =
             !!currency &&
             near.length > 0 &&

@@ -8,7 +8,7 @@ export const audienceInput = z
   .enum(['all', 'human', 'agent'])
   .optional()
   .describe(
-    'all (default); human = drop queries classified as AI-agent; agent = keep only AI-agent queries',
+    'all (default); human = drop queries classified as AI-agent; agent = keep only agent-like queries',
   )
 
 /** Per-run filter state, carried on the context under a symbol key. */
@@ -89,7 +89,7 @@ export function withAudienceInput(
   })
   return {
     ...definition,
-    description: `${definition.description} Optional audience filter separates human from AI-agent queries.`,
+    description: `${definition.description} Optional audience filter filters by estimated query patterns.`,
     schema,
     run: async (input, ctx) => {
       const { audience, ...rest } = input as { audience?: AudienceMode }

@@ -108,7 +108,10 @@ export function decay(
   minDropPct: number,
   limit: number,
 ) {
-  const out = compare(before, after, (r) => r.page)
+  const comparable = compare(before, after, (r) => r.page)
+  const nPages = (rows: Row[]) =>
+    new Set(rows.map((r) => r.page).filter(Boolean)).size
+  const out = comparable
     .filter(
       (x) =>
         -x.change.clicks >= minClickLoss &&
@@ -128,7 +131,13 @@ export function decay(
       positionChange: x.change.position,
     }))
     .sort((a, b) => b.lostClicks - a.lostClicks || cmp(a.page, b.page))
-  return { rows: out.slice(0, limit), total: out.length }
+  return {
+    rows: out.slice(0, limit),
+    total: out.length,
+    matched: comparable.length,
+    previousOnly: nPages(before) - comparable.length,
+    currentOnly: nPages(after) - comparable.length,
+  }
 }
 
 export function strikingDistance(

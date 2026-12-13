@@ -4,6 +4,8 @@ import { reports as aeo } from './reports/aeo.js'
 import { reports as ai } from './reports/ai.js'
 import { reports as bing } from './reports/bing-reports.js'
 import { reports as core } from './reports/core.js'
+import { reports as crawlLarge } from './reports/crawl-large.js'
+import { reports as crm } from './reports/crm.js'
 import { reports as deepOffsite } from './reports/deep-offsite.js'
 import { reports as deepRender } from './reports/deep-render.js'
 import { reports as deepSearch } from './reports/deep-search.js'
@@ -11,12 +13,18 @@ import { reports as deepSite } from './reports/deep-site.js'
 import { reports as googleKey } from './reports/google-key.js'
 import { reports as indexSitemaps } from './reports/index-sitemaps.js'
 import { reports as keywords } from './reports/keywords.js'
+import { reports as migration } from './reports/migration.js'
+import { reports as outcomes } from './reports/outcomes.js'
+import { reports as pageChecks } from './reports/page-checks.js'
+import { reports as research } from './reports/research.js'
+import { reports as schemaGenerate } from './reports/schema-generate.js'
 import { reports as search } from './reports/search.js'
 import { reports as searchAi } from './reports/search-ai.js'
 import { reports as searchFaq } from './reports/search-faq.js'
 import { reports as searchGsc } from './reports/search-gsc.js'
 import type { ReportDefinition, RunContext } from './reports/shared.js'
 import { reports as siteAudit } from './reports/site-audit.js'
+import { reports as identifiers } from './reports/site-identifiers.js'
 import { reports as technical } from './reports/technical.js'
 
 export type { Category, Requirement, RunContext } from './reports/shared.js'
@@ -26,6 +34,7 @@ const catalog = new Map<string, ReportDefinition>()
 for (const definition of [
   ...core,
   ...technical,
+  ...crawlLarge,
   ...search,
   ...searchAi,
   ...siteAudit,
@@ -35,12 +44,19 @@ for (const definition of [
   ...ai,
   ...aeo,
   ...keywords,
+  ...research,
   ...bing,
   ...deepSearch,
   ...deepSite,
   ...deepOffsite,
   ...deepRender,
   ...googleKey,
+  ...outcomes,
+  ...crm,
+  ...migration,
+  ...schemaGenerate,
+  ...identifiers,
+  ...pageChecks,
 ]) {
   if (catalog.has(definition.id))
     throw new Error(`Duplicate report id ${definition.id}`)

@@ -43,7 +43,7 @@ export const reports = [
     category: 'search',
     requires: ['google-search-console'],
     description:
-      'An FAQ brief per page from the question-shaped, long and AI-agent queries it already appears for in Search Console: de-duplicated questions with impressions, a suggested FAQ wording for each, and (optionally) whether the page already answers them in a subheading or paragraph.',
+      'An FAQ brief per page from the question-shaped, long and agent-like queries it already appears for in Search Console: de-duplicated questions with impressions, a suggested FAQ wording for each, and (optionally) whether the page already answers them in a subheading or paragraph.',
     schema: z.strictObject({
       site,
       ...window,
@@ -191,7 +191,7 @@ export const reports = [
         )
       if (rows.length && !brief.pages.length)
         out.push(
-          'No question-shaped, long or AI-agent queries met the impression minimum in this window.',
+          'No question-shaped, long or agent-like queries met the impression minimum in this window.',
         )
       const result = report(
         'search.faq-brief',

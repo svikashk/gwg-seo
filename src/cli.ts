@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { open, readFile, stat } from 'node:fs/promises'
+import { appendFile, open, readFile, realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { loginGoogle } from './google.js'
@@ -9,6 +10,13 @@ import { serveMcp } from './mcp.js'
 import { encoded, failure, GwgError, type Report } from './model.js'
 import { describeReport, listReports, runReport } from './registry.js'
 import { renderReport } from './render.js'
+import {
+  checkRegression,
+  editContent,
+  issueTicket,
+  ledgerIssue,
+} from './review.js'
+import { installSchedule, runScheduledJob, scheduleFiles } from './schedule.js'
 import { compareReports, LocalStore } from './store.js'
 import { recordRun, setTelemetry, telemetryStatus } from './telemetry.js'
 
@@ -28,6 +36,11 @@ const help = `GWG SEO: local website audits and search reports
   gwg-seo snapshots list|show|diff [ids]
   gwg-seo mcp config|serve              MCP stdio integration
   gwg-seo skill install --to <directory>
+  gwg-seo snapshots gate <before> <after> [--strict]  Exit 2 on new errors, 3 if inconclusive
+  gwg-seo issue ticket <id> --project <name>  Export a Markdown ticket
+  gwg-seo issue edit <id> --project <name> --params '<JSON>' [--approve <digest>]
+  gwg-seo schedule --project <name> [--install]  Print (or install) weekly and daily jobs
+  gwg-seo schedule run --project <name> --job weekly|daily
   gwg-seo doctor                       Inspect local setup without a network call
   gwg-seo telemetry status|on|off      Anonymous usage counts (on by default)
 
@@ -37,7 +50,7 @@ Report options:
   --start-date YYYY-MM-DD  --end-date YYYY-MM-DD
   --max-pages <1..500>  --max-depth <0..10>  --max-rows <1..10000>
   --max-urls <1..10000>  --dimensions query,page
-  --format json|html|markdown  --output <new-file>  --save
+  --format json|html|markdown|csv  --output <new-file>  --save
   --allow-private  Explicitly permit private/local network addresses
   --allow-files    (mcp serve) let MCP clients run reports that read local files
 
@@ -74,6 +87,12 @@ async function main() {
       'allow-files': { type: 'boolean' },
       to: { type: 'string' },
       client: { type: 'string' },
+      job: { type: 'string' },
+      install: { type: 'boolean' },
+      weekday: { type: 'string' },
+      hour: { type: 'string' },
+      approve: { type: 'string' },
+      strict: { type: 'boolean' },
     },
   })
   const [command, action, name, extra] = args,
@@ -98,8 +117,8 @@ async function main() {
       )
   }
   const format = flags.format ?? 'json'
-  if (!['json', 'html', 'markdown'].includes(format))
-    throw new GwgError('FORMAT', 'Use json, html, or markdown.')
+  if (!['json', 'html', 'markdown', 'csv'].includes(format))
+    throw new GwgError('FORMAT', 'Use json, html, markdown, or csv.')
   async function emit(value: unknown, isReport = false) {
     let text: string
     if (isReport) {
@@ -108,7 +127,7 @@ async function main() {
         const id = await store.save(r)
         process.stderr.write(`Saved ${id}\n`)
       }
-      text = renderReport(r, format as 'json' | 'html' | 'markdown')
+      text = renderReport(r, format as 'json' | 'html' | 'markdown' | 'csv')
     } else text = encoded(value)
     if (flags.output) {
       const file = await open(flags.output, 'wx', 0o600)
@@ -136,6 +155,11 @@ async function main() {
       properties = schema.properties ?? {}
     if (flags.project) {
       const p = await store.project(flags.project)
+      if (
+        Object.hasOwn(properties, 'project') &&
+        !Object.hasOwn(params, 'project')
+      )
+        params.project = p.name
       for (const [key, value] of Object.entries({
         url: p.url,
         site: p.searchConsoleSite,
@@ -335,6 +359,44 @@ async function main() {
     )
     return
   }
+  if (command === 'issue' && (action === 'ticket' || action === 'edit')) {
+    exact(3)
+    const issue = await ledgerIssue(
+      store,
+      requireValue(flags.project, '--project'),
+      requireValue(name, 'issue ID'),
+    )
+    if (action === 'ticket') {
+      const ticket = issueTicket(issue)
+      if (flags.output) {
+        const f = await open(flags.output, 'wx', 0o600)
+        try {
+          await f.writeFile(ticket)
+        } finally {
+          await f.close()
+        }
+      } else process.stdout.write(ticket)
+      return
+    }
+    if (flags.output)
+      throw new GwgError(
+        'EDIT_OUTPUT',
+        'Review the local preview in the terminal without --output.',
+      )
+    const input = JSON.parse(
+      requireValue(flags.params, '--params containing file, from and to'),
+    )
+    await emit(
+      await editContent(
+        issue,
+        requireValue(input.file, 'file'),
+        input.from,
+        input.to,
+        flags.approve,
+      ),
+    )
+    return
+  }
   if (command === 'snapshots') {
     const load = async (id: string | undefined) => {
       if (!id?.startsWith('snapshot-'))
@@ -358,6 +420,17 @@ async function main() {
     if (action === 'show') {
       exact(3)
       await emit(await load(name), true)
+      return
+    }
+    if (action === 'gate') {
+      exact(4)
+      const gate = checkRegression(
+        await load(name),
+        await load(extra),
+        flags.strict,
+      )
+      await emit(gate)
+      process.exitCode = gate.exitCode
       return
     }
     if (action === 'diff') {
@@ -413,6 +486,68 @@ async function main() {
       await emit(await setTelemetry(store, action === 'on'))
       return
     }
+  }
+  if (command === 'schedule') {
+    const project = requireValue(flags.project, '--project')
+    await store.project(project)
+    if (action === 'run') {
+      exact(2)
+      const job = flags.job
+      if (job !== 'weekly' && job !== 'daily')
+        throw new GwgError(
+          'ARGUMENT_REQUIRED',
+          'Provide --job weekly or daily.',
+        )
+      const result = await runScheduledJob(
+        project,
+        job,
+        {
+          network: { allowPrivate: flags['allow-private'] },
+          google: { store },
+          store,
+        },
+        runReport,
+      )
+      if (result.alerts.length) {
+        const lines = result.alerts.map(
+          (a) => `${result.ranAt} ${project} ALERT ${a}`,
+        )
+        await appendFile(
+          `${store.root}/alerts-${project}.log`,
+          `${lines.join('\n')}\n`,
+          { mode: 0o600 },
+        )
+        process.stderr.write(`${lines.join('\n')}\n`)
+      }
+      await emit(result)
+      return
+    }
+    exact(1)
+    const plan = scheduleFiles({
+      project,
+      platform: process.platform,
+      node: process.execPath,
+      cli: await realpath(process.argv[1] ?? 'gwg-seo'),
+      home: homedir(),
+      storeRoot: store.root,
+      weekday: flags.weekday === undefined ? undefined : Number(flags.weekday),
+      hour: flags.hour === undefined ? undefined : Number(flags.hour),
+    })
+    if (flags.install) {
+      await emit({ ...plan, ...(await installSchedule(plan)) })
+      return
+    }
+    if (format === 'json')
+      await emit({
+        ...plan,
+        installed: [],
+        note: 'Nothing was installed. Re-run with --install to write these jobs.',
+      })
+    else
+      process.stdout.write(
+        `${plan.jobs.map((j) => (j.file ? `# ${j.file.path} (${j.when})\n${j.file.content}` : `# ${j.when}\n${j.cronLine}`)).join('\n')}\n# Nothing was installed. Re-run with --install to write these jobs.\n`,
+      )
+    return
   }
   if (command === 'doctor') {
     exact(1)

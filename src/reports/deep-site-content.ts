@@ -299,7 +299,8 @@ export async function freshnessReport(
       )
     const sensitiveOld =
       (hits.length || oldYears.length) &&
-      (ageDays === null || ageDays > sensitiveDays)
+      ageDays !== null &&
+      ageDays > sensitiveDays
     if (sensitiveOld)
       findings.push(
         finding(

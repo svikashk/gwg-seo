@@ -84,6 +84,67 @@ export class LocalStore {
     }
     return target
   }
+  /**
+   * A private directory for one disk-backed crawl: <root>/crawls/<id>/.
+   * Neither level may be a symbolic link.
+   */
+  async crawlDir(id: string, create = true) {
+    if (!/^large-[a-f0-9]{12}-\d+-[a-z0-9]+$/.test(id))
+      throw new GwgError(
+        'INVALID_ID',
+        'Provide a large crawl ID such as large-<scope>-<time>-<suffix>.',
+      )
+    await this.ready()
+    const parent = join(this.root, 'crawls'),
+      dir = join(parent, id)
+    for (const path of [parent, dir]) {
+      if (create) await mkdir(path, { recursive: true, mode: 0o700 })
+      let stat: Awaited<ReturnType<typeof lstat>>
+      try {
+        stat = await lstat(path)
+      } catch {
+        throw new GwgError('SNAPSHOT_MISSING', 'Large crawl was not found.')
+      }
+      if (stat.isSymbolicLink() || !stat.isDirectory())
+        throw new GwgError(
+          'UNSAFE_STORE',
+          'The crawl directory must be a real directory, not a symbolic link.',
+        )
+    }
+    for (const item of await readdir(dir, { withFileTypes: true })) {
+      if (!item.isFile() && !(item.isDirectory() && item.name === 'work'))
+        throw new GwgError(
+          'UNSAFE_STORE',
+          'Unexpected link or special file in the saved crawl.',
+        )
+      if (item.isDirectory()) {
+        for (const child of await readdir(join(dir, item.name), {
+          withFileTypes: true,
+        }))
+          if (!child.isDirectory() && !child.isFile())
+            throw new GwgError(
+              'UNSAFE_STORE',
+              'Unexpected link or special file in the crawl working directory.',
+            )
+      }
+    }
+    return dir
+  }
+  /** Large crawl IDs starting with prefix, sorted by name. */
+  async crawlIds(prefix: string) {
+    await this.ready()
+    try {
+      return (await readdir(join(this.root, 'crawls')))
+        .filter(
+          (x) =>
+            x.startsWith(prefix) &&
+            /^large-[a-f0-9]{12}-\d+-[a-z0-9]+$/.test(x),
+        )
+        .sort()
+    } catch {
+      return []
+    }
+  }
   async remove(id: string) {
     await this.ready()
     await rm(this.filename(id), { force: true })

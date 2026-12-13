@@ -1,0 +1,96 @@
+# Find the pages a small crawl missed
+
+A crawl of the first 20 URLs can confirm that a link works. It cannot tell you how often a category template links to an outdated product, or how many products appear only in the sitemap. Start with the smallest test that can answer your question. Use a disk-backed crawl when you need to inspect a whole section, compare releases or join a large link graph with crawler logs.
+
+## 01 / Start small, then continue
+
+These examples use the local build. In an installed release that lists these reports, replace `node dist/cli.js` with `gwg-seo`. Replace the example domain with a site you control. A full run writes local files and can make thousands of network requests.
+
+```sh
+node dist/cli.js reports describe site.crawl-large
+node dist/cli.js reports run site.crawl-large --params '{"url":"https://www.example.com/","maxPages":120000,"maxBytes":12000000000,"runLimit":100,"requestsPerSecond":2,"exclude":["/cart*","/account/*"]}'
+node dist/cli.js reports run site.crawl-list --params '{"url":"https://www.example.com/","large":true}'
+```
+
+The first run pauses after 100 records. Read `data.totals`, including bytes and elapsed time. Look at the paths in `records.jsonl` before expanding. If a filter URL repeats with thousands of combinations, start a new crawl with a narrower path list. A pattern matches the entire path and query, with `*` for any characters. Exclusions win, and the start URL itself is always considered.
+
+At two page starts a second, 100,000 requests take at least 13 hours and 53 minutes. If the average page is 100 KB, the bodies alone add up to 10 GB. Set a realistic byte allowance and check disk space. The sitemap and robots requests also consume bytes. Use a smaller `runLimit` if your terminal session or MCP client has a short timeout.
+
+```sh
+node dist/cli.js reports run site.crawl-large --params '{"url":"https://www.example.com/","resume":true}'
+```
+
+By URL, resume selects the latest unfinished crawl. For an exact run, pass `{"crawlId":"<saved ID>","resume":true}`. A page or byte ceiling leaves the crawl stopped. Raise `maxPages` or `maxBytes` when resuming. Changing path filters, depth or sitemap settings needs a new crawl because the saved queue reflects those choices. A completed crawl returns the saved result when resumed by ID. To measure a deployment, start another run without `resume`.
+
+| If you see | What to check |
+| --- | --- |
+| `paused` | A per-run limit stopped work. Continue by ID. |
+| `running` after a crash | Confirm the worker exited. Resume with the same store. One local writer may modify a crawl at a time. |
+| `stopped` | Read coverage reasons and check the remaining frontier. Resolve the budget or acquisition problem. |
+| `complete` with partial coverage | The queue ended. Read exclusions, failures and robots notes before judging site-wide coverage. |
+| `BODY_LIMIT` on one URL | A response exceeded 2,000,000 bytes. Inspect that page separately. Other pages continue if the global budget permits. |
+| `ROBOTS_UNAVAILABLE` | Check the origin's rate limit or failure response. Wait for recovery before resuming. |
+
+The crawler appends new URLs, then graph edges, then the page record. On process restart it removes incomplete final lines and orphan edge blocks, rebuilds the visited set and rechecks robots. Outstanding requests can repeat. Transfer counters and elapsed time around a crash are approximate. The recovery test covers a killed process on a local filesystem. It does not establish protection against hardware failure, filesystem corruption or concurrent writers on different machines.
+
+## 02 / Read the exports
+
+`data.exports` names two page files and three summaries. Open `summary.md` for a first pass, `pages.csv` for a filterable sheet and `pages.jsonl` for automation. The data stays under the active local store's `crawls/<id>/` directory. Protect URLs and query parameters as sensitive information.
+
+| Signal | Interpretation and next check |
+| --- | --- |
+| `status=0` | No HTTP response was recorded. Check `error` for a robots block, timeout or size limit. |
+| `depth=-1` | The crawler reached this URL in the sitemap phase. Check inlinks separately. Linked clusters can be disconnected from the start page. |
+| Orphan candidate | An indexable sitemap URL has zero incoming followed links or redirects from the observed graph. Check navigation, rendered links and canonical targets before adding a link. |
+| Duplicate content | Two 200 HTML pages share a normalized body-text fingerprint. Compare the visible product information and query intent before consolidating. Empty or truncated bodies are excluded. |
+| Chain | Two or more redirect hops. Check the final status and update the source links directly when the destination is correct. A missing final status means the destination is unconfirmed. |
+| `indexable` | HTTP 200 HTML with no observed noindex and no first canonical pointing elsewhere. Use URL Inspection for Google's actual indexing decision. |
+
+The summary groups duplicate titles and descriptions by the extracted value, capped at 500 characters. URL and text joins use 64-bit fingerprints. Hash collisions are possible. Validate high-impact decisions against the original pages. The summary keeps examples, while the page files cover every recorded URL. JavaScript does not run. Use `site.render-compare` on representative templates if raw HTML omits links or copy.
+
+## 03 / Decide where internal links might help
+
+```sh
+node dist/cli.js reports run site.link-equity --params '{"url":"https://www.example.com/","importantUrls":["https://www.example.com/pricing/"],"limit":10}'
+node dist/cli.js reports run site.crawl-compare --params '{"url":"https://www.example.com/","large":true}'
+```
+
+The link graph counts one edge per distinct followed same-origin destination per source, including redirects to recorded URLs. Self-links and unfetched destinations outside the record set are omitted. Internal PageRank starts uniformly. Each iteration redistributes dangling mass equally, with damping 0.85 by default. It stops at an absolute residual sum below 1e-9 or 100 iterations. Score 1 equals the crawl average. This models your internal graph only.
+
+In the four-node test fixture, the start page linked to a product and an old URL. That URL redirected through a second hop to the product. The product ranked first, with two incoming edges. If the high-equity page is a redirect on your site, fix the template that generated the old link. For a low-equity pricing page, inspect the top hubs for a relevant path to pricing. A short checkout page can be valuable despite the default 150-word flag.
+
+Compare the latest two finished runs with `large:true`, or specify exact `before` and `after` IDs. The comparison counts status, title, description, canonical and apparent indexability changes. Up to 500 examples per list are returned. A missing page could reflect a filter, a different budget or a blocked parent. In the regression fixture, one page acquired noindex and another returned 503. Only the first produced a noindex finding.
+
+## 04 / Compare with actual crawler requests
+
+```sh
+node dist/cli.js reports run site.crawl-budget --params '{"url":"https://www.example.com/","file":"/path/to/single-origin-access.log","importantUrls":["https://www.example.com/pricing/"]}'
+```
+
+Supply a common or combined access log for one origin. The CLI can read a local file. Local MCP needs the server operator's `--allow-files` setting. IP verification is on by default and uses provider ranges or forward-confirmed reverse DNS. Only verified requests enter the default totals. With `verify:false`, all matching user agents are self-declared. Neither case proves the page entered an index.
+
+The verified-log test supplied four Googlebot claims, including a spoofed request for a second product. Three passed the fixture IP check, including a 404 and a query variant. Only one of two important product URLs appeared exactly. Counting claims instead would have made both products look covered. When no usable requests remain the report marks coverage unavailable.
+
+The review threshold is at least 50 requests with at least 20% in one or more flagged categories. A redirect that also carries a query string counts once toward the combined share. Confirm that a parameter URL has no purpose before removing it. A log-only path may be a legitimate new page or a gap in the crawl. A request here includes non-200 responses. Check status counts before inferring a successful download. Date coverage depends on the supplied file. The default read limit is 100 MB. The file must include the user-agent field for crawler attribution.
+
+## Limits and reproducible evidence
+
+Defaults are 5,000 records, depth 50, four concurrent requests, five starts per second, 2 GB total and a checkpoint every 500 records. The configurable ceilings are 1,000,000 records, depth 1,000, 16 concurrent requests, 50 starts per second and 100 GB. The million-record ceiling is unbenchmarked. The high-rate test exception requires a literal loopback address and explicit private-network permission. The crawler honors declared delays through 60 seconds and stops on longer ones. Standard 4xx responses such as 401 and 403 at robots.txt provide no rules. HTTP 408, 425, 429 and 5xx pause acquisition.
+
+The crawler considers 400 anchors per page, skips nofollow links and follows same-origin paths. It lists at most 50 declared sitemaps and checks up to 200 documents across two index levels, with up to 50,000 entries per document. Sitemap URL storage is capped at 32 MB and twice the record budget. The discovery ceiling is five times the page budget, bounded between 10,000 and 4,000,000. Redirect summaries trace up to 20 hops and 500,000 redirect sources. The crawl records first discovery depth, with redirect targets inheriting their source depth.
+
+Run from the source checkout after installing dependencies.
+
+```sh
+npm run build
+node --test test/large-crawl.test.mjs
+node scripts/crawl-benchmark.mjs 100200
+```
+
+The benchmark serves a synthetic store over loopback, with 50 categories, 97,700 linked products, 501 sitemap-only products and paginated lists. The parent process computes expected counts from the fixture graph. It kills the worker at request 37,297 and starts a fresh process with the same store. The script compares status codes, depth distribution, duplicate groups, noindex, redirect chains and orphan counts, checks unique exported URLs and verifies no blocked page was requested. It also checks PageRank convergence. Temporary data is removed after the assertions.
+
+The [captured run](large-crawl-benchmark.json) on Node 26.8.1, macOS arm64, produced 100,804 unique records including 100,202 HTTP 200 pages, 200 missing pages, 400 redirects and two blocked paths. It counted 977 duplicate-title groups, 977 duplicate-body groups, 968 noindex pages and 100 chains. Sixteen in-flight requests repeated. Graph analysis processed 5,499,932 edges in 23 iterations. The timed interval from worker launch through graph analysis took 35.536 seconds. The resumed worker peaked at 419,616 KiB resident memory. Synthetic HTML and local sockets make this a recovery and correctness test. Public-site throughput depends on page size, latency, rate limits and robots instructions.
+
+## Copy this prompt
+
+> Use @getwickedgrowth/seo locally to investigate [start URL]. Discover site.crawl-large, site.crawl-list, site.link-equity and site.crawl-budget. First inspect the latest saved run. If needed, start with 100 records at two requests per second and show the estimated transfer and runtime before expanding. Keep the crawl ID. For [important URLs], compare incoming links and internal PageRank with the URLs seen in [approved single-origin log file]. Skip logs if unavailable. Separate verified requests from user-agent claims, crawl evidence from indexing status, and model scores from observed traffic. Return three changes with source URLs and verification steps. Do not deploy changes.

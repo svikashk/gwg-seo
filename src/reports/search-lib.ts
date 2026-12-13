@@ -71,7 +71,29 @@ export async function fetchRows(
     rows = filterByAudience(rows, audience)
     if (needsQuery) rows = regroup(rows, options.dimensions)
   }
-  return { rows, reasons: result.coverage.reasons }
+  const reasons = result.coverage.reasons.map((reason) =>
+    reason.startsWith('Row limit reached')
+      ? reason +
+        ' ' +
+        dimensions.join(' x ') +
+        ' from ' +
+        options.window.startDate +
+        ' to ' +
+        options.window.endDate +
+        '. Rows cut by the cap can bias CTR and low-click analyses.'
+      : reason,
+  )
+  if (!rows.length)
+    reasons.push(
+      'No ' +
+        dimensions.join(' x ') +
+        ' rows for ' +
+        options.window.startDate +
+        ' to ' +
+        options.window.endDate +
+        '.',
+    )
+  return { rows, reasons }
 }
 
 /** Re-aggregate rows to the given dimensions (impression-weighted position). */
@@ -211,19 +233,16 @@ export function compare(
 ) {
   const b = new Map(aggregate(before, key).map((x) => [x.key, x]))
   const a = new Map(aggregate(after, key).map((x) => [x.key, x]))
-  const empty: Metrics = { clicks: 0, impressions: 0, ctr: 0, position: 0 }
-  const keys = [...new Set([...b.keys(), ...a.keys()])]
-  return keys
-    .map((k) => {
-      const x = b.get(k) ?? { key: k, ...empty },
-        y = a.get(k) ?? { key: k, ...empty }
+  // GSC can omit low-volume and anonymized rows in either window.
+  // A missing key carries no observation for clicks or position.
+  return [...b]
+    .flatMap(([k, x]) => {
+      const y = a.get(k)
+      if (!y) return []
       const strip = ({ key: _k, ...m }: Metrics & { key: string }) => m
-      return {
-        key: k,
-        before: strip(x),
-        after: strip(y),
-        change: change(strip(x), strip(y)),
-      }
+      return [
+        { key: k, before: strip(x), after: strip(y), change: change(x, y) },
+      ]
     })
     .sort(
       (p, q) =>

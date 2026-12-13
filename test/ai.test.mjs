@@ -273,8 +273,21 @@ const llmFetch = async (url, options) => {
     })
   if (url.includes('api.perplexity.ai'))
     return Response.json({
-      choices: [{ message: { content: 'Rival is popular [1].' } }],
-      citations: ['https://rival.com/pricing', 'https://g2.example/list'],
+      output: [
+        {
+          type: 'message',
+          content: [
+            {
+              type: 'output_text',
+              text: 'Rival is popular [1].',
+              annotations: [
+                'https://rival.com/pricing',
+                'https://g2.example/list',
+              ].map((url) => ({ type: 'url_citation', url })),
+            },
+          ],
+        },
+      ],
     })
   if (url.includes('generativelanguage.googleapis.com')) {
     if (geminiReply) return Response.json(geminiReply)
@@ -289,6 +302,12 @@ const llmFetch = async (url, options) => {
             ],
           },
           groundingMetadata: {
+            groundingSupports: [
+              {
+                segment: { text: 'Rival leads', startIndex: 0 },
+                groundingChunkIndices: [0, 1, 2],
+              },
+            ],
             groundingChunks: [
               {
                 web: {
@@ -370,7 +389,10 @@ test('mention research records mentions, positions, and citations per provider',
   assert.equal(by.openai.brand.mentioned, true)
   assert.equal(by.openai.brand.position, 2)
   assert.equal(by.openai.competitors.Rival.position, 1)
-  assert.deepEqual(by.openai.citedDomains, ['review.example'])
+  assert.deepEqual(by.openai.citedDomains, [])
+  assert.deepEqual(by.openai.evidence.generatedUrls, [
+    'https://review.example/best',
+  ])
   assert.equal(by.anthropic.brand.mentioned, false)
   assert.equal(by.perplexity.competitors.Rival.cited, true)
   assert.equal(r.coverage.status, 'partial')
@@ -458,14 +480,14 @@ test('Gemini answers are grounded with Google Search and cite source domains', a
   assert.equal(calls.length, 1)
   assert.equal(
     calls[0].url,
-    'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
   )
   assert.equal(calls[0].headers['x-goog-api-key'], 'g-secret')
   assert.deepEqual(calls[0].body.tools, [{ google_search: {} }])
   assert.equal(calls[0].body.contents[0].parts[0].text, research.prompts[0])
   const a = r.data.answers[0]
   assert.equal(a.provider, 'gemini')
-  assert.equal(a.model, 'gemini-2.5-flash')
+  assert.equal(a.model, 'gemini-3.8-flash')
   assert.equal(a.excerpt, 'Rival leads, and Acme is a solid pick.')
   assert.equal(a.brand.mentioned, true)
   assert.equal(a.brand.position, 2)
@@ -501,19 +523,20 @@ test('Gemini model override, invalid model, and malformed responses', async () =
     { env: genv, fetch: llmFetch },
   )
   assert.match(calls[1].url, /models\/gemini-2\.5-pro:generateContent$/)
-  const bad = await runReport(
-    'ai.prompt-run',
-    {
-      ...research,
-      providers: ['gemini'],
-      models: { gemini: '../evil' },
-      allowPaid: true,
-    },
-    { env: genv, fetch: llmFetch },
+  await assert.rejects(
+    runReport(
+      'ai.prompt-run',
+      {
+        ...research,
+        providers: ['gemini'],
+        models: { gemini: '../evil' },
+        allowPaid: true,
+      },
+      { env: genv, fetch: llmFetch },
+    ),
+    { code: 'INVALID_INPUT' },
   )
   assert.equal(calls.length, 2)
-  assert.equal(bad.data.failures[0].code, 'INVALID_INPUT')
-  assert.equal(bad.coverage.status, 'unavailable')
   geminiReply = { candidates: 'nope' }
   const malformed = await runReport(
     'ai.prompt-run',

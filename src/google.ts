@@ -573,11 +573,41 @@ export async function analytics(
       'GOOGLE_RESPONSE',
       'Google returned more rows than requested.',
     )
+  for (const row of rows) {
+    if (
+      !Array.isArray(row?.dimensionValues) ||
+      row.dimensionValues.length !== 1 ||
+      typeof row.dimensionValues[0]?.value !== 'string' ||
+      !Array.isArray(row.metricValues) ||
+      row.metricValues.length !== 3 ||
+      !row.metricValues.every(
+        (m: { value?: unknown } | null) =>
+          typeof m?.value === 'string' &&
+          m.value.trim() &&
+          Number.isFinite(Number(m.value)) &&
+          Number(m.value) >= 0,
+      )
+    )
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Analytics returned an incomplete landing page or invalid metric. Check the property and retry.',
+      )
+  }
   const reasons = [
     'Organic Search landing pages only. Analytics attribution and Search Console clicks measure different events.',
   ]
   if (typeof data.rowCount === 'number' && data.rowCount > rows.length)
     reasons.push('More rows exist than were retrieved.')
+  const metadata = data.metadata as Record<string, unknown> | undefined
+  if (metadata?.subjectToThresholding)
+    reasons.push('GA4 may withhold rows due to privacy thresholds.')
+  if (metadata?.dataLossFromOtherRow)
+    reasons.push('GA4 grouped high-cardinality values under (other).')
+  if (
+    Array.isArray(metadata?.samplingMetadatas) &&
+    metadata.samplingMetadatas.length
+  )
+    reasons.push('GA4 returned sampled results.')
   return report(
     'google.analytics',
     {
@@ -651,13 +681,35 @@ export async function ga4Rows(
       dimensionValues?: { value?: string }[]
       metricValues?: { value?: string }[]
     }
+    if (
+      !r ||
+      !Array.isArray(r.dimensionValues) ||
+      r.dimensionValues.length !== dims.length ||
+      !Array.isArray(r.metricValues) ||
+      r.metricValues.length !== mets.length
+    )
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Analytics returned an incomplete row. Check the requested dimensions and metrics.',
+      )
     const out: Record<string, string | number> = {}
     dims.forEach((d, i) => {
-      out[d] = String(r.dimensionValues?.[i]?.value ?? '').slice(0, 4096)
+      const v = r.dimensionValues?.[i]?.value
+      if (typeof v !== 'string')
+        throw new GwgError(
+          'GOOGLE_RESPONSE',
+          'Analytics returned a missing dimension value.',
+        )
+      out[d] = v.slice(0, 4096)
     })
     mets.forEach((m, i) => {
-      const n = Number(r.metricValues?.[i]?.value ?? 0)
-      out[m] = Number.isFinite(n) ? n : 0
+      const v = r.metricValues?.[i]?.value
+      if (typeof v !== 'string' || !v.trim() || !Number.isFinite(Number(v)))
+        throw new GwgError(
+          'GOOGLE_RESPONSE',
+          'Analytics returned an invalid metric value.',
+        )
+      out[m] = Number(v)
     })
     return out
   })

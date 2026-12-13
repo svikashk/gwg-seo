@@ -1,0 +1,33 @@
+# GWG SEO implementation and evidence
+
+Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, test results and report counts describe development work. External publication, production schedules, deployments, paid requests and production writes require separate authorization.
+
+## 01 / Protect decisions from weak evidence
+
+- [x] Review all 111 baseline reports for correctness, evidence and test coverage. The initial two-site audit exercised 29 tasks with 28 passes on both sites. The optional renderer was subsequently tested against a local Chromium fixture.
+- [x] Keep absent Search Console and Analytics rows distinct from zeros, preserve successful Bing sections on partial failures, separate estimated query labels from crawler activity, and avoid treating generic dollar prices or recurring payments as proof of a currency or software product.
+- [x] Run small live read-only checks for Search Console, Analytics, URL Inspection and Bing. See README and scripts/verify-google.mjs and scripts/verify-bing.mjs. Positive decay and AI referral cases used fixtures. OAuth login, other properties and all provider failure paths still need separate verification.
+- [ ] Retest the complete long tail of provider-dependent reports against authorized live accounts, review every new report independently and repeat ongoing audit triage. A passed fixture cannot prove vendor behavior.
+
+## 02 / Technical, business and outcome workflows
+
+- [x] Integrate the disk crawl, budget, orphan candidates, duplicate fingerprints and link equity. The forced interruption and restart yielded 100,804 unique records with no duplicate persisted pages. See docs/large-crawl.md.
+- [x] Cover canonical, hreflang, raw versus rendered, schema, redirects, indexability, logs, migration plans, templates, comparison snapshots and CI gates with local tests. Test the optional renderer with scripts/verify-render.mjs. Field performance still depends on available samples.
+- [x] Test business profile, baseline, priority, issue dispositions, approved local changes, verification, calibration, daily checks, scheduling, notifications and weekly reporting with a temporary store and controlled dates. See docs/outcomes.md and docs/review.md.
+- [x] Test HubSpot contact and association reads live with a limited authorized cohort. Distinguish a recorded conversion URL from first touch. Test positive multi-contact deals, ICP, assistant attribution, costs, risk and mixed currencies with synthetic HubSpot and offline exports. See docs/crm.md.
+- [ ] Validate positive deal attribution on authorized complete real cohorts. Verify deployment effects and observe the actual 7, 28, 56 and 90 day windows when changes have shipped. No scheduled service or external webhook has been activated by the test suite.
+
+## 03 / Search, competitive and AI intelligence
+
+- [x] Exercise segments, decay, CTR, overlap, anomalies, update windows, surfaces, seasonality, weighted decisions and forecasts. See docs/search-analysis.md.
+- [x] Implement and test provider adapters, estimate previews, competitor history and monitoring, gaps, clusters, briefs, questions, mentions, link opportunities and local comparisons with fixtures. See docs/competitive-research.md.
+- [x] Separate generated text, observed retrieval, queries, citations, URL verification and referral conversions. Test repeated observations, fact review, answer changes, outreach and commercial priority. See docs/ai-commercial.md.
+- [ ] Live search-backed provider measurements require approved spend and keys. Compare observed answers, citations, resolved destinations and incomplete samples. Copilot coverage uses exported Bing evidence. Direct Copilot answer sampling is unavailable here.
+
+## 04 / Distribution and proof
+
+- [x] Integrate 147 reports with local discovery, examples and copyable prompts in the companion site project. Keep hosted tools bounded to supported public inputs. Verify a clean temporary install and CLI, Node, TypeScript, local MCP and skill discovery.
+- [x] Exercise 71 local browser tools with controlled captures, provider fixtures or in-browser examples. See the companion site's verification instructions for sample provenance.
+- [x] Reproduce five local scenarios against 0.5.0. See docs/benchmark.md for results, including a tie and a slower first response.
+- [ ] Finish editorial and browser review, rerun regression checks on the release artifact and test hosted behavior in a separately authorized preview.
+- [ ] Compare against independent competing outputs on identical inputs with usage rights. Five industry advantages remain unproven. Avoid translating a directory entry into a claim of parity.

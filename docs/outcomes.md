@@ -1,0 +1,125 @@
+# What should I fix today?
+
+I ran a local store, a four-page HTTP site and a simulated Search Console property through the same reporting functions the scheduler calls. I gave the pricing page a higher value than the guide. The pricing page had 100 clicks and 2,000 impressions in its 28-day window. The simulated index inspection reported an issue. The recommendation named that page, explained the score and showed which observation to recheck.
+
+I also removed the guide from a follow-up crawl by reducing the sample to one page. The earlier description issue stayed pending. When I restored the larger sample, the tracker saw the fixed guide and verified the check.
+
+Those are local test results. The Google responses were fixtures. I did not connect a live property, install an operating-system job, deploy a site or send a real webhook.
+
+## 01 / Set the business context
+
+Replace the example URL and property with your own. Omit `--site` for a public web audit without Google access.
+
+```sh
+gwg-seo project add example --url https://www.example.com/ --site sc-domain:example.com
+gwg-seo reports run project.profile --project example --params '{"action":"set","goals":["Qualified demo requests"],"idealCustomers":["Revenue operations directors"],"offerings":[{"name":"Pipeline reporting","priority":50,"pages":["/product/*"]}],"conversionPages":[{"match":"/pricing","label":"Pricing","value":400}],"highValuePages":[{"match":"/demo","value":200}],"competitors":["rival.example"],"brandTerms":["Example"]}'
+gwg-seo reports run project.baseline --project example
+```
+
+Use one unit for all the values. A relative priority of 400 for pricing and 200 for a demo tells the ranker how you compare the two pages. The values do not establish revenue or conversion probability. Enter a dated update in `updateDates` only when you know it applies. A date inside a measurement window adds a caveat.
+
+The profile merges the fields you supply. Arrays replace the corresponding arrays. Pass an empty array to clear a field. Exact paths and full URLs on the project origin qualify for index monitoring. A wildcard such as `/product/*` affects ranking only. The default inspection set holds the first 100 distinct eligible URLs.
+
+The baseline defaults to 28 days ending three days ago. The tracker checks daily coverage before accepting site totals. A missing search baseline can fall back to an audit score. Read `data.baseline.search` and `data.baseline.audit` to see which evidence was captured. Use a fresh baseline when the property changes.
+
+**Copy this prompt**
+
+> Use @getwickedgrowth/seo to inspect project.profile for my saved project. Ask for missing buyer, offering and conversion-page priorities in one unit. Show me the proposed profile before saving it. Run project.baseline with authorized data. Give me the window, coverage and conversion pages. Leave missing measurements unknown and keep notifications off.
+
+## 02 / Find one change worth making
+
+```sh
+gwg-seo reports run issues.sync --project example
+gwg-seo reports run issues.list --project example --params '{"status":["open","accepted","regressed"]}'
+gwg-seo reports run issues.next --project example --format markdown
+```
+
+Sync runs a small `site.seo-audit`. With a Search Console property it also runs `reporting.action-list` and, when exact pages are configured, `index.inspect`. Supply `sources` to restrict the run. Pass `snapshots` to add findings from other saved reports. Historical snapshots can introduce new issues only. They cannot verify or reopen an existing issue.
+
+An issue ID combines the source, finding code and reported URL. Some audit findings cover a sample of pages under one ID. Read the affected URLs and the evidence before assigning a sitewide task. A larger crawl can change the sample.
+
+### How a page gets to the top
+
+`issues.next` returns one recommendation and two alternatives by default. Set `alternates` between 0 and 10. Each entry includes the evidence, change, verification step, effort, score, confidence weight and explanation.
+
+The priority score is impact times confidence divided by effort. Impact starts with clicks plus one percent of impressions plus one. Family, page value, severity and historical outcomes multiply that starting number. Higher profile values receive a larger multiplier, up to three. An error multiplies impact by 1.5. Effort is a fixed weight from one to five. The family weights, confidence values and illustrative click ranges are assumptions. Read the returned formula before using them. They are neither estimated revenue nor probabilities of success.
+
+In the fixture, 100 clicks and 2,000 impressions yielded a starting number of 121. The index-status factor was 0.55. With a maximum-value page, error severity and no prior outcomes, impact was 299.48 after rounding. At 0.9 confidence and effort two, the score was 134.77. A lower score can still merit immediate attention if your rankings depend on business constraints the profile does not capture.
+
+| Observation | Next step |
+| --- | --- |
+| A high-value page has an index warning | Check the last Google crawl and the live response. Confirm whether the page should be indexed. |
+| A title opportunity disappears from the ranked list | Inspect the original query and page. The action list has a cutoff and cannot verify deployment. |
+| A crawl drops a page where you changed the description | Raise `maxPages` up to 50, check internal links and inspect the original page. |
+| Search Console omits an affected URL | Inspect the property, canonical, time window and row cap. The ranking uses fallback weights where traffic is missing. |
+| Multiple causes remain plausible | Record one scoped change and the supporting evidence. Note other deployments before interpreting the next window. |
+
+**Copy this prompt**
+
+> Use @getwickedgrowth/seo to run issues.sync, issues.list and issues.next for my project. Pick one action and explain why it beats the next two. Quote the issue ID, URLs, measurement dates, business priority, measured traffic, confidence assumptions and evidence. Treat click scenarios as hypothetical. Flag omitted data. Show a verification plan before making edits. Leave paid providers, webhooks and production untouched.
+
+## 03 / Record decisions and deployment
+
+Substitute an ID returned by `issues.list`. Accepting work records an intention. Shipping records what actually happened. Neither action deploys code.
+
+```sh
+gwg-seo reports run issues.update --project example --params '{"id":"abc123def456","action":"accept","reason":"Pricing is the highest priority conversion page."}'
+gwg-seo reports run issues.update --project example --params '{"id":"abc123def456","action":"ship","date":"2026-11-01","note":"Removed the unintended noindex after reviewing the deployed page."}'
+```
+
+Use an actual deployment date in YYYY-MM-DD form. Include a public or access-controlled commit URL if helpful. Do not include credentials. To suppress an intentional exception, use `action: "dismiss"` with a reason. Use `action: "reopen"` before shipping a dismissed issue. A new shipment archives earlier checkpoints in `previousShipments`.
+
+A passing sample with residual exceptions cannot verify a fix. Audit verification requires a matching check and HTTP 200 for all tracked URLs. For index findings the tracker requires a usable inspection with a crawl date after the shipment day. That verifies Google's reported index state. It cannot verify the source of a code change. Redirect-chain findings only identify final URLs, so inspect the original redirect separately.
+
+**Copy this prompt**
+
+> Use @getwickedgrowth/seo issues.list to find the exact issue I describe. Read its history and check whether I dismissed it earlier. Ask for the decision and, if shipped, the real deployment date and evidence. Apply only that decision via issues.update. Give me the next checkpoint dates. Do not infer a shipment from its absence in another report.
+
+## 04 / Measure the change
+
+```sh
+gwg-seo reports run issues.outcomes --project example --params '{"record":false}'
+gwg-seo reports run issues.outcomes --project example
+gwg-seo reports run reporting.progress --project example --format markdown
+```
+
+Previewing with `record: false` still performs read checks. The second command saves new checkpoints. Each before and after window has equal length and excludes deployment day. For the November 1 fixture, the three-day reporting lag produced this timeline.
+
+| Day | Before window | After window | First eligible run |
+| --- | --- | --- | --- |
+| 7 | Oct 25 to Oct 31 | Nov 2 to Nov 8 | Nov 11, 2026 |
+| 28 | Oct 4 to Oct 31 | Nov 2 to Nov 29 | Dec 2, 2026 |
+| 56 | Sep 6 to Oct 31 | Nov 2 to Dec 27 | Dec 30, 2026 |
+| 90 | Aug 3 to Oct 31 | Nov 2 to Jan 30 | Feb 2, 2027 |
+
+At day 28 the simulated pricing page rose from 100 to 200 clicks. The measured relative change was 100%. In the year-earlier fixture traffic was flat, so the adjusted change remained 100 percentage points. When I omitted the after row, the checkpoint stayed pending with a search note. The next successful check replaced the pending checkpoint. Rerunning completed windows produced no duplicates.
+
+Both windows need at least 100 impressions by default. If either has at least 20 clicks, the tracker uses clicks. Otherwise it uses impressions. A zero denominator yields insufficient evidence. A change of at least 15% in either direction triggers an improved or worse verdict. Override `minImpressions`, `minClicks` or `thresholdPct` when the default assumptions do not fit your property.
+
+The seasonal comparison uses the same weekdays 364 days earlier. It subtracts last year's percentage change from this year's. Older windows can fall outside Search Console retention. Read the availability note before interpreting a comparison. A simultaneous Google update, pricing campaign or tracking change can explain part of the result. Traffic gains alone never verify deployment.
+
+Calibration uses at most one eligible checkpoint per currently verified issue. It takes the latest deployed, measured checkpoint with sufficient data and no listed update conflict. It uses the adjusted verdict where available. For a family with N outcomes, the multiplier is 1 plus half the difference between improvements and declines divided by N plus 3, bounded between 0.75 and 1.25. One improvement gives 1.125. Four nested windows on one issue still contribute one observation.
+
+**Copy this prompt**
+
+> Use @getwickedgrowth/seo to preview issues.outcomes with record false. Show each due day, coverage, deployment observation, affected URLs, before and after dates, metric, raw change, seasonal comparison and caveats. Separate missing evidence from a failed fix. Save the measurements for the authorized project, run reporting.progress and show whether the recommendation from issues.next changed. Avoid claiming causality.
+
+## 05 / Review the schedule and notifications
+
+```sh
+gwg-seo schedule --project example
+```
+
+This previews launchd files on macOS or crontab lines elsewhere. Review the executable, store root, local time and permissions. Installation requires a separate `--install` action. The daily job checks index status for exact conversion and high-value URLs when a Google property is available. The weekly job syncs the ledger, checks due outcomes and prepares a progress summary. If you miss a date, the next run checks outstanding windows. A later verification describes the site at recheck time.
+
+Manual webhooks require `notify: true` on `issues.sync` or `reporting.progress`. Scheduled notifications default to off. Enable them separately through `project.profile` with `scheduledNotifications: true` after reviewing the endpoint and data recipients. A changed endpoint resets that permission unless explicitly granted again. Set `webhookUrl` to null to remove the destination. The report hides the URL. The local profile still stores it, so restrict access to the storage directory and backups.
+
+Alerts can disclose page paths and issue codes. Weekly JSON also includes activity, baseline totals, priorities and scores. Query strings and fragments are removed from outbound page links. Use only an authorized HTTPS destination. The sender refuses redirects and retries a transient failure once. A failed notification leaves the local ledger intact.
+
+**Copy this prompt**
+
+> Use @getwickedgrowth/seo to preview the schedule for my saved project. Check that the jobs use my intended storage directory and that exact conversion pages have a Search Console property. Describe the daily and weekly steps. Show whether scheduled delivery is enabled without printing a webhook URL. Do not install jobs, change settings or send notifications.
+
+## Reproduce the fixture checks
+
+From the repository root, run `npm run build`, then `node --test test/outcomes.test.mjs`. The tests use temporary storage, a loopback HTTP server, a local webhook receiver, injected dates and simulated Google responses. The scheduler runs in-process. No live Google account, external endpoint or installed system job is required.

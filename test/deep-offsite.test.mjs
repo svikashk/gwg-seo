@@ -108,7 +108,7 @@ const responses = {
             url_from: 'https://news.site/story',
             domain_from: 'news.site',
             domain_from_rank: 600,
-            url_to: `${base}/gone`,
+            url_to: 'https://example.com/gone',
             anchor: 'great guide',
             dofollow: true,
             last_seen: '2026-11-20 00:00:00 +00:00',
@@ -118,7 +118,7 @@ const responses = {
             url_from: 'https://small.blog/post',
             domain_from: 'small.blog',
             domain_from_rank: 120,
-            url_to: `${base}/gone`,
+            url_to: 'https://example.com/gone',
             anchor: 'example',
             dofollow: false,
             last_seen: '2026-11-10 00:00:00 +00:00',
@@ -127,7 +127,7 @@ const responses = {
             url_from: 'https://other.site/a',
             domain_from: 'other.site',
             domain_from_rank: 80,
-            url_to: `${base}/live`,
+            url_to: 'https://example.com/live',
             anchor: 'click here',
             dofollow: true,
             last_seen: '2026-11-15 00:00:00 +00:00',
@@ -330,7 +330,16 @@ test('links.referring-domains sorts by rank and computes nofollow share', async 
   assert(r.coverage.reasons.some((x) => x.includes('Showing 2 of 820')))
 })
 
-test('links.lost groups by target and probes live status', async () => {
+async function localProbes(t) {
+  // Keep the provider targets in scope while the local HTTP fixture serves the page.
+  const { Network } = await import('../dist/network.js')
+  const oldHop = Network.prototype.hop
+  t.mock.method(Network.prototype, 'hop', function (url, method) {
+    return oldHop.call(this, new URL(new URL(url).pathname, base).href, method)
+  })
+}
+test('links.lost groups by target and probes live status', async (t) => {
+  await localProbes(t)
   const r = await runReport(
     'links.lost',
     {
@@ -368,7 +377,8 @@ test('links.lost groups by target and probes live status', async () => {
   )
 })
 
-test('links.lost leaves private targets unverified without allowPrivate', async () => {
+test('links.lost leaves private targets unverified without allowPrivate', async (t) => {
+  await localProbes(t)
   const r = await runReport(
     'links.lost',
     { target: 'example.com', allowPaid: true },
@@ -461,6 +471,13 @@ const answer = (prompt, provider, citations, mentioned, cited) => ({
   brand: { mentioned, position: mentioned ? 1 : null, cited },
   competitors: {},
   citedDomains: [],
+  mode: 'search',
+  evidence: {
+    citedSources: citations.map((url) => ({ url, spans: 1 })),
+    retrievedSources: [],
+    generatedUrls: [],
+    verifiedCitations: null,
+  },
   citations,
   excerpt: '',
 })
@@ -559,11 +576,16 @@ test('ai.citations joins GA4 AI referral sessions per landing page', async () =>
           dimensionValues: [
             { value: 'chatgpt.com' },
             { value: '/templates?utm_source=chatgpt.com' },
+            { value: 'www.example.com' },
           ],
           metricValues: [{ value: '7' }],
         },
         {
-          dimensionValues: [{ value: 'perplexity.ai' }, { value: '/pricing' }],
+          dimensionValues: [
+            { value: 'perplexity.ai' },
+            { value: '/pricing' },
+            { value: 'example.com' },
+          ],
           metricValues: [{ value: '3' }],
         },
       ],

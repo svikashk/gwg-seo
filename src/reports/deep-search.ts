@@ -66,7 +66,7 @@ const agentQueries = define({
   category: 'search',
   requires: ['google-search-console'],
   description:
-    'Split Search Console queries into human, AI-agent and uncertain using explainable signals (length, prompt grammar, operators, enumerations, zero-click patterns). Shows what agents research and which pages they hit, plus human-only totals.',
+    'Classify Search Console query patterns as human-like, agent-like or uncertain using wording and click signals. Review example queries and page shares. These labels cannot identify who searched.',
   schema: z.strictObject({
     ...base,
     limit,
@@ -210,7 +210,7 @@ const agentQueries = define({
           'agent-traffic-dominant',
           input.site,
           `${pct(agentShare)} of impressions in the read rows come from queries classified as AI-agent (${byAudience.agent.queries} queries, ${byAudience.agent.clicks} clicks).`,
-          'Spot-check the top agent queries below. If the split holds, rerun growth reports (quick wins, CTR gaps, decay) with audience "human" so agent impressions do not distort CTR and position.',
+          'Spot-check the top agent-like queries. Compare the unfiltered report with audience "human" to see how sensitive CTR and position are to the classification.',
         ),
       )
     for (const p of pages.filter((x) => x.agentShare >= 0.8).slice(0, 25))
@@ -218,8 +218,8 @@ const agentQueries = define({
         finding(
           'agent-research-page',
           p.page,
-          `${pct(p.agentShare)} of this page's ${p.impressions} impressions come from ${p.agentQueries} AI-agent queries.`,
-          'AI agents research this page. Check that its facts, prices and dates are current and stated plainly in the HTML, since assistants may quote it.',
+          `${pct(p.agentShare)} of this page's ${p.impressions} impressions come from ${p.agentQueries} agent-like queries.`,
+          'Review the query patterns and check crawler logs separately for observed fetches. Check that facts, prices and dates are current in the HTML.',
         ),
       )
 
@@ -232,10 +232,10 @@ const agentQueries = define({
         thresholds: options,
         signalCatalog: SIGNALS,
         totals: { all, ...byAudience },
-        agentImpressionShare: round(agentShare, 3),
+        agentImpressionShare: all.impressions ? round(agentShare, 3) : null,
         humanOnly: {
           ...byAudience.human,
-          note: 'Human-only totals exclude agent and uncertain queries.',
+          note: 'This estimate counts human-like queries only. The human filter on other reports includes uncertain queries.',
         },
         signalFrequency: [...signalCounts]
           .sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]))

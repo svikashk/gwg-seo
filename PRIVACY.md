@@ -45,11 +45,36 @@ variants to trace redirects. Each request carries the same GWG-SEO user agent.
 
 Optional provider reports send their inputs to the provider you configure:
 PageSpeed Insights receives page URLs; Bing Webmaster Tools receives your site
-URL; DataForSEO receives keywords, domains, and location settings; OpenAI,
-Anthropic, and Perplexity receive the prompts you run, which may include your
+URL. DataForSEO can receive keywords, brand names, domains, Place IDs,
+coordinates, dates and location settings. Ahrefs receives the target domain
+and report settings, including country and date where applicable. OpenAI,
+Anthropic, Perplexity and Gemini receive the prompts you run, which may include your
 brand and competitor names. Their keys come from environment variables and
 are sent only to their own API hosts. Those providers process the data under
 their own terms and may bill your account.
+
+Search tools can send derived queries to search providers. The optional Google
+AI surfaces send each prompt and market settings to DataForSEO. An optional
+sentiment judge sends brand sentences to the selected judge provider. Citation
+verification requests candidate URLs on your brand domain and may first
+request a Gemini grounding redirect. It checks robots policy and follows
+allowed redirects. Enabling it discloses ordinary website request data.
+
+Fresh `ai.prompt-changes`, `ai.visibility-score` and `ai.competitor-gaps` runs
+save prompts, bounded answer excerpts, brand sentences, reported search queries
+and source URLs locally when a store is available. Reusing a snapshot and
+running `ai.fact-check` keep answer analysis local. References included with
+facts are treated as text and never fetched. Only share inputs that these
+providers and your agent client may process.
+
+Competitive research can fetch public pages supplied by the operator or
+returned by providers. This includes ranking pages, articles mentioning a
+brand, referring pages and link destinations. Reports may contain excerpts,
+headings and URLs including query parameters. Avoid confidential URLs.
+`competitors.monitor` saves queries, domains and observations including titles,
+URLs, ranks and text hashes in local storage for comparisons. The baseline
+excludes raw page bodies. A research cost preview skips provider calls,
+page checks and monitor updates.
 
 `site.indexnow` sends URLs to IndexNow (api.indexnow.org, which shares them with
 participating search engines) only when you set `submit: true`. With `verify`,
@@ -58,7 +83,7 @@ from Google, Bing, OpenAI, Perplexity, and Apple and run DNS lookups on IPs from
 your log. `site.render-compare` loads pages in a local headless browser when
 Playwright is installed.
 
-`site.access-logs` reads a local log file you name. The CLI allows it; an MCP
+`site.access-logs`, `site.ai-bot-fetches` and `site.crawl-budget` read a local log file you name. The budget report verifies Google and Bing crawler IPs by default using vendor range files and DNS lookups. Set `verify: false` for local analysis of self-declared identities. The CLI allows it; an MCP
 server allows it only when its operator starts it with `--allow-files`. Log
 contents stay local unless you share the report.
 
@@ -71,6 +96,7 @@ may subsequently be processed or retained by that client's model or service.
 Local data lives under `~/.gwg-seo`, or the directory specified by `GWG_SEO_HOME`.
 Project settings, snapshots, saved crawls and index checks, saved keyword lists,
 AI prompt runs, and saved OAuth credentials use separate JSON files.
+Large crawls create a dedicated `crawls/<id>/` directory containing the pending URL queue, metadata, page records, URL fingerprints, graph edges and exports. URLs can include sensitive query strings. Keep the store private and remove that crawl directory when it is no longer needed.
 The directory uses mode 0700 and files use 0600 on systems that enforce POSIX
 permissions. Credentials are not encrypted at rest. Protect your user account,
 backups, and environment variables. Imported CSVs are read without being copied
@@ -88,3 +114,9 @@ URLs with sensitive query strings; review them before sharing.
 standalone, escape report content, and block scripts and external resources.
 Package installation and updates use npm and its dependency registry according
 to your npm configuration.
+
+## Local edits, exported logs and search events
+
+The local issue edit command previews file paths, replacement text and hashes. Applying an edit requires a matching approval digest. Keep terminal history, snapshots and Markdown tickets private. CloudFront and Cloudflare inputs are local exported files. Crawler verification can trigger the external IP checks described above.
+
+The optional latestCompleted setting on search.update-impact requests the public Google Search Status Dashboard incidents feed. It sends no project query. Conversion counts supplied to the action list and month plan are used locally. If saved, reports may contain these counts.

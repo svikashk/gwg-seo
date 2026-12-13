@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { crawlCore, inspectSitemap } from '../crawl.js'
 import type { Page } from '../html.js'
 import { type Finding, report, webUrl } from '../model.js'
+import { googleNoindex } from '../robots-directives.js'
 import { define, type RunContext } from './shared.js'
 import { crawlerRules } from './technical-site.js'
 
@@ -41,8 +42,7 @@ const AREAS: Record<AuditCheck['area'], string> = {
   'ai-access': 'AI and search crawler access',
 }
 
-const indexable = (p: Page) =>
-  p.status < 400 && !p.robots.some((r) => /\b(noindex|none)\b/i.test(r))
+const indexable = (p: Page) => p.status === 200 && !googleNoindex(p.robots)
 const share = (n: number, d: number) => (d ? n / d : 0)
 const list = (urls: string[], max = 3) =>
   urls.slice(0, max).join(', ') +
@@ -51,8 +51,10 @@ const list = (urls: string[], max = 3) =>
 /** Score a crawled sample against GWG's fixed SEO audit rubric. */
 export function scoreSeoAudit(input: SeoAuditInput) {
   const checks: AuditCheck[] = []
-  const home = input.pages.find((p) => p.url === input.start) ?? input.pages[0]
-  const ok = input.pages.filter((p) => p.status < 400)
+  const home = input.pages.find(
+    (p) => p.url === input.start || p.redirects[0]?.url === input.start,
+  )
+  const ok = input.pages.filter((p) => p.status === 200)
   const add = (
     id: string,
     area: AuditCheck['area'],
@@ -123,7 +125,7 @@ export function scoreSeoAudit(input: SeoAuditInput) {
       'indexing',
       'Start page loads',
       10,
-      home.status < 400 ? 'pass' : 'fail',
+      home.status === 200 ? 'pass' : 'fail',
       `HTTP ${home.status}${home.redirects.length ? ` after ${home.redirects.length} redirect${home.redirects.length > 1 ? 's' : ''}` : ''}.`,
       'The page people and crawlers land on must return HTTP 200.',
     )
@@ -396,7 +398,8 @@ export function scoreSeoAudit(input: SeoAuditInput) {
 
   const max = checks.reduce((n, c) => n + (c.status === 'skip' ? 0 : c.max), 0)
   const got = checks.reduce((n, c) => n + c.points, 0)
-  const score = max ? Math.round((got / max) * 100) : 0
+  const score =
+    home?.status !== 200 ? null : max ? Math.round((got / max) * 100) : 0
   const areas = Object.entries(AREAS).map(([id, name]) => {
     const own = checks.filter((c) => c.area === id && c.status !== 'skip')
     const m = own.reduce((n, c) => n + c.max, 0)
@@ -446,6 +449,7 @@ export async function seoAudit(
     maxDepth: 2,
   })
   const pages = (crawl.result.data as { pages: Page[] }).pages
+  reasons.push(...crawl.result.coverage.reasons)
   const startUrl = pages[0]?.url ?? start
   let crawlers: SeoAuditInput['crawlers'] = []
   let robotsFound = false
@@ -510,7 +514,12 @@ export async function seoAudit(
     reasons,
     a.findings,
   )
-  if (!pages.length) r.coverage.status = 'unavailable'
+  if (a.score === null) {
+    r.coverage.status = 'unavailable'
+    r.coverage.reasons.push(
+      'The start page did not return inspectable HTTP 200 HTML. No overall score was calculated.',
+    )
+  }
   return r
 }
 

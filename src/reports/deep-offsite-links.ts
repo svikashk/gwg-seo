@@ -1,11 +1,21 @@
 import { z } from 'zod'
-import { type Finding, failure, GwgError, report } from '../model.js'
+import { type Finding, failure, GwgError, report, webUrl } from '../model.js'
 import { Network } from '../network.js'
+import { ahrefs, requirePaidAhrefs } from '../providers/ahrefs.js'
 import {
+  ahrefsCall,
+  backlinksCall,
+  costPreview,
+  dryRun,
+  serpCall,
+} from '../providers/cost.js'
+import {
+  batchReasons,
   dataForSeo,
   items,
   num,
   obj,
+  paidBatch,
   requirePaid,
   str,
 } from '../providers/dataforseo.js'
@@ -38,7 +48,7 @@ export const market = {
     .describe('DataForSEO location code (default 2840 = United States)'),
   languageCode: z
     .string()
-    .regex(/^[a-z]{2}(-[a-z]{2})?$/i)
+    .regex(/^[a-z]{2}(-[a-z]{2,4})?$/i)
     .optional()
     .describe('Language code (default en)'),
 }
@@ -57,21 +67,162 @@ export const ESTIMATE =
 export function sumCost(a: number | null, b: number | null) {
   return a === null && b === null ? null : (a ?? 0) + (b ?? 0)
 }
-const meta = (cost: number | null) => ({
+export const meta = (cost: number | null) => ({
   provider: 'DataForSEO',
-  costUsd: cost === null ? null : Math.round(cost * 10000) / 10000,
+  costUsd: cost === null ? null : Math.round(cost * 1_000_000) / 1_000_000,
+  ahrefsUnits: null as number | null,
 })
+export const ahrefsMeta = (units: number | null) => ({
+  provider: 'Ahrefs',
+  costUsd: null as number | null,
+  ahrefsUnits: units,
+})
+export const AHREFS_ESTIMATE =
+  "Figures come from Ahrefs' own crawler and keyword index. They are estimates, not a complete or measured view, and differ from Google's data and from DataForSEO."
+export const provider = z
+  .enum(['dataforseo', 'ahrefs'])
+  .optional()
+  .describe('Data provider (default dataforseo). ahrefs needs AHREFS_API_KEY.')
 /** DataForSEO filter timestamp format. */
 const stamp = (d: string) => `${d} 00:00:00 +00:00`
 export const hostMatches = (host: string, domain: string) => {
   const h = host.toLowerCase().replace(/^www\./, '')
   return !!domain && (h === domain || h.endsWith(`.${domain}`))
 }
+function sampleReasons(result: Record<string, unknown>[], limit: number) {
+  const total = num(result[0]?.total_count),
+    count = items(result, limit).length
+  return total !== null && total > count
+    ? [`Showing ${count} of ${total} provider rows before local filtering.`]
+    : total === null && count >= limit
+      ? [`Row limit ${limit} reached. This is a sample.`]
+      : []
+}
 function domainOrThrow(value: string) {
   const d = normalizeDomain(value)
   if (!d)
     throw new GwgError('INVALID_INPUT', 'Provide a domain such as example.com.')
   return d
+}
+
+type Market = { locationCode?: number; languageCode?: string }
+/** One AI Overview or AI Mode reference: the source the surface attached to its answer. */
+export type GoogleAiReference = { url: string; domain: string; title: string }
+function references(block: Record<string, unknown> | undefined) {
+  if (!block) return []
+  return [
+    ...(Array.isArray(block.references) ? block.references : []),
+    ...(Array.isArray(block.items) ? block.items : []).flatMap((el) => {
+      const e = obj(el)
+      return Array.isArray(e.references) ? e.references : []
+    }),
+  ]
+    .map(obj)
+    .map((x): GoogleAiReference => {
+      let url = ''
+      let host = str(x.domain, 253).toLowerCase()
+      if (x.url)
+        try {
+          url = webUrl(String(x.url))
+          host = new URL(url).hostname.toLowerCase()
+        } catch {
+          host = ''
+        }
+      return {
+        domain: host.replace(/^www\./, ''),
+        url,
+        title: str(x.title, 200),
+      }
+    })
+    .filter((x) => x.domain)
+}
+function overviewText(block: Record<string, unknown> | undefined) {
+  if (!block) return ''
+  const own = str(block.markdown, 20000) || str(block.text, 20000)
+  const parts = (Array.isArray(block.items) ? block.items : []).map((el) => {
+    const e = obj(el)
+    return str(e.markdown, 4000) || str(e.text, 4000)
+  })
+  return [own, ...parts].filter(Boolean).join('\n').slice(0, 20000)
+}
+/**
+ * Google AI Overview for one query from a live DataForSEO organic SERP with
+ * load_async_ai_overview: presence, its text, the references it attached, and
+ * the domain's organic position. Paid; callers must confirm allowPaid.
+ */
+export async function googleAiOverview(
+  keyword: string,
+  domain: string,
+  market: Market,
+  ctx: RunContext,
+  depth = 10,
+) {
+  const r = await dataForSeo(
+    'serp/google/organic/live/advanced',
+    {
+      keyword,
+      location_code: market.locationCode ?? 2840,
+      language_code: (market.languageCode ?? 'en').toLowerCase(),
+      depth,
+      load_async_ai_overview: true,
+    },
+    ctx,
+  )
+  if (!Array.isArray(r.result[0]?.items))
+    throw new GwgError('DATAFORSEO_RESPONSE', 'No SERP item list returned.')
+  const all = items(r.result, 300)
+  const overview = all.find((i) => i.type === 'ai_overview')
+  const refs = references(overview)
+  const organic = all
+    .filter((i) => i.type === 'organic')
+    .sort(
+      (a, b) => (num(a.rank_absolute) ?? 999) - (num(b.rank_absolute) ?? 999),
+    )
+  const hit = organic.find((o) => hostMatches(str(o.domain, 253), domain))
+  return {
+    present: !!overview,
+    text: overviewText(overview),
+    references: refs,
+    citedUrls: [
+      ...new Set(
+        refs
+          .filter((x) => x.url && hostMatches(x.domain, domain))
+          .map((x) => x.url),
+      ),
+    ].sort(),
+    citedDomains: [...new Set(refs.map((x) => x.domain))].sort(),
+    organicPosition: hit ? num(hit.rank_group) : null,
+    organicUrl: hit ? str(hit.url) : null,
+    cost: r.cost,
+  }
+}
+/**
+ * Google AI Mode answer for one query from DataForSEO's AI Mode live SERP:
+ * presence, text and the references attached to the answer. Paid.
+ */
+export async function googleAiMode(
+  keyword: string,
+  market: Market,
+  ctx: RunContext,
+) {
+  const r = await dataForSeo(
+    'serp/google/ai_mode/live/advanced',
+    {
+      keyword,
+      location_code: market.locationCode ?? 2840,
+      language_code: (market.languageCode ?? 'en').toLowerCase(),
+    },
+    ctx,
+  )
+  if (!Array.isArray(r.result[0]?.items))
+    throw new GwgError('DATAFORSEO_RESPONSE', 'No AI Mode item list returned.')
+  const block = items(r.result, 50).find((i) => i.type === 'ai_overview')
+  return {
+    present: !!block,
+    text: overviewText(block),
+    references: references(block),
+    cost: r.cost,
+  }
 }
 
 type Probe = {
@@ -153,8 +304,18 @@ const linkReports: ReportDefinition[] = [
         .optional()
         .describe('Months of new/lost history (default 6)'),
       allowPaid,
+      dryRun,
     }),
     run: async (input, ctx) => {
+      if (input.dryRun)
+        return costPreview('links.overview', [
+          backlinksCall('backlinks/summary/live', 1, 1),
+          backlinksCall(
+            'backlinks/timeseries_new_lost_summary/live',
+            1,
+            (input.months ?? 6) + 1,
+          ),
+        ])
       requirePaid(input.allowPaid)
       const domain = domainOrThrow(input.target)
       const summary = await dataForSeo(
@@ -169,17 +330,26 @@ const linkReports: ReportDefinition[] = [
       const s = summary.result[0] ?? {}
       const today = isoDay(ctx.now ?? new Date())
       const months = input.months ?? 6
+      const monthStart = new Date(`${today.slice(0, 7)}-01T00:00:00Z`)
+      monthStart.setUTCMonth(monthStart.getUTCMonth() - months)
+      const failures: { item: string; code: string }[] = []
       const history = await dataForSeo(
         'backlinks/timeseries_new_lost_summary/live',
         {
           target: domain,
-          date_from: addDays(today, -months * 31),
+          date_from: isoDay(monthStart),
           date_to: today,
           group_range: 'month',
           include_subdomains: true,
         },
         ctx,
-      )
+      ).catch((error) => {
+        failures.push({
+          item: 'history',
+          code: error instanceof GwgError ? error.code : 'FAILED',
+        })
+        return { result: [], cost: null }
+      })
       const series = items(history.result, 60)
         .map((i) => ({
           date: str(i.date, 40).slice(0, 10),
@@ -190,7 +360,15 @@ const linkReports: ReportDefinition[] = [
         }))
         .sort((a, b) => a.date.localeCompare(b.date))
       const findings: Finding[] = []
-      const recent = series.slice(-3)
+      const recent = series
+        .filter(
+          (r) =>
+            r.date &&
+            r.date.slice(0, 7) < today.slice(0, 7) &&
+            r.newReferringDomains !== null &&
+            r.lostReferringDomains !== null,
+        )
+        .slice(-3)
       const gained = recent.reduce(
         (a, r) => a + (r.newReferringDomains ?? 0),
         0,
@@ -201,7 +379,7 @@ const linkReports: ReportDefinition[] = [
           code: 'referring-domains-net-loss',
           severity: 'review',
           url: `https://${domain}/`,
-          observation: `Over the last ${recent.length} months, ${lost} referring domains were lost and ${gained} gained.`,
+          observation: `Across ${recent.length} completed monthly observations, ${lost} referring domains were lost and ${gained} gained.`,
           verify:
             'Run links.lost for the same period and check whether the lost links pointed at pages that now error or redirect.',
         })
@@ -223,10 +401,15 @@ const linkReports: ReportDefinition[] = [
             firstSeen: str(s.first_seen, 40) || null,
           },
           history: series,
+          failures,
         },
         [
           ESTIMATE,
-          'Monthly new/lost counts reflect when DataForSEO observed a change, which can lag the real change by weeks.',
+          ...batchReasons(
+            { failures, skipped: [], stoppedBy: null },
+            'history requests',
+          ),
+          'The net-loss check excludes the current partial month. Monthly new/lost counts reflect when DataForSEO observed a change, which can lag the real change by weeks.',
         ],
         findings,
       )
@@ -235,14 +418,88 @@ const linkReports: ReportDefinition[] = [
   define({
     id: 'links.referring-domains',
     category: 'keywords',
-    requires: ['dataforseo'],
+    requires: ['dataforseo', 'ahrefs'],
     description:
-      'Top referring domains for a domain with rank, backlink count, nofollow share, first seen, and spam score (DataForSEO Backlinks API). Paid; requires allowPaid: true.',
-    schema: z.strictObject({ target, limit: limit(1000, 100), allowPaid }),
+      'Top referring domains for a domain with rank, backlink count, nofollow share, first seen, and spam score, from the DataForSEO Backlinks API or the Ahrefs API (either one). Paid; requires allowPaid: true.',
+    schema: z.strictObject({
+      target,
+      limit: limit(1000, 100),
+      provider,
+      allowPaid,
+      dryRun,
+    }),
     run: async (input, ctx) => {
-      requirePaid(input.allowPaid)
-      const domain = domainOrThrow(input.target)
       const n = input.limit ?? 100
+      const viaAhrefs = input.provider === 'ahrefs'
+      if (input.dryRun)
+        return costPreview('links.referring-domains', [
+          viaAhrefs
+            ? ahrefsCall('site-explorer/refdomains', 1, n, [1, 1, 1, 1, 1, 1])
+            : backlinksCall('backlinks/referring_domains/live', 1, n),
+        ])
+      if (viaAhrefs) requirePaidAhrefs(input.allowPaid)
+      else requirePaid(input.allowPaid)
+      const domain = domainOrThrow(input.target)
+      if (viaAhrefs) {
+        const r = await ahrefs(
+          'site-explorer/refdomains',
+          {
+            target: domain,
+            mode: 'subdomains',
+            history: 'live',
+            select:
+              'domain,domain_rating,links_to_target,dofollow_links,first_seen,is_spam',
+            order_by: 'domain_rating:desc',
+            limit: n,
+          },
+          'refdomains',
+          ctx,
+        )
+        const rows = r.rows
+          .slice(0, n)
+          .map((i) => {
+            const backlinks = num(i.links_to_target)
+            const dofollow = num(i.dofollow_links)
+            return {
+              domain: str(i.domain, 253).toLowerCase(),
+              rank: num(i.domain_rating),
+              backlinks,
+              nofollowShare:
+                backlinks && dofollow !== null
+                  ? Math.round(((backlinks - dofollow) / backlinks) * 1000) /
+                    1000
+                  : null,
+              firstSeen: str(i.first_seen, 40).slice(0, 10) || null,
+              spamScore: null,
+              spam: typeof i.is_spam === 'boolean' ? i.is_spam : null,
+            }
+          })
+          .filter((x) => x.domain)
+          .sort(
+            (a, b) =>
+              (b.rank ?? -1) - (a.rank ?? -1) ||
+              a.domain.localeCompare(b.domain),
+          )
+        const reasons = [
+          AHREFS_ESTIMATE,
+          'rank is Ahrefs Domain Rating (0 to 100), not DataForSEO rank; spamScore is not provided by Ahrefs (see spam).',
+          'Ahrefs nofollow share counts every link without dofollow (nofollow, ugc, sponsored) as nofollow.',
+        ]
+        if (rows.length >= n)
+          reasons.push(
+            `Row limit ${n} reached; more referring domains may exist.`,
+          )
+        return report(
+          'links.referring-domains',
+          {
+            target: domain,
+            ...ahrefsMeta(r.units),
+            total: null,
+            domains: rows,
+          },
+          reasons,
+        )
+      }
       const r = await dataForSeo(
         'backlinks/referring_domains/live',
         {
@@ -271,6 +528,7 @@ const linkReports: ReportDefinition[] = [
                 : null,
             firstSeen: str(i.first_seen, 40).slice(0, 10) || null,
             spamScore: num(i.backlinks_spam_score),
+            spam: null,
           }
         })
         .filter((x) => x.domain)
@@ -305,8 +563,15 @@ const linkReports: ReportDefinition[] = [
         .optional()
         .describe('Status-probe each lost target URL (default true, max 100)'),
       allowPaid,
+      dryRun,
     }),
     run: async (input, ctx) => {
+      if (input.dryRun)
+        return costPreview(
+          'links.lost',
+          [backlinksCall('backlinks/backlinks/live', 1, input.limit ?? 300)],
+          ['Target status probes are free website requests.'],
+        )
       requirePaid(input.allowPaid)
       const domain = domainOrThrow(input.target)
       const today = isoDay(ctx.now ?? new Date())
@@ -328,7 +593,7 @@ const linkReports: ReportDefinition[] = [
           filters: [
             ['last_seen', '>=', stamp(startDate)],
             'and',
-            ['last_seen', '<=', stamp(addDays(endDate, 1))],
+            ['last_seen', '<', stamp(addDays(endDate, 1))],
           ],
           order_by: ['domain_from_rank,desc'],
           limit: n,
@@ -357,13 +622,24 @@ const linkReports: ReportDefinition[] = [
       )
       const reasons = [
         ESTIMATE,
+        ...sampleReasons(r.result, n),
         'A lost link may have been removed, moved, or simply not recrawled yet. Check the source page before outreach.',
       ]
       const probed = new Map<string, Probe>()
       if (input.probeTargets !== false) {
-        // DataForSEO reports url_to as a page of the target, so every
-        // HTTP(S) target is probed (private addresses stay blocked).
-        const own = targets.filter((t) => /^https?:\/\//i.test(t))
+        const own = targets.filter((t) => {
+          try {
+            const host = new URL(webUrl(t)).hostname
+            if (hostMatches(host, domain)) return true
+          } catch {}
+          probed.set(t, {
+            url: t,
+            status: null,
+            outcome: 'unverified',
+            reason: 'SCOPE_MISMATCH',
+          })
+          return false
+        })
         for (const p of await probe(own.slice(0, 100), ctx))
           probed.set(p.url, p)
         if (own.length > 100)
@@ -433,10 +709,28 @@ const linkReports: ReportDefinition[] = [
     schema: z.strictObject({
       target,
       competitors: z.array(target).min(1).max(5),
+      minCompetitors: z
+        .number()
+        .int()
+        .min(1)
+        .max(5)
+        .optional()
+        .describe(
+          'Minimum number of distinct linking targets in the intersection (default 1).',
+        ),
       limit: limit(1000, 200),
       allowPaid,
+      dryRun,
     }),
     run: async (input, ctx) => {
+      if (input.dryRun)
+        return costPreview('links.gap', [
+          backlinksCall(
+            'backlinks/domain_intersection/live',
+            1,
+            input.limit ?? 200,
+          ),
+        ])
       requirePaid(input.allowPaid)
       const domain = domainOrThrow(input.target)
       const rivals = [...new Set(input.competitors.map(domainOrThrow))].filter(
@@ -446,6 +740,12 @@ const linkReports: ReportDefinition[] = [
         throw new GwgError(
           'INVALID_INPUT',
           'Competitors must differ from the target.',
+        )
+      const minimum = input.minCompetitors ?? 1
+      if (minimum > rivals.length)
+        throw new GwgError(
+          'INVALID_INPUT',
+          'minCompetitors exceeds the number of distinct rival domains.',
         )
       const n = input.limit ?? 200
       const targets: Record<string, string> = {}
@@ -458,8 +758,9 @@ const linkReports: ReportDefinition[] = [
           targets,
           exclude_targets: [domain],
           include_subdomains: true,
-          intersection_mode: 'partial',
-          order_by: ['1.rank,desc'],
+          intersection_mode:
+            minimum === rivals.length && minimum > 1 ? 'partial' : 'all',
+          order_by: ['backlinks,desc'],
           limit: n,
         },
         ctx,
@@ -471,12 +772,14 @@ const linkReports: ReportDefinition[] = [
             Object.entries(inter).map(([k, v]) => ({ ...obj(v), key: k }))
           const referrer =
             entries.map((e) => str(e.domain, 253)).find(Boolean) ||
-            str(i.domain, 253)
+            str(i.domain, 253) ||
+            entries.map((e) => str(e.target, 253)).find(Boolean) ||
+            ''
           const linksTo = entries
             .filter(
               (e) => Object.keys(e).length > 1 && (num(e.backlinks) ?? 1) > 0,
             )
-            .map((e) => targets[e.key] ?? str(e.target, 253))
+            .map((e) => targets[e.key] ?? '')
             .filter(Boolean)
           return {
             domain: referrer.toLowerCase(),
@@ -485,7 +788,12 @@ const linkReports: ReportDefinition[] = [
             backlinks: entries.reduce((a, e) => a + (num(e.backlinks) ?? 0), 0),
           }
         })
-        .filter((x) => x.domain && !hostMatches(x.domain, domain))
+        .filter(
+          (x) =>
+            x.domain &&
+            !hostMatches(x.domain, domain) &&
+            x.linksTo.length >= minimum,
+        )
         .sort(
           (a, b) =>
             b.linksTo.length - a.linksTo.length ||
@@ -508,6 +816,7 @@ const linkReports: ReportDefinition[] = [
         {
           target: domain,
           competitors: rivals,
+          minCompetitors: minimum,
           ...meta(r.cost),
           domains: rows.map((x) => ({
             ...x,
@@ -516,6 +825,7 @@ const linkReports: ReportDefinition[] = [
         },
         [
           ESTIMATE,
+          ...sampleReasons(r.result, n),
           'Absence of a link in this index does not prove the site never linked to you.',
         ],
         findings,
@@ -537,8 +847,13 @@ const linkReports: ReportDefinition[] = [
         .describe('Terms that mark an anchor as branded'),
       limit: limit(1000, 200),
       allowPaid,
+      dryRun,
     }),
     run: async (input, ctx) => {
+      if (input.dryRun)
+        return costPreview('links.anchors', [
+          backlinksCall('backlinks/anchors/live', 1, input.limit ?? 200),
+        ])
       requirePaid(input.allowPaid)
       const domain = domainOrThrow(input.target)
       const n = input.limit ?? 200
@@ -553,7 +868,7 @@ const linkReports: ReportDefinition[] = [
         ctx,
       )
       const brand = [
-        domain.split('.')[0] ?? '',
+        domain.split('.').length === 2 ? (domain.split('.')[0] ?? '') : '',
         ...(input.brandTerms ?? []).map((t) => t.toLowerCase()),
       ].filter(Boolean)
       const generic =
@@ -562,7 +877,9 @@ const linkReports: ReportDefinition[] = [
         const t = a.trim().toLowerCase()
         if (!t) return 'empty'
         if (/^(https?:\/\/|www\.)/.test(t) || t.includes(domain)) return 'url'
-        if (brand.some((b) => t.includes(b))) return 'branded'
+        const words = (text: string) =>
+          ` ${text.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `
+        if (brand.some((b) => words(t).includes(words(b)))) return 'branded'
         if (generic.test(t)) return 'generic'
         return 'other'
       }
@@ -598,6 +915,8 @@ const linkReports: ReportDefinition[] = [
         { target: domain, ...meta(r.cost), distribution, anchors: rows },
         [
           ESTIMATE,
+          ...sampleReasons(r.result, n),
+          'Shares use the sum of referring domains per returned anchor. The same domain can appear under more than one anchor.',
           'Anchor classification is a keyword heuristic. Add brandTerms for brand names that differ from the domain.',
         ],
       )
@@ -614,90 +933,52 @@ const linkReports: ReportDefinition[] = [
       keywords: z.array(z.string().trim().min(1).max(80)).min(1).max(50),
       ...market,
       allowPaid,
+      dryRun,
     }),
     run: async (input, ctx) => {
+      if (input.dryRun)
+        return costPreview('keywords.ai-overview', [
+          serpCall(
+            'serp/google/organic/live/advanced',
+            [...new Set(input.keywords.map((k) => k.toLowerCase()))],
+            20,
+            { asyncAiOverview: true },
+          ),
+        ])
       requirePaid(input.allowPaid)
       const domain = domainOrThrow(input.target)
       const keywords = [
         ...new Set(input.keywords.map((k) => k.toLowerCase())),
       ].sort()
-      let cost: number | null = null
-      const rows = []
-      const failures: { keyword: string; code: string }[] = []
-      for (const keyword of keywords) {
-        try {
-          const r = await dataForSeo(
-            'serp/google/organic/live/advanced',
-            {
-              keyword,
-              location_code: input.locationCode ?? 2840,
-              language_code: (input.languageCode ?? 'en').toLowerCase(),
-              depth: 20,
-              load_async_ai_overview: true,
-            },
-            ctx,
-          )
-          cost = sumCost(cost, r.cost)
-          const all = items(r.result, 300)
-          const overview = all.find((i) => i.type === 'ai_overview')
-          const refs = overview
-            ? [
-                ...(Array.isArray(overview.references)
-                  ? overview.references
-                  : []),
-                ...(Array.isArray(overview.items)
-                  ? overview.items
-                  : []
-                ).flatMap((el) => {
-                  const e = obj(el)
-                  return Array.isArray(e.references) ? e.references : []
-                }),
-              ]
-                .map(obj)
-                .map((x) => {
-                  const url = str(x.url)
-                  let host = str(x.domain, 253).toLowerCase()
-                  if (!host && url)
-                    try {
-                      host = new URL(url).hostname.toLowerCase()
-                    } catch {}
-                  return { domain: host.replace(/^www\./, ''), url }
-                })
-                .filter((x) => x.domain)
-            : []
-          const citedUrls = [
-            ...new Set(
-              refs
-                .filter((x) => hostMatches(x.domain, domain))
-                .map((x) => x.url),
-            ),
-          ].sort()
-          const organic = all
-            .filter((i) => i.type === 'organic')
-            .sort(
-              (a, b) =>
-                (num(a.rank_absolute) ?? 999) - (num(b.rank_absolute) ?? 999),
-            )
-          const hit = organic.find((o) =>
-            hostMatches(str(o.domain, 253), domain),
-          )
-          rows.push({
+      const batch = await paidBatch(keywords, async (keyword) => {
+        const r = await googleAiOverview(keyword, domain, input, ctx, 20)
+        return {
+          cost: r.cost,
+          value: {
             keyword,
-            aiOverview: !!overview,
-            cited: citedUrls.length > 0,
-            citedUrls,
-            citedDomains: [...new Set(refs.map((x) => x.domain))].sort(),
-            organicPosition: hit ? num(hit.rank_group) : null,
-            organicUrl: hit ? str(hit.url) : null,
-          })
-        } catch (error) {
-          if (error instanceof GwgError && error.code === 'DATAFORSEO_TASK')
-            failures.push({ keyword, code: error.code })
-          else throw error
+            aiOverview: r.present,
+            cited: r.citedUrls.length > 0,
+            citedUrls: r.citedUrls,
+            citedDomains: r.citedDomains,
+            organicPosition: r.organicPosition,
+            organicUrl: r.organicUrl,
+          },
         }
-      }
+      })
+      const rows = batch.done.map((x) => x.value)
+      const cost = batch.cost
+      const failures = batch.failures.map(({ item: keyword, code }) => ({
+        keyword,
+        code,
+      }))
       const findings: Finding[] = rows
-        .filter((r) => r.aiOverview && !r.cited)
+        .filter(
+          (r) =>
+            r.aiOverview &&
+            r.citedDomains.length > 0 &&
+            !r.cited &&
+            !r.citedDomains.some((d) => hostMatches(d, domain)),
+        )
         .map((r) => ({
           code: 'ai-overview-not-cited',
           severity: 'review' as const,
@@ -707,6 +988,7 @@ const linkReports: ReportDefinition[] = [
             'Search the keyword in the same market and read what the cited pages answer that yours does not.',
         }))
       const reasons = [
+        ...batchReasons(batch, 'keyword requests'),
         'AI Overviews vary by user, location, and time; one fetch is a sample.',
         'Google AI Mode is a separate surface and is not covered by this report.',
       ]
@@ -726,6 +1008,7 @@ const linkReports: ReportDefinition[] = [
           },
           keywords: rows,
           failures,
+          skipped: batch.skipped,
         },
         reasons,
         findings,

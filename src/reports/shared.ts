@@ -3,6 +3,7 @@ import type { GoogleContext } from '../google.js'
 import { GwgError, type Report } from '../model.js'
 import type { NetworkOptions } from '../network.js'
 import type { LocalStore } from '../store.js'
+import type { DnsResolver } from './site-dns.js'
 
 /** What a report needs before it can run. Shown in the catalog. */
 export type Requirement =
@@ -11,10 +12,14 @@ export type Requirement =
   | 'google-analytics'
   | 'bing-webmaster'
   | 'dataforseo'
+  /** AHREFS_API_KEY for the Ahrefs API v3 (paid plan with API access). */
+  | 'ahrefs'
   | 'llm'
   | 'pagespeed'
   /** GOOGLE_API_KEY with the Chrome UX Report and Knowledge Graph Search APIs enabled. */
   | 'google-api-key'
+  /** HUBSPOT_ACCESS_TOKEN from a private app with CRM read scopes. */
+  | 'hubspot'
   | 'local-file'
   | 'snapshots'
 
@@ -39,6 +44,8 @@ export type RunContext = {
   allowFiles?: boolean
   /** Overrides "today" for deterministic date defaults in tests. */
   now?: Date
+  /** DNS resolver for record lookups (tests inject a stub). */
+  dns?: DnsResolver
 }
 
 export type ReportDefinition<S extends z.ZodType = z.ZodType> = {

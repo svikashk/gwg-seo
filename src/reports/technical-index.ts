@@ -310,10 +310,12 @@ const ENV = [
   'BING_WEBMASTER_API_KEY',
   'DATAFORSEO_LOGIN',
   'DATAFORSEO_PASSWORD',
+  'AHREFS_API_KEY',
   'ANTHROPIC_API_KEY',
   'OPENAI_API_KEY',
   'PERPLEXITY_API_KEY',
   'GEMINI_API_KEY',
+  'HUBSPOT_ACCESS_TOKEN',
 ]
 export async function setupCheck(
   input: {

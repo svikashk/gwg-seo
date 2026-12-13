@@ -133,8 +133,8 @@ export function analyzeBrandedSplit(input: BrandedSplitInput) {
     return [...byKey(rows.current)].slice(0, limit).map(([key, m]) => ({
       key,
       ...m,
-      previousClicks: before ? (before.get(key)?.clicks ?? 0) : null,
-      clicksChange: before
+      previousClicks: before?.get(key)?.clicks ?? null,
+      clicksChange: before?.has(key)
         ? round(m.clicks - (before.get(key)?.clicks ?? 0), 2)
         : null,
     }))
@@ -159,6 +159,13 @@ export function analyzeBrandedSplit(input: BrandedSplitInput) {
     const nbNow = byKey(input.nonBrandedPages.current)
     const nbBefore = byKey(input.nonBrandedPages.previous)
     for (const page of new Set([...allNow.keys(), ...allBefore.keys()])) {
+      if (
+        !allNow.has(page) ||
+        !allBefore.has(page) ||
+        !nbNow.has(page) ||
+        !nbBefore.has(page)
+      )
+        continue
       const growth =
         (allNow.get(page)?.clicks ?? 0) - (allBefore.get(page)?.clicks ?? 0)
       if (growth <= 0) continue
@@ -190,9 +197,9 @@ export function analyzeBrandedSplit(input: BrandedSplitInput) {
     previous.nonBranded.clicks >= 20 &&
     nb.clicksPct !== null &&
     nb.clicksPct <= -20 &&
-    (b?.clicksPct === null || b?.clicksPct === undefined
-      ? true
-      : Math.abs(b.clicksPct) <= 10)
+    b?.clicksPct != null &&
+    Math.abs(b.clicksPct) <= 10 &&
+    current.nonBranded.impressions > 0
   )
     findings.push(
       finding(
@@ -297,7 +304,11 @@ export function analyzeHourly(rows: HourInput[], site = '') {
       ? span(last.t - (7 * 24 + 24) * H, last.t - 7 * 24 * H)
       : null
   const change =
-    latest24h && weekEarlier
+    latest24h &&
+    weekEarlier &&
+    latest24h.hoursWithData === 24 &&
+    weekEarlier.hoursWithData === 24 &&
+    new Set(parsed.map((r) => r.t)).size === parsed.length
       ? {
           clicks: round(latest24h.clicks - weekEarlier.clicks, 2),
           impressions: round(

@@ -1,12 +1,13 @@
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { createInterface } from 'node:readline'
+import { isIP } from 'node:net'
 import { type Finding, GwgError, report } from '../model.js'
 import { type Verdict, verifyCrawlers } from './deep-render-verify.js'
 import type { RunContext } from './shared.js'
 
 export const FAMILIES: [RegExp, string][] = [
-  [/googlebot|google-inspectiontool|googleother|adsbot-google/i, 'Google'],
+  [/adsbot-google/i, 'Google AdsBot'],
+  [/googlebot|google-inspectiontool|googleother/i, 'Google'],
   [/google-extended/i, 'Google-Extended'],
   [/bingbot|bingpreview/i, 'Bing'],
   [/gptbot/i, 'OpenAI GPTBot'],
@@ -72,12 +73,110 @@ export type LogEntry = {
   ip: string
   day: string
   path: string
+  /** Query string without the leading ?, if any (first 300 characters). */
+  query: string
+  truncated: boolean
   status: string
   agent: string
   family: string | undefined
 }
 
-/** Stream a common/combined access log, bounded by bytes, without following symlinks. */
+// Decode only the user agent. Decoding the request path can conflate distinct URLs.
+function edgeRecord(
+  ip: unknown,
+  day: unknown,
+  target: unknown,
+  code: unknown,
+  ua: unknown,
+): LogEntry | undefined {
+  if (
+    typeof ip !== 'string' ||
+    !isIP(ip) ||
+    typeof day !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+    !Number.isFinite(Date.parse(day)) ||
+    new Date(day).toISOString().slice(0, 10) !== day ||
+    typeof target !== 'string' ||
+    !target.startsWith('/') ||
+    typeof ua !== 'string' ||
+    !/^[1-5]\d{2}$/.test(String(code))
+  )
+    return
+  const [path = '', ...rest] = target.split('?')
+  const query = rest.join('?')
+  return {
+    ip,
+    day,
+    path: path.slice(0, 300),
+    query: query.slice(0, 300),
+    truncated: path.length > 300 || query.length > 300,
+    status: String(code),
+    agent: ua.slice(0, 4096),
+    family: FAMILIES.find(([re]) => re.test(ua))?.[1],
+  }
+}
+function edgeLine(line: string, fields: string[]) {
+  try {
+    if (line.startsWith('{')) {
+      const obj = JSON.parse(line)
+      const v = obj.EdgeStartTimestamp
+      const day =
+        typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v)
+          ? new Date(v).toISOString().slice(0, 10)
+          : /^[0-9]{19}$/.test(String(v))
+            ? new Date(Number(String(v).slice(0, 13)))
+                .toISOString()
+                .slice(0, 10)
+            : undefined
+      return edgeRecord(
+        obj.ClientIP,
+        day,
+        obj.ClientRequestURI ?? obj.ClientRequestPath,
+        obj.EdgeResponseStatus,
+        obj.ClientRequestUserAgent,
+      )
+    }
+    if (!fields.length) return
+    const columns = line.split('\t')
+    if (columns.length !== fields.length) return
+    const get = (key: string) => columns[fields.indexOf(key)]
+    const uri = get('cs-uri-stem')
+    if (!uri) return
+    const query = get('cs-uri-query')
+    return edgeRecord(
+      get('c-ip'),
+      get('date'),
+      uri + (query && query !== '-' ? `?${query}` : ''),
+      get('sc-status'),
+      decodeURIComponent(get('cs(User-Agent)') ?? ''),
+    )
+  } catch {
+    return
+  }
+}
+
+async function* boundedLines(
+  stream: import('node:fs').ReadStream,
+  clipped: boolean,
+) {
+  stream.setEncoding('utf8')
+  let pending = '',
+    oversized = false
+  for await (const part of stream) {
+    const pieces = String(part).split('\n')
+    for (const [i, str] of pieces.entries()) {
+      if (pending.length + str.length > 65536) oversized = true
+      if (!oversized) pending += str
+      if (i === pieces.length - 1) break
+      yield oversized ? '' : pending.replace(/\r$/, '')
+      oversized = false
+      pending = ''
+    }
+  }
+  if (oversized || pending) yield oversized || clipped ? '' : pending
+}
+
+/** Bounded local common/combined, CloudFront standard TSV and Cloudflare HTTP NDJSON streams. */
 export async function readLog(
   file: string,
   maxBytes: number | undefined,
@@ -113,20 +212,35 @@ export async function readLog(
       end: Math.max(0, cap - 1),
       autoClose: false,
     })
-    for await (const line of createInterface({
-      input: stream,
-      crlfDelay: Number.POSITIVE_INFINITY,
-    })) {
+    let fields: string[] = []
+    for await (const line of boundedLines(stream, stat.size > cap)) {
+      if (line.startsWith('#Fields:')) {
+        fields = line.slice(8).trim().split(/\s+/)
+        continue
+      }
+      if (line.startsWith('#Version:')) continue
       lines++
-      const m = LINE.exec(line.slice(0, 8192))
+      if (line.startsWith('{') || line.includes('\t')) {
+        const e = edgeLine(line, fields)
+        if (e) {
+          parsed++
+          onEntry(e)
+        }
+        continue
+      }
+      const m = LINE.exec(line)
       if (!m) continue
       parsed++
       const agent = m[7] ?? ''
+      const [path = '-', ...rest] = (m[4] ?? '-').split('?')
+      const query = rest.join('?')
       const d = /^(\d{2})\/(\w{3})\/(\d{4})/.exec(m[2] ?? '')
       onEntry({
         ip: (m[1] ?? '').slice(0, 64),
         day: d ? `${d[3]}-${MONTHS[d[2] ?? ''] ?? '00'}-${d[1]}` : '',
-        path: (m[4] ?? '-').split('?')[0]?.slice(0, 300) ?? '-',
+        path: path.slice(0, 300),
+        query: query.slice(0, 300),
+        truncated: path.length > 300 || query.length > 300,
         status: m[5] ?? '000',
         agent,
         family: FAMILIES.find(([re]) => re.test(agent))?.[1],
@@ -137,7 +251,7 @@ export async function readLog(
   }
   if (lines && parsed < lines)
     reasons.push(
-      `${lines - parsed} of ${lines} lines did not match common/combined log format and were skipped.`,
+      `${lines - parsed} of ${lines} lines were incomplete, oversized or outside supported common/combined, CloudFront TSV and Cloudflare NDJSON formats. Skipped these lines.`,
     )
   return { lines, parsed, reasons }
 }

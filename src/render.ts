@@ -1,9 +1,37 @@
 import { encoded, type Report } from './model.js'
+import { toCsv } from './reports/outcomes-analysis.js'
+
+/**
+ * CSV for any report: a report-provided CSV (data.rendered from format: csv)
+ * when present, else the first array of objects in data (rows, issues,
+ * actions, pages, results first), else the findings.
+ */
+function reportCsv(value: Report) {
+  const data = (value.data ?? {}) as Record<string, unknown>
+  if (typeof data.rendered === 'string' && data.rendered.includes(','))
+    return data.rendered
+  const isRows = (v: unknown): v is Record<string, unknown>[] =>
+    Array.isArray(v) &&
+    v.length > 0 &&
+    v.every((x) => x && typeof x === 'object' && !Array.isArray(x))
+  for (const key of ['rows', 'issues', 'actions', 'pages', 'results'])
+    if (isRows(data[key])) return toCsv(data[key] as Record<string, unknown>[])
+  for (const v of Object.values(data)) if (isRows(v)) return toCsv(v)
+  return toCsv(value.findings, [
+    'code',
+    'severity',
+    'url',
+    'observation',
+    'verify',
+  ])
+}
+
 export function renderReport(
   value: Report,
-  format: 'json' | 'html' | 'markdown' = 'json',
+  format: 'json' | 'html' | 'markdown' | 'csv' = 'json',
 ) {
   if (format === 'json') return encoded(value)
+  if (format === 'csv') return reportCsv(value)
   const escapeHtml = (input: string) =>
     input.replace(
       /[&<>"']/g,

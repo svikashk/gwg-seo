@@ -4,7 +4,7 @@ import {
   searchConsole,
   searchConsoleAi,
 } from '../google.js'
-import { report } from '../model.js'
+import { GwgError, report } from '../model.js'
 import { analyzeAiFeatures } from './search-ai-analysis.js'
 import {
   define,
@@ -56,6 +56,11 @@ export const reports = [
         `Generative AI data is available from ${GENERATIVE_AI_START}.`,
       ]
       const w = resolveWindow(input, ctx)
+      if (w.endDate < GENERATIVE_AI_START)
+        throw new GwgError(
+          'INVALID_DATE',
+          `Choose a window including data on or after ${GENERATIVE_AI_START}.`,
+        )
       if (w.startDate < GENERATIVE_AI_START) {
         reasons.push(
           `The window was trimmed to start on ${GENERATIVE_AI_START}, the first date Google serves AI feature data.`,
@@ -109,6 +114,13 @@ export const reports = [
           g,
         ),
       ])
+      reasons.push(
+        'Totals sum observed page rows and may differ from the daily property series. Declines require observations in both windows.',
+      )
+      if (aiBefore?.truncated)
+        reasons.push(
+          'Previous AI page row limit reached. Comparison coverage may differ between windows.',
+        )
       if (aiNow.truncated || overall.data.rows.length === maxRows)
         reasons.push('Row limit reached; pages beyond it are not included.')
 
@@ -132,6 +144,14 @@ export const reports = [
         minImpressions: input.minImpressions,
         limit: input.limit,
       })
+      if (aiBefore?.truncated || aiNow.truncated) {
+        a.totals.aiClicksChangePct = null
+        a.totals.aiImpressionsChangePct = null
+      }
+      if (aiNow.truncated || overall.data.rows.length === maxRows) {
+        a.totals.aiShareOfImpressions = null
+        a.totals.aiShareOfClicks = null
+      }
       if (a.medianIsZero)
         reasons.push(
           'The median AI CTR is zero, so no page is flagged as under-clicked.',

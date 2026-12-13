@@ -816,9 +816,18 @@ const entityReadiness = define({
           }
         }),
     )
-    const orgs = entities.filter((e) => e.types.some((t) => t !== 'WebSite'))
+    const businesses = entities.filter((e) =>
+      e.types.some(
+        (t) => ENTITY_TYPES.includes(t) && !['Person', 'WebSite'].includes(t),
+      ),
+    )
+    const orgs = businesses.length
+      ? businesses
+      : entities.filter((e) => e.types.includes('Person'))
     const names = [
-      ...new Set(entities.map((e) => e.name).filter(Boolean)),
+      ...new Set(
+        (orgs.length ? orgs : entities).map((e) => e.name).filter(Boolean),
+      ),
     ].sort()
     const sameAs = [...new Set(orgs.flatMap((e) => e.sameAs))].sort()
     const logo = orgs.find((e) => e.logo)?.logo ?? ''
@@ -837,7 +846,7 @@ const entityReadiness = define({
         'No WebSite JSON-LD found.',
         'Consider WebSite markup with the site name so the preferred name is explicit.',
       )
-    if (orgs.length && !logo)
+    if (businesses.length && !logo)
       add(
         'entity-logo-missing',
         start,

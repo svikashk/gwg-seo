@@ -1,11 +1,19 @@
 import { z } from 'zod'
 import { ga4Rows } from '../google.js'
-import { type Finding, GwgError, type Report, report } from '../model.js'
+import {
+  type Finding,
+  failure,
+  GwgError,
+  type Report,
+  report,
+} from '../model.js'
+import { isRedirectCitation } from '../providers/llm.js'
 import type { LocalStore } from '../store.js'
 import { hostOf } from './ai-html.js'
 import { type Answer, llmReports, type Research } from './ai-llm.js'
+import { researchFields, validDomain } from './ai-research.js'
+import { assistant } from './ai-sources.js'
 import { linkReports } from './deep-offsite-links.js'
-import { assistant } from './search.js'
 import { cmp, fetchRows, group } from './search-lib.js'
 import {
   addDays,
@@ -96,14 +104,6 @@ const promptObservations = llmReports.find(
   (r) => r.id === 'ai.prompt-changes',
 ) as ReportDefinition
 
-const competitorInput = z.union([
-  z.string().min(1).max(120),
-  z.strictObject({
-    name: z.string().min(1).max(120),
-    domain: z.string().max(253).optional(),
-  }),
-])
-
 const citations = define({
   id: 'ai.citations',
   category: 'ai',
@@ -121,21 +121,22 @@ const citations = define({
       .max(100)
       .optional()
       .describe(
-        'Saved ai.prompt-run / ai.prompt-changes snapshots; default: all saved runs',
+        'Saved ai.prompt-run / ai.prompt-changes snapshots; defaults to the most recent matching set',
+      ),
+    promptSetKey: z
+      .string()
+      .min(1)
+      .max(80)
+      .optional()
+      .describe(
+        'Restrict history to a prompt set. Defaults to the latest matching set.',
       ),
     fresh: z
       .strictObject({
-        brand: z.string().min(1).max(120),
-        domain: z.string().max(253).optional(),
-        category: z.string().max(200).optional(),
-        competitors: z.array(competitorInput).max(10).optional(),
-        prompts: z.array(z.string().min(3).max(1000)).max(25).optional(),
-        providers: z
-          .array(z.enum(['openai', 'anthropic', 'perplexity', 'gemini']))
-          .min(1)
-          .max(4)
-          .optional(),
+        ...researchFields,
+        brand: z.string().trim().min(1).max(120),
       })
+      .omit({ allowPaid: true })
       .optional()
       .describe('Run ai.prompt-changes first (paid, saved) and include it'),
     allowPaid: z.boolean().optional(),
@@ -148,31 +149,103 @@ const citations = define({
     const reasons = [
       'AI answers vary between runs, accounts and model versions; citation counts are samples from the saved runs, not a measure of all AI traffic.',
     ]
+    const today = isoDay(ctx.now ?? new Date())
+    const endDate = input.endDate ?? addDays(today, -1)
+    const startDate = input.startDate ?? addDays(endDate, -27)
+    if (
+      input.property &&
+      (startDate > endDate ||
+        [startDate, endDate].some(
+          (d) => !Number.isFinite(Date.parse(d)) || isoDay(new Date(d)) !== d,
+        ))
+    )
+      throw new GwgError(
+        'INVALID_DATE',
+        'Use valid GA4 dates in chronological order.',
+      )
+    if (input.fresh && input.promptSetKey)
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Specify either fresh or promptSetKey.',
+      )
+    const requested = input.domain
+      ? validDomain(input.domain)
+      : input.fresh?.domain
+        ? validDomain(input.fresh.domain)
+        : ''
+    if (input.fresh && input.allowPaid && !requested)
+      throw new GwgError(
+        'INVALID_INPUT',
+        'A fresh citation run requires a brand domain.',
+      )
+    if (input.fresh?.domain && validDomain(input.fresh.domain) !== requested)
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Use the same brand domain for the fresh run and citation ledger.',
+      )
+    if (
+      !input.snapshots?.length &&
+      (await store.ids('snapshot-')).length > SCAN_LIMIT
+    )
+      reasons.push(
+        `Scanned the latest ${SCAN_LIMIT} saved snapshots. Specify snapshot IDs for older runs.`,
+      )
+    const runs = await savedReports<Research>(
+      store,
+      AI_RUN_IDS,
+      input.snapshots?.length ? [...new Set(input.snapshots)] : undefined,
+    )
     let freshSnapshot: string | undefined
     if (input.fresh) {
       const parsed = promptObservations.schema.parse({
         ...input.fresh,
+        domain: requested || undefined,
         allowPaid: input.allowPaid,
       })
-      const fresh = await promptObservations.run(parsed, ctx)
-      freshSnapshot = (fresh.data as { savedSnapshot?: string }).savedSnapshot
+      const fresh = (await promptObservations.run(parsed, ctx)) as Report<
+        Research & { savedSnapshot?: string }
+      >
+      freshSnapshot = fresh.data.savedSnapshot
+      runs.push({ snapshot: freshSnapshot ?? 'unsaved', report: fresh })
       reasons.push(
+        ...fresh.coverage.reasons,
         `Included a fresh paid run (${freshSnapshot ?? 'not saved'}).`,
       )
     }
-    const explicit = input.snapshots?.length
-      ? [...input.snapshots, ...(freshSnapshot ? [freshSnapshot] : [])]
-      : undefined
-    const runs = await savedReports<Research>(store, AI_RUN_IDS, explicit)
-    const usable = runs.filter((r) => Array.isArray(r.report.data.answers))
-    const domain = input.domain
-      ? hostOf(input.domain)
-      : (usable.map((r) => r.report.data.brand?.domain).find(Boolean) ?? '')
+    const candidates = runs.filter(
+      (r) =>
+        Array.isArray(r.report.data.answers) &&
+        (!requested ||
+          !r.report.data.brand?.domain ||
+          r.report.data.brand.domain === requested) &&
+        (!input.promptSetKey ||
+          r.report.data.promptSetKey === input.promptSetKey),
+    )
+    const domain = requested || candidates.at(-1)?.report.data.brand?.domain
     if (!domain)
       throw new GwgError(
         'INVALID_INPUT',
-        'Provide domain; the saved runs carry no brand domain.',
+        'Provide domain. The matching runs carry no brand domain.',
       )
+    const promptSetKey =
+      input.promptSetKey ?? candidates.at(-1)?.report.data.promptSetKey
+    const observedAt = new Set<string>()
+    const usable = candidates.filter((r) => {
+      if (
+        r.report.data.promptSetKey !== promptSetKey ||
+        observedAt.has(r.report.generatedAt)
+      )
+        return false
+      observedAt.add(r.report.generatedAt)
+      return true
+    })
+    if (runs.length > usable.length)
+      reasons.push(
+        'Excluded unrelated prompt sets, duplicate observations and mismatched domains. Specify promptSetKey to select a different series.',
+      )
+    let incompleteSeries = false
+    let unresolvedBrandCitations = 0
+    let legacyLinks = 0
     type Seen = {
       url: string
       prompts: Set<string>
@@ -192,9 +265,42 @@ const citations = define({
       const competitorDomains = (run.report.data.competitors ?? [])
         .map((c) => c.domain)
         .filter(Boolean)
-      for (const a of run.report.data.answers as Answer[]) {
-        const urls = [...new Set((a.citations ?? []).map(String))]
-        let brandCited = false
+      const data = run.report.data
+      if (
+        data.skippedCalls ||
+        data.failures?.some((f) =>
+          data.providers.includes(f.provider as Answer['provider']),
+        ) ||
+        !data.answers.length
+      )
+        incompleteSeries = true
+      for (const a of data.answers as Answer[]) {
+        if (a.incomplete) {
+          incompleteSeries = true
+          continue
+        }
+        if (!a.evidence) {
+          legacyLinks += a.citations?.length ?? 0
+          incompleteSeries = true
+          continue
+        }
+        if (a.mode === 'model-only') continue
+        const verified = new Map(
+          a.evidence.verifiedCitations?.map((c) => [c.url, c.finalUrl]),
+        )
+        const urls = [
+          ...new Map(
+            a.evidence.citedSources
+              .map((c) => verified.get(c.url) ?? c.url)
+              .filter((u) => !isRedirectCitation(u))
+              .map((u) => [urlKey(u), u]),
+          ).values(),
+        ]
+        let brandCited = a.brand.cited && data.brand.domain === domain
+        if (brandCited && !urls.some((u) => onDomain(u, domain))) {
+          unresolvedBrandCitations++
+          incompleteSeries = true
+        }
         for (const raw of urls) {
           if (onDomain(raw, domain)) {
             brandCited = true
@@ -237,7 +343,13 @@ const citations = define({
         )
       }
     })
+    if (incompleteSeries)
+      reasons.push(
+        'Partial samples or unresolved citation destinations prevent like-for-like URL trends. Legacy links without evidence tiers are excluded because they may be generated.',
+      )
     const trend = (perRun: number[]) => {
+      if (incompleteSeries) return 'unknown'
+
       if (perRun.length < 2) return 'single-run'
       const last = perRun[perRun.length - 1] ?? 0
       const before = perRun.slice(0, -1)
@@ -260,7 +372,7 @@ const citations = define({
         aiReferralSessions: null as number | null,
       }))
       .sort((a, b) => b.timesCited - a.timesCited || cmp(a.key, b.key))
-    const ownPrompts = new Set(pages.flatMap((p) => p.prompts))
+    const ownPrompts = new Set([...own.values()].flatMap((p) => [...p.prompts]))
     const competitors = [...competitorUrls.values()]
       .map((c) => ({
         url: c.url,
@@ -285,7 +397,7 @@ const citations = define({
     for (const [prompt, cited] of [...promptBrandCited].sort((a, b) =>
       cmp(a[0], b[0]),
     )) {
-      if (cited) continue
+      if (cited || incompleteSeries) continue
       const rivals = competitors.filter((c) => c.prompts.includes(prompt))
       if (rivals.length)
         findings.push({
@@ -307,76 +419,101 @@ const citations = define({
       referredNotCited: { landingPage: string; sessions: number }[]
     } | null = null
     if (input.property) {
-      const today = isoDay(ctx.now ?? new Date())
-      const endDate = input.endDate ?? addDays(today, -1)
-      const startDate = input.startDate ?? addDays(endDate, -27)
-      if (startDate > endDate)
-        throw new GwgError(
-          'INVALID_DATE',
-          'startDate must be on or before endDate.',
-        )
-      const g = await ga4Rows(
-        input.property,
-        {
-          dateRanges: [{ startDate, endDate }],
-          dimensions: [
-            { name: 'sessionSource' },
-            { name: 'landingPagePlusQueryString' },
-          ],
-          metrics: [{ name: 'sessions' }],
-          dimensionFilter: {
-            filter: {
-              fieldName: 'sessionSource',
-              stringFilter: {
-                matchType: 'PARTIAL_REGEXP',
-                value: AI_REFERRER,
-                caseSensitive: false,
+      try {
+        const g = await ga4Rows(
+          input.property,
+          {
+            dateRanges: [{ startDate, endDate }],
+            dimensions: [
+              { name: 'sessionSource' },
+              { name: 'landingPagePlusQueryString' },
+              { name: 'hostName' },
+            ],
+            metrics: [{ name: 'sessions' }],
+            dimensionFilter: {
+              filter: {
+                fieldName: 'sessionSource',
+                stringFilter: {
+                  matchType: 'PARTIAL_REGEXP',
+                  value: AI_REFERRER,
+                  caseSensitive: false,
+                },
               },
             },
+            orderBys: [{ metric: { metricName: 'sessions' }, desc: true }],
+            limit: 5000,
           },
-          orderBys: [{ metric: { metricName: 'sessions' }, desc: true }],
-          limit: 5000,
-        },
-        ctx.google,
-      )
-      const sessionsByPath = new Map<string, number>()
-      for (const r of g.rows) {
-        if (!assistant(String(r.sessionSource ?? ''))) continue
-        const p = pathOf(String(r.landingPagePlusQueryString ?? ''))
-        sessionsByPath.set(p, (sessionsByPath.get(p) ?? 0) + Number(r.sessions))
-      }
-      const citedPaths = new Set<string>()
-      for (const p of pages) {
-        const path = pathOf(p.url)
-        citedPaths.add(path)
-        p.aiReferralSessions = sessionsByPath.get(path) ?? 0
-      }
-      const notReferred = pages.filter((p) => !p.aiReferralSessions)
-      for (const p of notReferred.slice(0, 20))
-        findings.push({
-          code: 'cited-not-referred',
-          severity: 'review',
-          url: p.url,
-          observation: `Cited ${p.timesCited} times in AI answers but received no AI-assistant referral sessions in GA4 for ${startDate} to ${endDate}.`,
-          verify:
-            'Many assistant clicks arrive without a referrer; check the page is linkable and its answer invites a click before treating this as zero traffic.',
-        })
-      referrals = {
-        window: { startDate, endDate },
-        citedAndReferred: pages.length - notReferred.length,
-        citedNotReferred: notReferred.map((p) => p.url),
-        referredNotCited: [...sessionsByPath]
-          .filter(([p]) => !citedPaths.has(p))
-          .map(([landingPage, sessions]) => ({ landingPage, sessions }))
-          .sort(
-            (a, b) =>
-              b.sessions - a.sessions || cmp(a.landingPage, b.landingPage),
+          ctx.google,
+        )
+        const partial = g.totalRows > g.rows.length
+        if (partial)
+          reasons.push(
+            'GA4 rows were truncated. Unmatched URLs have unknown referral counts.',
           )
-          .slice(0, 100),
+        const sessionsByPath = new Map<string, number>()
+        for (const r of g.rows) {
+          if (!assistant(String(r.sessionSource ?? ''))) continue
+          const host = String(r.hostName ?? '')
+            .trim()
+            .toLowerCase()
+            .replace(/^www\./, '')
+          const path = String(r.landingPagePlusQueryString ?? '')
+          if (
+            !host ||
+            !onDomain(host, domain) ||
+            !path.startsWith('/') ||
+            path.startsWith('//')
+          )
+            continue
+          const p = host + pathOf(path)
+          sessionsByPath.set(
+            p,
+            (sessionsByPath.get(p) ?? 0) + Number(r.sessions),
+          )
+        }
+        const citedPaths = new Set<string>()
+        for (const p of pages) {
+          const path = urlKey(p.url)
+          citedPaths.add(path)
+          p.aiReferralSessions =
+            sessionsByPath.get(path) ?? (partial ? null : 0)
+        }
+        const notReferred = pages.filter((p) => p.aiReferralSessions === 0)
+        for (const p of notReferred.slice(0, 20))
+          findings.push({
+            code: 'cited-not-referred',
+            severity: 'review',
+            url: p.url,
+            observation: `Cited ${p.timesCited} times in AI answers but received no AI-assistant referral sessions in GA4 for ${startDate} to ${endDate}.`,
+            verify:
+              'Many assistant clicks arrive without a referrer; check the page is linkable and its answer invites a click before treating this as zero traffic.',
+          })
+        referrals = {
+          window: { startDate, endDate },
+          citedAndReferred: pages.filter((p) => !!p.aiReferralSessions).length,
+          citedNotReferred: notReferred.map((p) => p.url),
+          referredNotCited: [...sessionsByPath]
+            .filter(([p]) => !citedPaths.has(p))
+            .map(([key, sessions]) => ({
+              landingPage: key.startsWith(`${domain}/`)
+                ? key.slice(domain.length)
+                : `https://${key}`,
+              sessions,
+            }))
+            .sort(
+              (a, b) =>
+                b.sessions - a.sessions || cmp(a.landingPage, b.landingPage),
+            )
+            .slice(0, 100),
+        }
+        reasons.push(
+          'GA4 groups sessions by event host and landing path. Properties spanning hosts may count a session in multiple rows. Referrals can be missing or misclassified and cannot be attributed to a sampled prompt.',
+        )
+      } catch (error) {
+        reasons.push(
+          `GA4 referral join unavailable (${failure(error).code}). Citation evidence is retained.`,
+        )
       }
-      reasons.push(
-        'GA4 referral sessions are a lower bound: many assistant clicks carry no referrer and appear as direct traffic.',
-      )
     }
     if (!usable.length)
       reasons.push(
@@ -386,14 +523,22 @@ const citations = define({
       'ai.citations',
       {
         domain,
+        promptSetKey,
+        freshSnapshot,
+        ...(input.fresh
+          ? { estimatedCost: runs.at(-1)?.report.data.estimatedCost }
+          : {}),
         runs: usable.map((r) => ({
           snapshot: r.snapshot,
           report: r.report.id,
           generatedAt: r.report.generatedAt,
           answers: r.report.data.answers.length,
+          failures: r.report.data.failures?.length ?? 0,
         })),
         summary: {
           pagesCited: pages.length,
+          unresolvedBrandCitations,
+          legacyLinks,
           citations: pages.reduce((x, p) => x + p.timesCited, 0),
           promptsWithBrandCitation: [...promptBrandCited.values()].filter(
             Boolean,
@@ -407,7 +552,12 @@ const citations = define({
       reasons,
       findings,
     )
-    if (!usable.length) result.coverage.status = 'unavailable'
+    if (!usable.length || !promptBrandCited.size) {
+      result.coverage.status = 'unavailable'
+      result.coverage.reasons.push(
+        'No complete search-enabled answers with typed evidence. Run ai.prompt-changes with mode search.',
+      )
+    }
     return result
   },
 })
@@ -500,7 +650,10 @@ const shareOfVoice = define({
     for (const r of aiRuns) {
       const w = weekOf(r.report.generatedAt)
       if (inRange(w))
-        aiByWeek.set(w, [...(aiByWeek.get(w) ?? []), ...r.report.data.answers])
+        aiByWeek.set(w, [
+          ...(aiByWeek.get(w) ?? []),
+          ...r.report.data.answers.filter((a) => !a.incomplete),
+        ])
     }
     const promptInGroup = (prompt: string, g: Group) => {
       const p = prompt.toLowerCase()
@@ -565,8 +718,9 @@ const shareOfVoice = define({
         const mentionRate = answers.length
           ? answers.filter((a) => a.brand?.mentioned).length / answers.length
           : null
-        const citationRate = answers.length
-          ? answers.filter((a) => a.brand?.cited).length / answers.length
+        const typed = answers.filter((a) => a.evidence && a.mode === 'search')
+        const citationRate = typed.length
+          ? typed.filter((a) => a.brand?.cited).length / typed.length
           : null
         const aiScore =
           mentionRate === null || citationRate === null

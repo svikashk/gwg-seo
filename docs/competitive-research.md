@@ -1,0 +1,201 @@
+# What to build when another site keeps outranking you
+
+Start with a small list of buying questions. A shop selling bike locks could
+start with “best bike locks” and “lock comparisons”. A review publisher could
+outrank the shop for both terms without selling a single lock. Check which pages
+appear, what those pages help people decide, and which questions your page
+leaves unanswered. Use your own conversion data to decide whether the work pays.
+
+The examples use fictional domains and fixture results. Run the commands from
+a source checkout after `npm run build`, or substitute the installed `gwg-seo`
+command for `node dist/cli.js`. Every paid example below previews the request.
+The clustering example runs on the supplied URLs without a key.
+
+## Check the price before running research
+
+1. Run `node dist/cli.js reports describe competitors.top-pages` to see which
+   fields the installed version accepts. Run `setup.status` through the report
+   runner to check credential availability. Keep keys in your local environment.
+2. Include `"dryRun":true` with the actual market, query list, depth and row
+   limit. No paid provider is contacted. Check each entry in `data.calls`,
+   including request count, billing basis and pricing link. An empty call list
+   means the supplied-input path needs no provider calls.
+3. Show the planned scope and estimated total to the person paying. If they
+   approve that run, remove `dryRun` and set `allowPaid` to true. A true dry run
+   always wins. Preview again if the inputs change. A list-price estimate
+   cannot enforce an account spending limit.
+4. Save the result before any retry. Review `coverage`, limitations and any
+   `failures`, `skipped` or missing rows. A later rate limit can leave useful
+   earlier rows intact. A failed or unreported charge can still appear on the
+   provider bill. Verify the bill before retrying only the missing inputs.
+
+| Provider | Credentials | How to read the cost |
+| --- | --- | --- |
+| DataForSEO | `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` | Compare `estimatedUsdMax` with reported `costUsd`. [Live organic searches](https://dataforseo.com/pricing/google-serp/google-organic-serp-api) bill by results page. The preview budgets five times the base rate for possible search operators, including punctuation and uninspected saved terms. |
+| Ahrefs | `AHREFS_API_KEY` with access to the requested endpoint | Compare `estimatedAhrefsUnitsMax` with reported `ahrefsUnits`. The preview uses selected fields, maximum rows and the [minimum units per request](https://docs.ahrefs.com/api/docs/limits-consumption.md). Account terms determine the dollar value. |
+
+A missing amount is unknown. For example, the Ahrefs test returned 67 units
+from the top-pages response header. The next referring-domains response
+omitted that header, so the second amount remained null. Adding zero to 67
+would understate the potential bill.
+
+## Find the competitors that matter
+
+```sh
+node dist/cli.js reports run keywords.domain-summary --params '{"domain":"our.example","dryRun":true}'
+node dist/cli.js reports run keywords.serp-domains --params '{"keywords":["best bike locks","lock comparisons"],"dryRun":true}'
+node dist/cli.js reports run keywords.competitor-only --params '{"domain":"our.example","competitors":["other.example"],"dryRun":true}'
+node dist/cli.js reports run competitors.history --params '{"target":"our.example","competitors":["other.example"],"startDate":"2025-01-01","endDate":"2025-03-31","dryRun":true}'
+node dist/cli.js reports run competitors.top-pages --params '{"target":"other.example","limit":10,"dryRun":true}'
+node dist/cli.js reports run competitors.top-pages --params '{"target":"other.example","provider":"ahrefs","country":"us","date":"2025-03-31","limit":10,"dryRun":true}'
+```
+
+Use the domain summary to find sites with shared keywords. Use SERP domains
+to narrow that list to the buying questions you chose. Label publishers,
+marketplaces and product competitors separately. Inspect competitor-only
+terms before assigning a writer. An unrelated product line can explain a gap.
+
+`competitors.history` compares monthly estimated organic traffic and ranking
+keyword counts for up to 20 rivals and a target over at most five years from
+October 2020 onward. The example previews one [historical Labs request](https://dataforseo.com/pricing/dataforseo-labs/dataforseo-google-api)
+for two domains, estimated at $0.1224 at the bundled rates. In the fixture,
+the January estimate was 10 and March was 8. The difference was −2. February
+was absent and the rival had no returned series. We could say the estimate
+fell between available months. We could draw no conclusion about February,
+the rival's performance, or changes in actual customer visits.
+
+Use `competitors.top-pages` to investigate which URLs deserve attention.
+Request up to 200 rows. DataForSEO accepts `locationCode` and `languageCode`.
+[Ahrefs top pages](https://docs.ahrefs.com/en/api/reference/site-explorer/get-top-pages)
+accepts `country` and `date` through this report. Choose one provider and
+market for a comparison. A provider estimate of 200 and seven ranking
+keywords makes a good inspection candidate. Validate the content and audience
+before counting on any of that traffic.
+
+## Decide how many pages to write
+
+```sh
+node dist/cli.js reports run keywords.serp-clusters --params '{"threshold":2,"rankings":[{"keyword":"bike locks","urls":["https://a.example/locks","https://b.example/guide"]},{"keyword":"best bike locks","urls":["https://www.a.example/locks/?src=test","https://b.example/guide"]},{"keyword":"replace lock key","urls":["https://b.example/guide","https://c.example/keys"]}]}'
+node dist/cli.js reports run keywords.serp-clusters --params '{"keywords":["bike locks","best bike locks","replace lock key"],"threshold":3,"dryRun":true}'
+node dist/cli.js reports run keywords.content-brief --params '{"keyword":"best bike locks","pages":3,"dryRun":true}'
+```
+
+The first command groups the first two queries because they share two distinct
+pages. “Replace lock key” shares one page and stays unclustered. Host and path
+are compared after removing scheme, www, trailing slashes, fragments and query
+parameters. Review the raw URLs if a parameter identifies a different product.
+The default overlap threshold is three. Each member qualifies against the
+primary query. Members can overlap less with one another. Supply two to 30
+queries with up to ten results each, or provide `keywords` for paid acquisition.
+
+Read a brief alongside the actual [organic results and search features](https://docs.dataforseo.com/v3/serp/google/organic/live/advanced/).
+The brief samples the first ten organic positions and checks up to five pages
+by default. Set `pages` from zero through ten. In the local fixture the first
+two pages both used “Weather resistance” and robots.txt blocked the third.
+Use that observation to plan a water-exposure comparison with a documented
+method. A heading seen twice gives no evidence about any lock's performance.
+
+The question “Which lock?” came with an answer URL in the fixture. The
+related search “lock guide” had no such source. Keep those separate. People
+Also Ask entries can lack an answer URL, and returned AI Overview references
+still require verification. The intent label uses English word patterns.
+Review it manually, especially for other languages.
+
+## Measure what changed after a revision
+
+```sh
+node dist/cli.js reports run competitors.monitor --params '{"target":"our.example","competitors":["other.example"],"keywords":["best bike locks","lock comparisons"],"checkPages":5,"dryRun":true}'
+```
+
+After approval, a run samples the top ten organic results for each query,
+then checks up to five ranking pages by default. Set `checkPages` to zero
+to skip HTML or up to 20 to inspect more URLs. Keep the same market, domains
+(up to five rivals) and query list (up to 30) and repeat in the same local
+store with fresh approval. Check `savedBaseline` before depending on a future diff.
+Save the output separately if you need a permanent sequence of reports.
+
+| What appeared | What to do |
+| --- | --- |
+| Position 4 followed by 2 | `rankGain` is +2. Compare the landing URL and inspect your own clicks for that period. |
+| A query failed between those observations | The next success compares against that query's last usable sample. Check observation dates before comparing gains. |
+| A URL left the sample | Recheck coverage and live rankings. The URL may still rank outside the top ten. |
+| Body changed at the same URL | Compare the actual page with your archives. Dynamic boilerplate can change a text hash. An unavailable body cannot establish a change. |
+| A rival repeatedly appears in the top three | Inspect those specific pages. Report the number of usable queries alongside frequency. A buyer-themed list alone cannot identify who searched. |
+
+## Find links worth investigating
+
+```sh
+node dist/cli.js reports run links.gap --params '{"target":"our.example","competitors":["other.example","rival.example"],"minCompetitors":2,"dryRun":true}'
+node dist/cli.js reports run links.referring-domains --params '{"target":"other.example","provider":"ahrefs","limit":10,"dryRun":true}'
+node dist/cli.js reports run links.unlinked-mentions --params '{"target":"our.example","brand":"Bike Locks","limit":10,"dryRun":true}'
+node dist/cli.js reports run links.broken-opportunities --params '{"competitor":"other.example","limit":10,"dryRun":true}'
+```
+
+Start with [referrers shared by rivals](https://docs.dataforseo.com/v3/backlinks/domain_intersection/live/).
+The example requires both competitors to appear in the returned intersection.
+The default is one. A higher minimum narrows the sampled rows. Check the
+editorial context before prioritizing a referrer. [Ahrefs referring domains](https://docs.ahrefs.com/en/api/reference/site-explorer/get-refdomains)
+provides another index for reviewing a domain's link profile.
+
+For a free mention check, provide an array named `urls` with up to 25 public
+article URLs along with `brand` and `target`. Omit `dryRun` to fetch those
+pages directly. In the local test one page mentioned the brand without
+linking, another already linked with nofollow, and the third blocked access.
+Only the first qualified for review. Check the rendered page for tracking
+redirects, scripts and brands that share the same name.
+
+A [backlink index](https://docs.dataforseo.com/v3/backlinks/backlinks/live/)
+can retain an old error. The broken-opportunities report checks for the link
+in current source HTML and an HTTP 404 or 410 at the destination. In our
+fixture a 410 qualified, a recovered 200 did not, and a link missing from the
+source was excluded. Open the article and identify a replacement that answers
+the same question. These checks send no outreach.
+
+## Compare nearby businesses
+
+```sh
+node dist/cli.js reports run local.maps-grid --params '{"keyword":"bike repair","placeId":"ChIJTarget","latitude":42,"longitude":-73,"radiusKm":2,"size":3,"dryRun":true}'
+node dist/cli.js reports run local.business-profiles --params '{"placeId":"ChIJTarget","competitors":["ChIJOther"],"dryRun":true}'
+```
+
+Replace the fictional Place IDs with exact branch identifiers. Use a 3, 5 or
+7 point side length. Radius is the approximate distance from center to edge.
+Rows run north to south. The example previews nine [Maps requests](https://dataforseo.com/pricing/google-serp/google-maps-serp-api)
+at $0.002 each, or $0.018 at the bundled rate. Each point defaults to depth
+20 and zoom 15. Only matching organic [Maps listings](https://docs.dataforseo.com/v3/serp/google/maps/live/advanced/)
+contribute to the rank.
+
+In the fixture one point returned rank 3. Another showed the business only
+as an ad, alongside a different organic listing. One point returned no usable
+listings, the fourth hit a provider failure and five were skipped. Report one
+appearance across two measured points, nine requested, and mean rank 3 when
+found. A citywide average would obscure the missing data.
+
+Use the IDs of frequent top-three rivals in the [public business profile](https://docs.dataforseo.com/v3/business_data/google/my_business_info/live/)
+comparison. Check category, website, rating and review count for up to nine
+rivals. Correct a wrong branch URL on the listing you manage. A review-count
+gap alone cannot explain rankings. Missing or unmatched profiles stay unknown.
+
+## Copy this prompt into an agent
+
+```text
+Use @getwickedgrowth/seo to compare [domain] with [competitors] for [buyer queries]
+in [market]. Describe the installed reports first. Cluster any rankings I supply
+locally with keywords.serp-clusters. For competitor discovery, history, top pages,
+content briefs, monitoring, links or local checks, select only the reports needed
+to answer my question. Preview every paid request with dryRun true. Show scope,
+provider, request count, estimated dollars or units and pricing links. Wait for
+my explicit approval for each paid run. Never request keys in chat. Cite the
+actual query, URL, position, source and date for each observation. Show missing,
+failed and skipped samples. Separate estimates from my own analytics. Recommend
+one next action, explain how to verify it and specify which result would change
+your recommendation. Do not contact anyone or change a page or listing.
+```
+
+## Reproduce the checks
+
+Run `npm run build`, then `node --test test/research.test.mjs test/deep-offsite.test.mjs`.
+The tests use fake provider responses and local HTTP fixtures. They cover
+cost previews, refusal without approval, partial errors, source checks,
+monitoring and exclusions. Live provider access, account pricing and actual
+result coverage still require separately approved checks.

@@ -4,6 +4,7 @@ import { searchConsole } from '../google.js'
 import type { Page } from '../html.js'
 import { type Finding, failure, GwgError, report, webUrl } from '../model.js'
 import type { NetworkOptions } from '../network.js'
+import { googleNoindex } from '../robots-directives.js'
 import { type RunContext, resolveWindow } from './shared.js'
 
 export type ProbeOutcome =
@@ -457,8 +458,7 @@ export async function linkRecovery(
   }
   const reasons = [...crawl.result.coverage.reasons]
   const live = data.pages.filter(
-    (p) =>
-      p.status === 200 && !p.robots.some((r) => /\b(noindex|none)\b/i.test(r)),
+    (p) => p.status === 200 && !googleNoindex(p.robots),
   )
   const liveSet = new Set(live.map((p) => p.url))
   for (const p of data.pages) for (const r of p.redirects) liveSet.add(r.url)

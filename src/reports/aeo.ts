@@ -26,7 +26,7 @@ import { define, type RunContext, ratio, round, url } from './shared.js'
 const MAX_CSV_BYTES = 10_000_000
 
 /** Read a local CSV under the same rules as other local-file reports. */
-async function readCsvFile(file: string, ctx: RunContext) {
+export async function readCsvFile(file: string, ctx: RunContext) {
   if (ctx.allowFiles !== true)
     throw new GwgError(
       'FILES_NOT_ALLOWED',

@@ -1,6 +1,7 @@
 import { parseHTML } from 'linkedom'
 import { type Finding, webUrl } from './model.js'
 import type { ResponseData } from './network.js'
+import { googleNoindex } from './robots-directives.js'
 
 export type Page = {
   url: string
@@ -247,7 +248,7 @@ export function inspectHtml(
       'Canonical points to a different URL.',
       'Confirm that consolidation is intentional and inspect the destination.',
     )
-  if (robots.some((r) => /\b(noindex|none)\b/i.test(r)))
+  if (googleNoindex(robots))
     add(
       'indexing-directive',
       'A noindex or none directive was observed.',

@@ -187,6 +187,36 @@ export type BingPageShare = {
   avgImpressionPosition: number | null
 }
 
+/** Never weight an undisclosed or sentinel position as rank zero. */
+export function bingBucket(
+  rows: Record<string, unknown>[],
+  key: string,
+  method: string,
+) {
+  let clicks = 0,
+    impressions = 0,
+    weighted = 0,
+    missing = false
+  for (const row of rows) {
+    const imp = optionalNumber(row, 'Impressions', method)
+    const n = optionalNumber(row, 'Clicks', method)
+    if (imp === null || n === null || imp < 0 || n < 0)
+      throw malformed(method, 'expected nonnegative impressions and clicks')
+    clicks += n
+    impressions += imp
+    const pos = optionalNumber(row, 'AvgImpressionPosition', method)
+    if (imp && (pos === null || pos <= 0)) missing = true
+    else if (pos !== null) weighted += pos * imp
+  }
+  return {
+    key,
+    clicks,
+    impressions,
+    avgImpressionPosition:
+      !missing && impressions ? round(weighted / impressions, 1) : null,
+  }
+}
+
 /**
  * Sum GetQueryPageStats weekly rows per page. The method returns QueryStats
  * rows (AvgClickPosition, AvgImpressionPosition, Clicks, Date, Impressions,
@@ -199,37 +229,26 @@ export function summarizeQueryPages(rows: unknown): {
   pages: BingPageShare[]
 } {
   const method = 'GetQueryPageStats'
-  const map = new Map<
-    string,
-    { clicks: number; impressions: number; pos: number }
-  >()
+  const map = new Map<string, Record<string, unknown>[]>()
   for (const row of bingRows(rows, method)) {
     const url = [row.Query, row.Page, row.Url].find(
       (v): v is string => typeof v === 'string' && /^https?:\/\//i.test(v),
     )
     if (!url) throw malformed(method, 'a row has no page URL')
-    const impressions = optionalNumber(row, 'Impressions', method) ?? 0
-    const clicks = optionalNumber(row, 'Clicks', method) ?? 0
-    const pos = optionalNumber(row, 'AvgImpressionPosition', method)
     const key = url.slice(0, 2048)
-    const m = map.get(key) ?? { clicks: 0, impressions: 0, pos: 0 }
-    m.clicks += clicks
-    m.impressions += impressions
-    m.pos += (pos ?? 0) * impressions
-    map.set(key, m)
+    const group = map.get(key) ?? []
+    group.push(row)
+    map.set(key, group)
   }
-  const clicks = [...map.values()].reduce((t, m) => t + m.clicks, 0)
-  const impressions = [...map.values()].reduce((t, m) => t + m.impressions, 0)
-  const pages = [...map]
-    .map(([url, m]) => ({
-      url,
-      clicks: m.clicks,
-      impressions: m.impressions,
+  const entries = [...map].map(([key, group]) => bingBucket(group, key, method))
+  const clicks = entries.reduce((t, m) => t + m.clicks, 0)
+  const impressions = entries.reduce((t, m) => t + m.impressions, 0)
+  const pages = entries
+    .map(({ key, ...m }) => ({
+      url: key,
+      ...m,
       share: round(ratio(m.impressions, impressions), 4),
       ctr: round(ratio(m.clicks, m.impressions), 4),
-      avgImpressionPosition: m.impressions
-        ? round(m.pos / m.impressions, 1)
-        : null,
     }))
     .sort(
       (a, b) =>

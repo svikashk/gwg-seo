@@ -2,6 +2,7 @@ import { SaxesParser } from 'saxes'
 import { CrawlSession, crawlCore } from '../crawl.js'
 import type { Page } from '../html.js'
 import { type Finding, failure, GwgError, webUrl } from '../model.js'
+import { googleNoindex } from '../robots-directives.js'
 
 import type { RunContext } from './shared.js'
 
@@ -242,8 +243,7 @@ export function aliases(pages: Page[]) {
   return map
 }
 
-export const isNoindex = (p: Page) =>
-  p.robots.some((r) => /\b(noindex|none)\b/i.test(r))
+export const isNoindex = (p: Page) => googleNoindex(p.robots)
 
 export function finding(
   code: string,

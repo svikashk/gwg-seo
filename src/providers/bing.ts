@@ -44,9 +44,12 @@ export async function bingMethod(
       'BING_WEBMASTER_RESPONSE',
       `Bing ${method} did not return a list.`,
     )
-  return d.filter(
-    (x): x is Record<string, unknown> => !!x && typeof x === 'object',
-  )
+  if (d.some((x) => !x || typeof x !== 'object' || Array.isArray(x)))
+    throw new GwgError(
+      'BING_WEBMASTER_RESPONSE',
+      `Bing ${method} returned an invalid row.`,
+    )
+  return d
 }
 
 /** Parse Bing's WCF date format, e.g. "/Date(1316156400000-0700)/". */
@@ -55,5 +58,7 @@ export function bingDate(value: unknown): string {
   const match = /\/Date\((-?\d+)([+-]\d{4})?\)\//.exec(value)
   if (!match) return value.slice(0, 40)
   const ms = Number(match[1])
-  return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : ''
+  return Number.isFinite(new Date(ms).getTime())
+    ? new Date(ms).toISOString().slice(0, 10)
+    : ''
 }

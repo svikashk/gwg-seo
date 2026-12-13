@@ -30,22 +30,45 @@ export type { Page } from './html.js'
 export { inspectHtml } from './html.js'
 export { importSearchCsv } from './import.js'
 export { installSkill, mcpConfig } from './install.js'
+export type {
+  LargeCrawlInput,
+  LargeCrawlParams,
+  LargePage,
+  LargeSummary,
+} from './large-crawl.js'
+export {
+  LARGE_DEFAULTS,
+  LARGE_LIMITS,
+  largeCrawl,
+  openLargeCrawl,
+  renderLargeSummary,
+} from './large-crawl.js'
+export { diffLarge, loadIndex, pageRank } from './large-graph.js'
+export { FpTable, fingerprint } from './large-store.js'
 export type { Coverage, Finding, Report } from './model.js'
 export { encoded, failure, GwgError, report, webUrl } from './model.js'
 export type { NetworkOptions, ResponseData } from './network.js'
-export { Network } from './network.js'
+export { Network, resolvePublic } from './network.js'
+export { PRICE_TABLE, PRICES_CHECKED } from './providers/cost.js'
 export { geminiAnswer } from './providers/llm.js'
 export type { ReportId, RunContext } from './registry.js'
 export { describeReport, listReports, runReport } from './registry.js'
 export { renderReport } from './render.js'
 export type { BingCitationsOptions } from './reports/aeo-bing-analysis.js'
 export { analyzeBingCitations } from './reports/aeo-bing-analysis.js'
+export { AI_SOURCES, assistant } from './reports/ai-sources.js'
 export type {
   BingKeywordSummary,
   BingKeywordWeek,
   BingRelatedKeyword,
 } from './reports/bing-analysis.js'
 export { summarizeBingKeywords } from './reports/bing-analysis.js'
+export type { CrmPipelineInput, CrmRecord } from './reports/crm-analysis.js'
+export {
+  aiAssistantOf,
+  analyzeCrmPipeline,
+  landingPath,
+} from './reports/crm-analysis.js'
 export { classifyQuery } from './reports/deep-search-classify.js'
 export type {
   CruxHistorySummary,
@@ -57,6 +80,78 @@ export {
   summarizeCruxHistory,
   summarizeEntities,
 } from './reports/google-key-analysis.js'
+export type {
+  PlanEntry,
+  PlanOptions,
+  RedirectRow,
+} from './reports/migration-analysis.js'
+export {
+  parseRedirectMap,
+  planRedirects,
+  sameUrl,
+  topicOverlap,
+} from './reports/migration-analysis.js'
+export { postWebhook } from './reports/outcomes.js'
+export type {
+  Calibration,
+  Checkpoint,
+  Family,
+  Issue,
+  IssueStatus,
+  Observed,
+  PageRule,
+  Profile,
+  Ranked,
+  Verdict,
+} from './reports/outcomes-analysis.js'
+export {
+  applyUpdate,
+  calibrate,
+  dueCheckpoints,
+  FAMILIES,
+  familyOf,
+  issueId,
+  matchPage,
+  mergeLedger,
+  NOISE_GUARD,
+  observe,
+  outcomeWindows,
+  pageValue,
+  pastOutcomes,
+  RANK_FORMULA,
+  rankIssues,
+  toCsv,
+  verdict,
+  yearAdjust,
+} from './reports/outcomes-analysis.js'
+export {
+  analyzeMeta,
+  combineRobots,
+  measureSnippet,
+  parseRobotsRules,
+  SERP_BUDGETS,
+  textWidth,
+} from './reports/page-meta.js'
+export {
+  checkCardImage,
+  extractSocialTags,
+  imageDimensions,
+  X_CARD_IMAGE,
+} from './reports/page-social.js'
+export {
+  analyzeText,
+  keywordPlacement,
+  sentences,
+  syllables,
+} from './reports/page-text.js'
+export {
+  buildBrief,
+  clusterBySerp,
+  gridPoints,
+  inferIntent,
+} from './reports/research-analysis.js'
+export type { SuggestedEntity } from './reports/schema-generate-analysis.js'
+export { suggestStructuredData } from './reports/schema-generate-analysis.js'
 export { AI_CHANNEL, reconcileAiChannel } from './reports/search.js'
 export type { AiFeaturesInput } from './reports/search-ai-analysis.js'
 export { analyzeAiFeatures } from './reports/search-ai-analysis.js'
@@ -86,5 +181,26 @@ export {
   type SeoAuditInput,
   scoreSeoAudit,
 } from './reports/site-audit.js'
+export type { DnsResolver } from './reports/site-dns.js'
+export { countSpfLookups, parseDmarc, parseSpf } from './reports/site-dns.js'
+export {
+  analyzeHeaders,
+  parseCacheControl,
+  parseHsts,
+} from './reports/site-headers.js'
+export {
+  buildSitemapXml,
+  pageModifiedDate,
+  sitemapEligibility,
+} from './reports/site-sitemap-generate.js'
+export { summarizeCertificate } from './reports/site-tls.js'
+export {
+  checkRegression,
+  editContent,
+  issueTicket,
+  ledgerIssue,
+} from './review.js'
+export type { ScheduleJob, ScheduleOptions } from './schedule.js'
+export { runScheduledJob, scheduleFiles } from './schedule.js'
 export type { Project } from './store.js'
 export { compareReports, LocalStore } from './store.js'

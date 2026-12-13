@@ -1,0 +1,101 @@
+# Prioritize AI search work from saved answers
+
+Use `ai.visibility-score` to inspect how often providers mentioned or cited each tracked company. Use `ai.competitor-gaps` to choose a prompt to investigate and find sources worth reading. After a site update, use `ai.prompt-changes` to compare repeat samples around the deployment.
+
+The examples below use fictional answers from `test/ai-commercial.test.mjs`. The automated tests used injected provider responses and temporary snapshots. They incurred no provider charges.
+
+## Start with the evidence
+
+Use an existing `ai.prompt-run` or `ai.prompt-changes` snapshot. Replace `snapshot-123-example` below with its ID. Snapshot analysis makes no provider requests. If you have no baseline, estimate the cost first.
+
+```sh
+gwg-seo reports run ai.prompt-run --params '{"brand":"Acme","domain":"acme.example","competitors":[{"name":"Rival","domain":"rival.example"}],"prompts":["Explain project tracking.","Compare project tracking vendors for procurement."],"providers":["openai"],"samples":2,"mode":"search","estimateOnly":true}'
+```
+
+The estimate describes the planned requests and price assumptions. It cannot cap the bill. A fresh run needs separate approval, credentials and `allowPaid: true`. After approval, use `--save` with `ai.prompt-run` or use `ai.prompt-changes` with local snapshot storage. Keep customer names, deal records and confidential information out of provider prompts.
+
+Check `evidenceCoverage` before treating a ranking as useful.
+
+| Signal | Interpretation |
+| --- | --- |
+| `expected`, `received`, `included` | The planned prompt × provider × sample count, returned answers and eligible answers. Google SERP captures remain separate. Inspect `failures` and the original snapshot when these counts differ. |
+| `incomplete` | Truncated or failed-search answers stay available for inspection. They contribute no rates or priority points. |
+| `searchUnobserved` | The provider had search enabled and supplied no evidence of a performed search. These answers stay out of the calculations. |
+| `modelOnly` and `modeUnknown` | Complete model-only and older untyped answers can contribute text mentions. They cannot establish retrieved or cited sources. Review provider rows separately before interpreting pooled totals. |
+| `citationAnswers` | Eligible search answers with nonempty provider citation annotations and attributable domains. Empty or missing metadata and unresolved redirect domains leave citation coverage uncertain. |
+
+A generated URL shows what the model wrote. A retrieval tells you what the provider fetched. A citation links a source to the answer. A verified citation additionally reached the tracked domain during verification. Verification alone cannot tell you whether a source supported a claim or a person visited the page. Inspect `matchesPage` for a requested URL. Use `search.ai-referrals` for analytics evidence and the CRM reports for qualified pipeline.
+
+## Read the scorecard
+
+```sh
+gwg-seo reports run ai.visibility-score --params '{"snapshot":"snapshot-123-example"}'
+```
+
+In the four-answer fixture, Acme appeared in two answers. Only one answer cited its domain. The brand’s mention rate was 0.5 and its domain citation rate was 0.25. The first Acme citation appeared first in that answer, so `averageCitationPosition` was 1. The number refers to the order of distinct cited URLs in the provider evidence. Mention position separately describes the order of tracked names in the text.
+
+A second fixture had one Acme citation in two answers. The other answer had no citation annotations. The scorecard showed `observedCitations: 1`, `citationAnswers: 1` and `citationRate: null`. You can report one observed citation. You cannot infer that the other answer contained zero citations. The same rule applies when a provider omits all retrieval metadata. If verification lacks an attributable citation set, the verification fields stay null.
+
+A third fixture requested three answers. One returned without evidence of a search, one search answer mentioned Acme and one call failed. Acme appeared in the sole eligible answer. The scorecard showed a rate of 1 with an included count of 1. The incomplete group received no priority score. Repeat the missing samples before proposing an edit.
+
+### Copy this scorecard prompt
+
+> Use @getwickedgrowth/seo to run ai.visibility-score on my existing snapshot ID. Ask for the ID if missing. Report expected, received and eligible answers by provider where available. Separate text mentions, attributable citations and verified destinations. Show each rate with its denominator and identify withheld rates. Treat model-only observations separately from search. Do not run fresh provider calls, spend money or assume referral traffic.
+
+## Decide which prompt to investigate
+
+Assign relative business priority before reviewing the results. For example, use a higher weight for prompts that match questions on qualified sales calls. Use a consistent scale and keep a record of why you chose it. The report accepts up to 25 distinct exact prompt texts with numeric values from 0 through 1,000,000,000. It trims outer whitespace, preserves case and rejects duplicate or unknown prompts. An explicit zero remains zero. A missing weight stays null. The report never sends these weights to model providers or adds them to the reusable answer snapshot. A saved analysis can include them.
+
+```sh
+gwg-seo reports run ai.competitor-gaps --params '{"snapshot":"snapshot-123-example","promptValues":[{"prompt":"Explain project tracking.","value":4},{"prompt":"Compare project tracking vendors for procurement.","value":100}]}'
+```
+
+Both reports accept `promptValues` and return `commercial.opportunities`. Rescore the same snapshot to compare business priorities without paying for another run.
+
+| Fixture prompt | Competitor-only text mentions | Competitor-only domain citations | Supplied value | Priority points |
+| --- | ---: | ---: | ---: | ---: |
+| Compare project tracking vendors for procurement. | 0 of 2 | 1 of 2 | 100 | 50 |
+| Explain project tracking. | 2 of 2 | 1 of 2 | 4 | 4 |
+
+In the first row both answers mentioned Acme. One cited Rival’s pricing and an independent comparison, and the other cited Acme’s guide. A list of missing brand mentions would overlook this prompt. Read the competitor pricing source alongside Acme’s page. Check whether each page supplies the same plan restrictions, purchase terms and evidence before suggesting an edit.
+
+For each prompt and provider, the tool multiplies your value by the larger measurable gap rate. The first row earned `100 × max(0, 0.5) = 50`. The second earned `4 × max(1, 0.5) = 4`. Taking the larger rate keeps the same answer from accumulating two separate penalties. It also means the result can understate the combined reach of different kinds of gaps. Inspect both component rates. The calculation uses unrounded rates, displays rates to three decimal places and rounds points to four places. These unitless points estimate review priority. They carry no interpretation as expected revenue, traffic, conversion probability or causal lift.
+
+A pair requires all planned sample numbers. A citation gap rate also requires domains for every tracked entity and attributable citation evidence across the entire pair. When only the mention gap is measurable, the priority uses that rate alone. Rows without supplied weights follow scored rows, ordered by the strongest measurable gap rate. Read `mode`, `complete` and `citationAnswers` before comparing rows. A complete single sample can still be highly variable.
+
+### Investigate publishers without overstating the evidence
+
+The original `gaps` list focuses on individual answers that omitted the brand in text and had no observed brand citation. Read `citationEvidenceAvailable` before interpreting those omissions. The commercial table also detects cases where the brand appeared in text yet only competitors received domain citations.
+
+`citedSources` covers either kind of gap. In the fixture, one answer linked to two articles on `reviews.example`. Two other answers cited that publisher once each. Its total was three answers. A retrieved result without an annotation and a URL written only in model text both stayed out. Tracked domains and their subdomains are excluded. Supply every company domain before assuming a source is independent.
+
+The list retains up to 50 domains and three examples per domain. Each example identifies the prompt, provider, sample and first citation position. Direct URLs omit queries and fragments and are withheld if longer than 512 characters. Redirect destinations can rely on provider labels. Check the original citation and actual publisher manually. A domain appearing in the same answer as a rival does not prove that its article recommended the rival. Confirm relevance, editorial accuracy and ownership before considering outreach. These reports never contact a publisher.
+
+### Copy this opportunity prompt
+
+> Use @getwickedgrowth/seo to run ai.competitor-gaps on my saved snapshot. Use only my exact prompt texts and supplied promptValues. Leave missing values unweighted. Show the highest-priority complete prompt/provider pair, both gap rates, the calculation and one evidence reference. Distinguish competitor-only citations from missing brand mentions. Give me one verification step and flag uncertain attribution. Do not contact publishers, make edits or start paid calls.
+
+## Check movement around a website update
+
+```sh
+gwg-seo reports run ai.prompt-changes --params '{"snapshot":"snapshot-123-example","changedAt":"2026-03-02T00:00:00Z"}'
+```
+
+The fixture had a March 1 baseline, a March 2 deployment, a March 3 run and a selected March 4 run. The comparison used March 1 because it was the nearest matching saved run strictly before the deployment. Both earlier answers mentioned Acme and neither later answer did. The mention-rate change was −1. The later answers had no citation annotations, so the report withheld the citation delta and reported no citation loss.
+
+The report scans up to 500 recent snapshot IDs. It recomputes rates from raw evidence to avoid carrying forward older missing-data assumptions. `promptSetKey` keeps distinct configurations apart. Each compared prompt/provider pair must have its full sample count and a matching returned model and mode. If a model version changes or samples are missing, `comparable` becomes false and deltas remain null. Entirely missing pairs appear in `changes.missingPairs`. A gain or loss crosses zero in comparable groups. A large-move flag requires at least three answers per period, two stable groups and an absolute mention-rate change of at least 0.5. A group with a mention rate from 0.2 to 0.8 inclusive is unstable when it contains two or more samples.
+
+The timestamps describe saved runs. Verify that the sampling windows actually fell on opposite sides of deployment. Review changes to source pages, model behavior and other launches before drawing conclusions. This before/after comparison cannot isolate a deployment’s effect or establish statistical significance.
+
+### Copy this change-review prompt
+
+> Use @getwickedgrowth/seo to run ai.prompt-changes offline with my selected snapshot and deployment timestamp. Show both snapshot times, whether the comparison brackets the release, sample counts and model consistency. Separate mention and citation changes and explain each withheld delta. Identify missing pairs and propose the next verification. Avoid causal claims and make no paid calls.
+
+## Reproduce the examples
+
+```sh
+npm run build
+node --test test/ai-commercial.test.mjs
+```
+
+The local suite covers weighted and unweighted prompts, duplicate and unknown weights, paid-call gates, distinct publisher counts, absent search or citation evidence, incomplete schedules, verification uncertainty and changes around a deployment.

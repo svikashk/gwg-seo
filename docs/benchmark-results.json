@@ -1,0 +1,981 @@
+{
+  "capturedAt": "2026-12-13T05:23:26.844Z",
+  "fixtureTime": "2026-12-13T12:00:00Z",
+  "playwright": "1.65.2",
+  "node": "v26.8.1",
+  "platform": "darwin",
+  "arch": "arm64",
+  "providerCostUsd": 0,
+  "engines": [
+    {
+      "label": "baseline",
+      "version": "0.5.0",
+      "digest": "3161eb238139cc7f6d9b8faec24e91d632ae7c40d0ac51f7b15998dfec6e4bf2",
+      "T12": {
+        "attempts": 5,
+        "processMs": [
+          137,
+          136,
+          135,
+          135,
+          135
+        ],
+        "medianMs": 135,
+        "lastBytes": 1587,
+        "stepsAfterInstall": 1,
+        "accountRequired": false
+      },
+      "T5": {
+        "tp": 375,
+        "fp": 0,
+        "fn": 125,
+        "precision": 1,
+        "recall": 0.75,
+        "ms": 25,
+        "parsed": 10000,
+        "found": [
+          {
+            "family": "Google",
+            "ip": "203.0.113.2",
+            "hits": 125
+          },
+          {
+            "family": "OpenAI GPTBot",
+            "ip": "203.0.113.3",
+            "hits": 250
+          }
+        ],
+        "crawlers": [
+          {
+            "family": "Google",
+            "verified": 4125,
+            "spoofed": 125,
+            "unverifiable": 0
+          },
+          {
+            "family": "OpenAI GPTBot",
+            "verified": 4000,
+            "spoofed": 250,
+            "unverifiable": 0
+          }
+        ]
+      },
+      "T11": {
+        "tp": 9,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1,
+        "recall": 0.9,
+        "missing": [
+          "offers.price /reviews/11"
+        ],
+        "extra": [],
+        "ms": 5480,
+        "pages": 30,
+        "checked": 68,
+        "observed": [
+          "offers.price /reviews/1",
+          "offers.price /reviews/5",
+          "offers.price /reviews/9",
+          "aggregateRating.ratingValue /reviews/13",
+          "aggregateRating.ratingValue /reviews/17",
+          "aggregateRating.ratingValue /reviews/19",
+          "author.name /reviews/21",
+          "author.name /reviews/25",
+          "author.name /reviews/29"
+        ]
+      },
+      "T4": {
+        "ms": 4727,
+        "origins": 20,
+        "decisions": 360,
+        "correct": 360,
+        "unknown": [],
+        "blocked": {
+          "tp": 120,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1,
+          "recall": 1,
+          "missing": [],
+          "extra": []
+        },
+        "byAgent": {
+          "GPTBot": {
+            "decisions": 60,
+            "correct": 60,
+            "allowedButDenied": 8
+          },
+          "OAI-SearchBot": {
+            "decisions": 60,
+            "correct": 60,
+            "allowedButDenied": 8
+          },
+          "ChatGPT-User": {
+            "decisions": 60,
+            "correct": 60,
+            "allowedButDenied": 8
+          },
+          "ClaudeBot": {
+            "decisions": 60,
+            "correct": 60,
+            "allowedButDenied": 8
+          },
+          "Claude-SearchBot": {
+            "decisions": 60,
+            "correct": 60,
+            "allowedButDenied": 8
+          },
+          "PerplexityBot": {
+            "decisions": 60,
+            "correct": 60,
+            "allowedButDenied": 8
+          }
+        },
+        "llmsRight": 20,
+        "allowedButDenied": 48,
+        "httpVerdictsFromEngine": 0,
+        "results": [
+          {
+            "origin": 0,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 1,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 2,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 3,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 4,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 5,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 6,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 7,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 8,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 9,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 10,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 11,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 12,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 13,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 14,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 15,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 16,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 17,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 18,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 19,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          }
+        ]
+      },
+      "T1": {
+        "tp": 40,
+        "fp": 4,
+        "fn": 0,
+        "precision": 0.9091,
+        "recall": 1,
+        "ms": 73666,
+        "crawled": 300,
+        "sitemapSeeds": 300,
+        "expectedPages": 300,
+        "templatePages": 200,
+        "rendered": 10,
+        "byCode": {
+          "canonical-loop": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "indexing-directive": {
+            "tp": 5,
+            "fp": 4,
+            "fn": 0,
+            "precision": 0.5556,
+            "recall": 1,
+            "missing": [],
+            "extra": [
+              "/products/44",
+              "/products/45",
+              "/products/46",
+              "/products/47"
+            ]
+          },
+          "hreflang-no-return": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "redirect-chain": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "orphan-page": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "js-only-links": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "schema-invalid-json": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "schema-price-mismatch": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "content-stale": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "ai-crawler-blocked": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "llms-dead-link": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "duplicate-title": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "thin-page": {
+            "tp": 6,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          }
+        },
+        "unscoredFindings": {
+          "schema-recommended-missing": 14,
+          "canonical-target": 2,
+          "jsonld-invalid": 3,
+          "date-signals-missing": 287,
+          "time-sensitive-stale": 11,
+          "canonical-to-noindex": 9,
+          "links-to-non-canonical": 2,
+          "sitemap-non-canonical": 2,
+          "llms-not-in-sitemap": 2
+        },
+        "runs": [
+          {
+            "reportId": "site.template-audit",
+            "ms": 40116,
+            "status": "partial",
+            "findings": 6,
+            "failures": 0
+          },
+          {
+            "reportId": "site.schema-validate",
+            "ms": 60210,
+            "status": "partial",
+            "findings": 17,
+            "failures": 0
+          },
+          {
+            "reportId": "site.internal-links",
+            "ms": 60212,
+            "status": "partial",
+            "findings": 3,
+            "failures": 0
+          },
+          {
+            "reportId": "site.crawl",
+            "ms": 60214,
+            "status": "partial",
+            "findings": 18,
+            "failures": 0
+          },
+          {
+            "reportId": "site.freshness",
+            "ms": 60217,
+            "status": "partial",
+            "findings": 301,
+            "failures": 0
+          },
+          {
+            "reportId": "site.canonicals",
+            "ms": 60218,
+            "status": "partial",
+            "findings": 15,
+            "failures": 0
+          },
+          {
+            "reportId": "site.hreflang",
+            "ms": 60219,
+            "status": "partial",
+            "findings": 6,
+            "failures": 0
+          },
+          {
+            "reportId": "site.redirects",
+            "ms": 5204,
+            "status": "complete",
+            "findings": 2,
+            "failures": 0
+          },
+          {
+            "reportId": "site.schema-match",
+            "ms": 1823,
+            "status": "partial",
+            "findings": 3,
+            "failures": 0
+          },
+          {
+            "reportId": "site.bot-access",
+            "ms": 1,
+            "status": "partial",
+            "findings": 2,
+            "failures": 0
+          },
+          {
+            "reportId": "ai.llms-coverage",
+            "ms": 810,
+            "status": "partial",
+            "findings": 4,
+            "failures": 0
+          },
+          {
+            "reportId": "site.render-compare",
+            "ms": 5609,
+            "status": "partial",
+            "findings": 2,
+            "failures": 0
+          }
+        ]
+      }
+    },
+    {
+      "label": "candidate",
+      "version": "0.6.0-dev.0",
+      "digest": "301a72b48b83a5c3d8d677a7895751721c03286e40de56fb5ff9bb1ff2cc8671",
+      "T12": {
+        "attempts": 5,
+        "processMs": [
+          149,
+          149,
+          149,
+          148,
+          148
+        ],
+        "medianMs": 149,
+        "lastBytes": 1587,
+        "stepsAfterInstall": 1,
+        "accountRequired": false
+      },
+      "T5": {
+        "tp": 500,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "ms": 26,
+        "parsed": 10000,
+        "found": [
+          {
+            "family": "Google",
+            "ip": "203.0.113.1",
+            "hits": 125
+          },
+          {
+            "family": "Google",
+            "ip": "203.0.113.2",
+            "hits": 125
+          },
+          {
+            "family": "OpenAI GPTBot",
+            "ip": "203.0.113.3",
+            "hits": 250
+          }
+        ],
+        "crawlers": [
+          {
+            "family": "Google",
+            "verified": 4000,
+            "spoofed": 250,
+            "unverifiable": 0
+          },
+          {
+            "family": "OpenAI GPTBot",
+            "verified": 4000,
+            "spoofed": 250,
+            "unverifiable": 0
+          }
+        ]
+      },
+      "T11": {
+        "tp": 10,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "missing": [],
+        "extra": [],
+        "ms": 5474,
+        "pages": 30,
+        "checked": 68,
+        "observed": [
+          "offers.price /reviews/1",
+          "offers.price /reviews/5",
+          "offers.price /reviews/9",
+          "offers.price /reviews/11",
+          "aggregateRating.ratingValue /reviews/13",
+          "aggregateRating.ratingValue /reviews/17",
+          "aggregateRating.ratingValue /reviews/19",
+          "author.name /reviews/21",
+          "author.name /reviews/25",
+          "author.name /reviews/29"
+        ]
+      },
+      "T4": {
+        "ms": 4726,
+        "origins": 20,
+        "decisions": 360,
+        "correct": 360,
+        "unknown": [],
+        "blocked": {
+          "tp": 120,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1,
+          "recall": 1,
+          "missing": [],
+          "extra": []
+        },
+        "byAgent": {
+          "GPTBot": {
+            "decisions": 60,
+            "correct": 60,
+            "allowedButDenied": 8
+          },
+          "OAI-SearchBot": {
+            "decisions": 60,
+            "correct": 60,
+            "allowedButDenied": 8
+          },
+          "ChatGPT-User": {
+            "decisions": 60,
+            "correct": 60,
+            "allowedButDenied": 8
+          },
+          "ClaudeBot": {
+            "decisions": 60,
+            "correct": 60,
+            "allowedButDenied": 8
+          },
+          "Claude-SearchBot": {
+            "decisions": 60,
+            "correct": 60,
+            "allowedButDenied": 8
+          },
+          "PerplexityBot": {
+            "decisions": 60,
+            "correct": 60,
+            "allowedButDenied": 8
+          }
+        },
+        "llmsRight": 20,
+        "allowedButDenied": 48,
+        "httpVerdictsFromEngine": 0,
+        "results": [
+          {
+            "origin": 0,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 1,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 2,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 3,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 4,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 5,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 6,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 7,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 8,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 9,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 10,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 11,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 12,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 13,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 14,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 15,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 16,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 17,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          },
+          {
+            "origin": 18,
+            "policyCorrect": 18,
+            "llms": true,
+            "reported": true
+          },
+          {
+            "origin": 19,
+            "policyCorrect": 18,
+            "llms": false,
+            "reported": false
+          }
+        ]
+      },
+      "T1": {
+        "tp": 40,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1,
+        "recall": 1,
+        "ms": 73671,
+        "crawled": 300,
+        "sitemapSeeds": 300,
+        "expectedPages": 300,
+        "templatePages": 200,
+        "rendered": 10,
+        "byCode": {
+          "canonical-loop": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "indexing-directive": {
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "hreflang-no-return": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "redirect-chain": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "orphan-page": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "js-only-links": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "schema-invalid-json": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "schema-price-mismatch": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "content-stale": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "ai-crawler-blocked": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "llms-dead-link": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "duplicate-title": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          },
+          "thin-page": {
+            "tp": 6,
+            "fp": 0,
+            "fn": 0,
+            "precision": 1,
+            "recall": 1,
+            "missing": [],
+            "extra": []
+          }
+        },
+        "unscoredFindings": {
+          "canonical-target": 2,
+          "jsonld-invalid": 3,
+          "canonical-to-noindex": 5,
+          "links-to-non-canonical": 2,
+          "sitemap-non-canonical": 2,
+          "schema-recommended-missing": 14,
+          "date-signals-missing": 291,
+          "llms-not-in-sitemap": 2
+        },
+        "runs": [
+          {
+            "reportId": "site.template-audit",
+            "ms": 39864,
+            "status": "partial",
+            "findings": 6,
+            "failures": 0
+          },
+          {
+            "reportId": "site.crawl",
+            "ms": 59816,
+            "status": "partial",
+            "findings": 14,
+            "failures": 0
+          },
+          {
+            "reportId": "site.internal-links",
+            "ms": 59819,
+            "status": "partial",
+            "findings": 3,
+            "failures": 0
+          },
+          {
+            "reportId": "site.canonicals",
+            "ms": 59826,
+            "status": "partial",
+            "findings": 11,
+            "failures": 0
+          },
+          {
+            "reportId": "site.schema-validate",
+            "ms": 59826,
+            "status": "partial",
+            "findings": 17,
+            "failures": 0
+          },
+          {
+            "reportId": "site.hreflang",
+            "ms": 59829,
+            "status": "partial",
+            "findings": 6,
+            "failures": 0
+          },
+          {
+            "reportId": "site.freshness",
+            "ms": 59834,
+            "status": "partial",
+            "findings": 294,
+            "failures": 0
+          },
+          {
+            "reportId": "site.redirects",
+            "ms": 5205,
+            "status": "complete",
+            "findings": 2,
+            "failures": 0
+          },
+          {
+            "reportId": "site.schema-match",
+            "ms": 1818,
+            "status": "partial",
+            "findings": 3,
+            "failures": 0
+          },
+          {
+            "reportId": "site.bot-access",
+            "ms": 0,
+            "status": "partial",
+            "findings": 2,
+            "failures": 0
+          },
+          {
+            "reportId": "ai.llms-coverage",
+            "ms": 807,
+            "status": "partial",
+            "findings": 4,
+            "failures": 0
+          },
+          {
+            "reportId": "site.render-compare",
+            "ms": 6005,
+            "status": "partial",
+            "findings": 2,
+            "failures": 0
+          }
+        ]
+      }
+    }
+  ]
+}

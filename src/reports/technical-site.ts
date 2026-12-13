@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { CrawlSession, crawlCore } from '../crawl.js'
+import { CrawlSession, crawlCore, robotsUnavailable } from '../crawl.js'
 import type { Page } from '../html.js'
 import { type Finding, failure, GwgError, report, webUrl } from '../model.js'
 import { Network } from '../network.js'
@@ -78,9 +78,11 @@ export async function crawlerRules(
   const reasons: string[] = []
   let body = ''
   if (response.status === 200) body = response.body
-  else if (response.status === 404 || response.status === 410)
+  else if (robotsUnavailable(response.status))
     reasons.push(
-      'No robots.txt (HTTP 404/410): every crawler is allowed by default.',
+      'No robots.txt rules were available (HTTP ' +
+        response.status +
+        '). The evaluator assumes no restrictions.',
     )
   else
     throw new GwgError(

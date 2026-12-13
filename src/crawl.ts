@@ -20,12 +20,19 @@ export type CrawlOptions = NetworkOptions & {
   /** Keep JSON-LD objects, date signals and subheadings (programmatic use only). */
   keepExtras?: boolean
 }
+// A missing or inaccessible robots file supplies no crawl directives.
+// Treat rate limits and transient client failures as a reason to back off.
+export function robotsUnavailable(status: number) {
+  return status >= 400 && status < 500 && ![408, 425, 429].includes(status)
+}
+
 export class CrawlSession {
+  readonly policyNotes = new Set<string>()
   readonly network: Network
   private nextRequestAt = new Map<string, number>()
   private policies = new Map<string, Promise<ReturnType<typeof robotsParser>>>()
-  constructor(options: NetworkOptions = {}) {
-    this.network = new Network(options)
+  constructor(options: NetworkOptions = {}, network?: Network) {
+    this.network = network ?? new Network(options)
   }
   async policy(url: string) {
     const origin = new URL(url).origin
@@ -40,8 +47,12 @@ export class CrawlSession {
           // hops; Network still validates every destination address).
           async () => true,
         )
-        if (response.status === 404 || response.status === 410)
+        if (robotsUnavailable(response.status)) {
+          this.policyNotes.add(
+            `robots.txt returned HTTP ${response.status}. No rules were available for this origin.`,
+          )
           return robotsParser(endpoint, '')
+        }
         if (response.status !== 200)
           throw new GwgError(
             'ROBOTS_UNAVAILABLE',
@@ -56,7 +67,7 @@ export class CrawlSession {
   async allowed(url: string) {
     return (await this.policy(url)).isAllowed(url, 'GWG-SEO') !== false
   }
-  private async beforePage(url: string) {
+  async beforePage(url: string) {
     const policy = await this.policy(url)
     if (policy.isAllowed(url, 'GWG-SEO') === false)
       throw new GwgError(
@@ -70,14 +81,22 @@ export class CrawlSession {
         'The declared crawl delay exceeds this session’s 60-second waiting limit.',
       )
     const origin = new URL(url).origin
-    await pause(Math.max(0, (this.nextRequestAt.get(origin) ?? 0) - Date.now()))
-    this.nextRequestAt.set(origin, Date.now() + delay)
+    const slot = Math.max(Date.now(), this.nextRequestAt.get(origin) ?? 0)
+    this.nextRequestAt.set(origin, slot + delay)
+    await pause(Math.max(0, slot - Date.now()))
   }
   async page(
     url: string,
     origin: string,
     options: { keepText?: boolean; keepExtras?: boolean } = {},
   ) {
+    return inspectHtml(await this.html(url, origin), options)
+  }
+  /**
+   * Fetch one HTML document with robots, pacing and same-origin redirect
+   * checks, returning the raw response for callers that parse it themselves.
+   */
+  async html(url: string, origin: string) {
     await this.beforePage(url)
     const response = await this.network.get(url, 2_000_000, async (target) => {
       if (new URL(target).origin !== origin) return false
@@ -96,7 +115,7 @@ export class CrawlSession {
       )
     )
       throw new GwgError('NOT_HTML', 'Response was not served as HTML.')
-    return inspectHtml(response, options)
+    return response
   }
 }
 export async function auditPage(options: CrawlOptions) {
@@ -106,7 +125,11 @@ export async function auditPage(options: CrawlOptions) {
   return report(
     'page.audit',
     page,
-    ['Fetched HTML only; JavaScript was not executed.', ...page.truncated],
+    [
+      'Fetched HTML only; JavaScript was not executed.',
+      ...session.policyNotes,
+      ...page.truncated,
+    ],
     page.findings,
   )
 }
@@ -185,13 +208,16 @@ export async function crawlCore(options: CrawlOptions) {
       failures.push({ url: item.url, ...failure(error) })
       if (
         error instanceof GwgError &&
-        ['ACQUISITION_LIMIT', 'BODY_LIMIT'].includes(error.code)
+        (error.code === 'ACQUISITION_LIMIT' ||
+          (error.code === 'BODY_LIMIT' &&
+            session.network.bytes >= session.network.byteLimit))
       ) {
         reasons.push('Network budget reached.')
         break
       }
     }
   }
+  reasons.push(...session.policyNotes)
   if (queue.length)
     reasons.push('Page limit or network budget left URLs unvisited.')
   if (depthExcluded) reasons.push('Depth limit excluded links.')
@@ -249,6 +275,7 @@ export async function inspectRobots(options: CrawlOptions) {
       sitemaps: policy.getSitemaps().slice(0, 50),
     },
     [
+      ...session.policyNotes,
       'Rules were evaluated for GWG-SEO; other crawlers can receive different rules.',
     ],
   )

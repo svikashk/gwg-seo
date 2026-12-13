@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { report } from '../model.js'
-import { bingDate, bingMethod } from '../providers/bing.js'
+import { bingMethod } from '../providers/bing.js'
 import { num, str } from '../providers/dataforseo.js'
+import { bingBucket, bingDay } from './bing-analysis.js'
 import { define, ratio, round } from './shared.js'
 
 export const bingOverview = define({
@@ -26,19 +27,42 @@ export const bingOverview = define({
   }),
   run: async ({ siteUrl, maxRows = 50 }, context) => {
     const p = { siteUrl }
-    const [traffic, queries, pages, crawl, issues] = await Promise.all([
-      bingMethod('GetRankAndTrafficStats', p, context),
-      bingMethod('GetQueryStats', p, context),
-      bingMethod('GetPageStats', p, context),
-      bingMethod('GetCrawlStats', p, context),
-      bingMethod('GetCrawlIssues', p, context),
-    ])
+    const methods = [
+      'GetRankAndTrafficStats',
+      'GetQueryStats',
+      'GetPageStats',
+      'GetCrawlStats',
+      'GetCrawlIssues',
+    ]
+    const responses = await Promise.allSettled(
+      methods.map((m) => bingMethod(m, p, context)),
+    )
+    const failures = methods.filter(
+      (_, i) => responses[i]?.status === 'rejected',
+    )
+    if (
+      failures.length === methods.length &&
+      responses[0]?.status === 'rejected'
+    )
+      throw responses[0].reason
+    const [traffic = [], queries = [], pages = [], crawl = [], issues = []] =
+      responses.map((r) => (r.status === 'fulfilled' ? r.value : []))
+    const count = (v: unknown) => {
+      const n = num(v)
+      return n !== null && n >= 0 ? n : null
+    }
+    let skipped = 0
     const daily = traffic
-      .map((r) => ({
-        date: bingDate(r.Date),
-        clicks: num(r.Clicks) ?? 0,
-        impressions: num(r.Impressions) ?? 0,
-      }))
+      .flatMap((r) => {
+        const date = bingDay(r.Date),
+          clicks = count(r.Clicks),
+          impressions = count(r.Impressions)
+        if (!date || clicks === null || impressions === null) {
+          skipped++
+          return []
+        }
+        return [{ date, clicks, impressions }]
+      })
       .sort((a, b) => a.date.localeCompare(b.date))
     const totals = daily.reduce(
       (t, r) => ({
@@ -49,30 +73,30 @@ export const bingOverview = define({
     )
     // Query/page stats are weekly buckets; aggregate per key across them.
     const aggregate = (rows: Record<string, unknown>[]) => {
-      const map = new Map<
-        string,
-        { clicks: number; impressions: number; pos: number }
-      >()
+      const map = new Map<string, Record<string, unknown>[]>()
       for (const r of rows) {
         const key = str(r.Query, 2048)
-        if (!key) continue
-        const m = map.get(key) ?? { clicks: 0, impressions: 0, pos: 0 }
-        const imp = num(r.Impressions) ?? 0
-        m.clicks += num(r.Clicks) ?? 0
-        m.impressions += imp
-        m.pos += (num(r.AvgImpressionPosition) ?? 0) * imp
-        map.set(key, m)
+        if (!key || count(r.Clicks) === null || count(r.Impressions) === null) {
+          skipped++
+          continue
+        }
+        const group = map.get(key) ?? []
+        group.push({
+          ...r,
+          AvgImpressionPosition: count(r.AvgImpressionPosition),
+        })
+        map.set(key, group)
       }
       return [...map]
-        .map(([key, m]) => ({
-          key,
-          clicks: m.clicks,
-          impressions: m.impressions,
-          ctr: round(ratio(m.clicks, m.impressions), 4),
-          avgImpressionPosition: m.impressions
-            ? round(m.pos / m.impressions, 1)
-            : null,
-        }))
+        .map(([key, group]) => {
+          const m = bingBucket(group, key, 'Bing overview')
+          return {
+            ...m,
+            ctr: m.impressions
+              ? round(ratio(m.clicks, m.impressions), 4)
+              : null,
+          }
+        })
         .sort(
           (a, b) =>
             b.clicks - a.clicks ||
@@ -84,34 +108,60 @@ export const bingOverview = define({
     const topPages = aggregate(pages)
     const crawlDaily = crawl
       .map((r) => ({
-        date: bingDate(r.Date),
-        crawledPages: num(r.CrawledPages) ?? 0,
-        crawlErrors: num(r.CrawlErrors) ?? 0,
-        inIndex: num(r.InIndex) ?? 0,
-        inLinks: num(r.InLinks) ?? 0,
-        code2xx: num(r.Code2xx) ?? 0,
-        code301: num(r.Code301) ?? 0,
-        code302: num(r.Code302) ?? 0,
-        code4xx: num(r.Code4xx) ?? 0,
-        code5xx: num(r.Code5xx) ?? 0,
-        blockedByRobotsTxt: num(r.BlockedByRobotsTxt) ?? 0,
-        dnsFailures: num(r.DnsFailures) ?? 0,
-        connectionTimeout: num(r.ConnectionTimeout) ?? 0,
+        date: bingDay(r.Date) ?? '',
+        crawledPages: count(r.CrawledPages),
+        crawlErrors: count(r.CrawlErrors),
+        inIndex: count(r.InIndex),
+        inLinks: count(r.InLinks),
+        code2xx: count(r.Code2xx),
+        code301: count(r.Code301),
+        code302: count(r.Code302),
+        code4xx: count(r.Code4xx),
+        code5xx: count(r.Code5xx),
+        blockedByRobotsTxt: count(r.BlockedByRobotsTxt),
+        dnsFailures: count(r.DnsFailures),
+        connectionTimeout: count(r.ConnectionTimeout),
       }))
+      .filter((r) => {
+        if (r.date) return true
+        skipped++
+        return false
+      })
       .sort((a, b) => a.date.localeCompare(b.date))
     const crawlIssues = issues
       .map((r) => ({
         url: str(r.Url),
         httpCode: num(r.HttpCode),
         issues: num(r.Issues),
-        inLinks: num(r.InLinks) ?? 0,
+        inLinks: count(r.InLinks),
       }))
-      .sort((a, b) => b.inLinks - a.inLinks || a.url.localeCompare(b.url))
+      .sort(
+        (a, b) =>
+          (b.inLinks ?? -1) - (a.inLinks ?? -1) || a.url.localeCompare(b.url),
+      )
     const reasons = [
       'Bing data only; it does not represent Google or other search engines.',
       'Bing query and page stats are reported in weekly buckets over roughly the last six months and were summed per key.',
       'Bing can delay or sample statistics for low-traffic sites.',
     ]
+    if (failures.length)
+      reasons.push(
+        `Bing did not return usable responses for ${failures.join(', ')}. Retry before comparing those sections.`,
+      )
+    if (skipped)
+      reasons.push(
+        `Skipped ${skipped} incomplete rows. Totals include only observed rows.`,
+      )
+    if (!daily.length)
+      reasons.push('No daily traffic observations. Traffic totals are unknown.')
+    if (
+      [...topQueries, ...topPages].some(
+        (m) => m.impressions && m.avgImpressionPosition === null,
+      )
+    )
+      reasons.push(
+        'Position is unavailable where one or more weekly buckets lack a valid average.',
+      )
     for (const [name, list] of [
       ['queries', topQueries],
       ['pages', topPages],
@@ -121,12 +171,12 @@ export const bingOverview = define({
         reasons.push(`Kept ${maxRows} of ${list.length} ${name}.`)
     const latest = crawlDaily.at(-1)
     const findings = []
-    if (latest && latest.code5xx + latest.code4xx > 0)
+    if (latest && ((latest.code5xx ?? 0) > 0 || (latest.code4xx ?? 0) > 0))
       findings.push({
         code: 'bing-crawl-errors',
         severity: 'review' as const,
         url: siteUrl,
-        observation: `Bing's latest crawl day (${latest.date}) recorded ${latest.code4xx} 4xx and ${latest.code5xx} 5xx responses.`,
+        observation: `Bing's latest crawl day (${latest.date}) reported 4xx responses (${latest.code4xx ?? 'unknown'}) and 5xx responses (${latest.code5xx ?? 'unknown'}).`,
         verify:
           'Open Bing Webmaster Tools crawl information and request the affected URLs to confirm the current status.',
       })
@@ -135,10 +185,14 @@ export const bingOverview = define({
       {
         siteUrl,
         totals: {
-          ...totals,
-          ctr: round(ratio(totals.clicks, totals.impressions), 4),
+          clicks: daily.length ? totals.clicks : null,
+          impressions: daily.length ? totals.impressions : null,
+          ctr: totals.impressions
+            ? round(ratio(totals.clicks, totals.impressions), 4)
+            : null,
           days: daily.length,
         },
+        failures,
         daily,
         topQueries: topQueries.slice(0, maxRows),
         topPages: topPages.slice(0, maxRows),
@@ -148,7 +202,13 @@ export const bingOverview = define({
       reasons,
       findings,
     )
-    if (!daily.length && !topQueries.length && !crawlDaily.length) {
+    if (
+      !daily.length &&
+      !topQueries.length &&
+      !crawlDaily.length &&
+      !topPages.length &&
+      !crawlIssues.length
+    ) {
       result.coverage.status = 'unavailable'
       result.coverage.reasons.push(
         'Bing returned no data. The site may be unverified, new, or have no Bing traffic yet; this is not proof of zero traffic.',

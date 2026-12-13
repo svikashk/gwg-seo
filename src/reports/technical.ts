@@ -1,6 +1,9 @@
 import { z } from 'zod'
 import { crawlSite } from '../crawl.js'
+import { openLargeCrawl } from '../large-crawl.js'
+import { diffLarge } from '../large-graph.js'
 import { GwgError, type Report, report, webUrl } from '../model.js'
+import { largeId } from './crawl-large.js'
 import { define, type RunContext, url } from './shared.js'
 import {
   type CrawlRecord,
@@ -10,6 +13,8 @@ import {
   loadCrawl,
   recordIds,
   saveRecord,
+  scopeKey,
+  storeOf,
 } from './technical-crawl.js'
 import {
   coveragePlan,
@@ -51,6 +56,93 @@ const indexInput = z.strictObject({
   maxUrls: z.number().int().min(1).max(100).optional(),
 })
 const snapshotId = z.string().regex(/^crawl-[a-f0-9]{12}-\d+-[a-z0-9]+$/)
+
+async function compareLarge(
+  input: { before?: string; after?: string; url?: string },
+  ctx: RunContext,
+) {
+  const store = storeOf(ctx)
+  let before = input.before,
+    after = input.after
+  if (!(before && after)) {
+    if (!input.url)
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Provide before and after IDs, or a url.',
+      )
+    const start = webUrl(input.url)
+    const ids = (await store.crawlIds(`large-${scopeKey(start)}-`)).sort(
+      (a, b) => Number(b.split('-')[2]) - Number(a.split('-')[2]),
+    )
+    const done: string[] = []
+    for (const id of ids) {
+      const c = await openLargeCrawl(store, id)
+      if (c.state.status === 'complete' || c.state.status === 'stopped')
+        done.push(id)
+      if (done.length === 2) break
+    }
+    if (done.length < 2)
+      throw new GwgError(
+        'SNAPSHOT_MISSING',
+        'Fewer than two finished large crawls exist for this URL.',
+      )
+    after = done[0]
+    before = done[1]
+  }
+  if (!before?.startsWith('large-') || !after?.startsWith('large-'))
+    throw new GwgError(
+      'SCOPE_MISMATCH',
+      'Compare two large crawls, or two saved crawl snapshots, not one of each.',
+    )
+  const a = await openLargeCrawl(store, before),
+    b = await openLargeCrawl(store, after)
+  if ([a, b].some((c) => ['running', 'paused'].includes(c.state.status)))
+    throw new GwgError(
+      'CRAWL_UNFINISHED',
+      'Resume the two crawls before comparing their results.',
+    )
+  if (
+    a.meta.start !== b.meta.start ||
+    (input.url && webUrl(input.url) !== a.meta.start)
+  )
+    throw new GwgError(
+      'SCOPE_MISMATCH',
+      'Compare crawls with the same start URL.',
+    )
+  const diff = diffLarge(
+    { dir: a.dir, meta: a.meta, generatedAt: a.state.updatedAt },
+    { dir: b.dir, meta: b.meta, generatedAt: b.state.updatedAt },
+  )
+  const reasons: string[] = [
+    'Large crawls are compared page by page; finding-level differences are not tracked for them.',
+  ]
+  if (
+    a.state.status !== 'complete' ||
+    b.state.status !== 'complete' ||
+    a.state.frontierRemaining ||
+    b.state.frontierRemaining
+  )
+    reasons.push(
+      'At least one crawl was partial; differences may reflect coverage, not site changes.',
+    )
+  if (
+    diff.totals.added > diff.addedPages.length ||
+    diff.totals.removed > diff.removedPages.length ||
+    diff.totals.changes > diff.changes.length
+  )
+    reasons.push(
+      'Lists are limited to 500 entries each; totals count everything.',
+    )
+  const { noindexAdded, ...comparison } = diff
+  return report(
+    'site.crawl-compare',
+    { beforeId: before, afterId: after, ...comparison },
+    reasons,
+    diffFindings(diff).filter(
+      (f) => f.code !== 'noindex-added' || noindexAdded.has(f.url),
+    ),
+  )
+}
 
 async function crawlAndRecord(input: CrawlInput, ctx: RunContext) {
   const crawl = await crawlSite({ ...input, ...ctx.network })
@@ -205,13 +297,41 @@ export const reports = [
     id: 'site.crawl-list',
     category: 'site',
     requires: ['snapshots'],
-    description: 'List saved crawl snapshots for a start URL, newest first.',
+    description:
+      'List saved crawl snapshots for a start URL, newest first. With large=true, include disk-backed crawls and their resume status.',
     schema: z.strictObject({
       url,
       limit: z.number().int().min(1).max(100).optional(),
+      large: z.boolean().optional(),
     }),
     run: async (input, ctx) => {
       const start = webUrl(input.url)
+      if (input.large) {
+        const store = storeOf(ctx)
+        const ids = (await store.crawlIds(`large-${scopeKey(start)}-`))
+          .sort((a, b) => Number(b.split('-')[2]) - Number(a.split('-')[2]))
+          .slice(0, input.limit ?? 20)
+        const crawls = []
+        for (const id of ids) {
+          const { state } = await openLargeCrawl(store, id)
+          crawls.push({
+            id,
+            status: state.status,
+            records: state.records,
+            updatedAt: state.updatedAt,
+            frontierRemaining: state.frontierRemaining,
+          })
+        }
+        return report(
+          'site.crawl-list',
+          { start, crawls },
+          crawls.length
+            ? []
+            : [
+                'No saved large crawls for this start URL. Run site.crawl-large first.',
+              ],
+        )
+      }
       const ids = (await recordIds(ctx, 'crawl', start)).slice(
         0,
         input.limit ?? 20,
@@ -233,13 +353,23 @@ export const reports = [
     category: 'site',
     requires: ['snapshots'],
     description:
-      'Compare two saved crawls: added/removed pages, status, title, canonical, and indexing changes, plus new and absent findings. Pass two IDs, or a url to compare its latest two.',
+      'Compare two saved crawls: added/removed pages, status, title, canonical, and indexing changes, plus new and absent findings. Pass two IDs, or a url to compare its latest two. Large crawls are compared by streaming from disk.',
     schema: z.strictObject({
-      before: snapshotId.optional(),
-      after: snapshotId.optional(),
+      before: z.union([snapshotId, largeId]).optional(),
+      after: z.union([snapshotId, largeId]).optional(),
       url: url.optional(),
+      large: z
+        .boolean()
+        .optional()
+        .describe('With url: compare the latest two large crawls'),
     }),
     run: async (input, ctx) => {
+      if (
+        input.large ||
+        input.before?.startsWith('large-') ||
+        input.after?.startsWith('large-')
+      )
+        return compareLarge(input, ctx)
       let before = input.before,
         after = input.after
       if (!(before && after)) {
@@ -373,7 +503,7 @@ export const reports = [
     category: 'site',
     requires: ['local-file'],
     description:
-      'Summarize a local common/combined access log by crawler family: hits, status codes, top paths, and crawl frequency. With verify, checks claimed crawlers against published IP ranges and reverse DNS and counts spoofed requests.',
+      'Summarize a local common/combined, CloudFront standard TSV or Cloudflare HTTP NDJSON access log by crawler family: hits, status codes, top paths, and crawl frequency. With verify, checks claimed crawlers against published IP ranges and reverse DNS and counts spoofed requests.',
     schema: z.strictObject({
       file: z.string().min(1).max(4096),
       maxBytes: z.number().int().min(1000).max(1_000_000_000).optional(),

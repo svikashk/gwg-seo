@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Page } from '../html.js'
 import { type Finding, GwgError, type Report } from '../model.js'
+import { googleNoindex } from '../robots-directives.js'
 import { LocalStore } from '../store.js'
 import type { RunContext } from './shared.js'
 
@@ -39,7 +40,7 @@ export function compactPage(p: Page): CrawlPage {
     title: p.title.slice(0, 300),
     description: p.description.slice(0, 300),
     canonical: p.canonicals[0] ?? '',
-    indexable: !p.robots.some((r) => /\b(noindex|none)\b/i.test(r)),
+    indexable: !googleNoindex(p.robots),
     h1: p.headings.length,
     words: p.wordCount,
     redirectedFrom: p.redirects[0]?.url ?? '',

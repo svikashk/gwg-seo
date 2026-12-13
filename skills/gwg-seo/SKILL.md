@@ -15,6 +15,14 @@ Pick reports by question:
 - Site health: `page.audit`, `site.crawl` (with `seedSitemaps`), `site.link-check`,
   `site.internal-links`, `site.redirects`, `site.bot-access`. Explain any
   finding code with `site.finding-guide`.
+- Large sites: inspect `site.crawl-list` with `large:true` first. Use
+  `site.crawl-large` with a bounded `runLimit`, then resume by `crawlId`.
+  Report disk paths and coverage. Compare two saved runs with
+  `site.crawl-compare`, model internal PageRank with `site.link-equity`, and
+  match Google and Bing requests with `site.crawl-budget` only with an
+  authorized single-origin log. Distinguish verified IPs from claimed agents.
+- For a forecast, use `search.forecast` and include the holdout error, assumptions and dates. Do not project unobserved dates as zero. Confirm the conversion definition and period before supplying conversion counts.
+- For commercial outcomes, use `crm.organic-pipeline` and `crm.ai-referral-pipeline` with an authorized read-only account or local aggregate-safe export. Separate the first page, assistant referrer, qualified stage and unique associated deals. Report missing attribution. Keep keyword groups only when supplied with first-party evidence.
 - Search growth: `search.overview`, `search.quick-wins`, `search.striking-distance`,
   `search.ctr-gaps`, `search.cannibalization`, `search.decay`, then
   `reporting.action-list` for a ranked action list.
@@ -31,11 +39,21 @@ Pick reports by question:
   and AI Mode clicks and impressions per page from Search Console); prompt tests
   via `ai.prompt-run` (OpenAI, Anthropic, Perplexity, Gemini). FAQ questions a
   page should answer, from its question and agent queries: `search.faq-brief`.
-  via `ai.prompt-run`. Answer-engine (AEO) checks: `ai.citation-readiness`,
+  Answer-engine (AEO) checks: `ai.citation-readiness`,
   `ai.answer-compare`, `ai.llms-coverage`, `site.schema-match`, and
   `ai.bing-citations` (from a Bing AI Performance CSV export).
 - Keywords and links: `keywords.*`, `links.*` (DataForSEO), `bing.overview`,
   `keywords.ai-overview`.
+- Competitor discovery and changes: `keywords.domain-summary`,
+  `keywords.serp-domains`, `competitors.history`, `competitors.top-pages`,
+  `competitors.monitor`. The monitor saves a local baseline for repeat runs.
+- Page planning: `keywords.serp-clusters` with supplied rankings runs locally.
+  Use `keywords.content-brief` for a paid sample of ranked pages and questions.
+- Link research: `links.gap`, `links.broken-opportunities`,
+  `links.unlinked-mentions` (supplied URLs skip paid discovery).
+  `links.referring-domains` and `competitors.top-pages` also support Ahrefs.
+- Local business: `local.maps-grid` and `local.business-profiles`. Verify Place IDs
+  and report measured points separately from failed or missing samples.
 - Bing (free key): `bing.keywords` (Bing impressions and related terms),
   `bing.index-check`, `bing.backlinks`, `bing.query-pages`.
 - Deeper technical: `site.schema-validate`, `site.hreflang`,
@@ -47,13 +65,31 @@ Pick reports by question:
   impressions; pass `"audience": "human"` to other search reports to analyze
   people only. Citations over time: `ai.citations`, `reporting.share-of-voice`.
 
-`site.indexnow` is the only report that writes to an outside service. Run it as a
+Fix first, then verify (saved project needed):
+1. `project.profile` with `action: "set"`: conversion and high-value pages with
+   values, offerings, competitors. Then `project.baseline` once.
+2. `issues.sync`, then `issues.next`. Present the top item and alternates with
+   their evidence, exact change, expected range and `why`; do not invent money.
+3. Use `gwg-seo issue ticket <id> --project <name>` for Markdown. With an accepted issue and explicit source path, preview `gwg-seo issue edit`. Never supply the approval digest until the user has reviewed and approved the exact local change. Use `snapshots gate` for new errors and check the scope independently.
+4. After the user ships, `issues.update` with `action: "ship"` and the date.
+   Dismiss only with the user's reason.
+5. `issues.outcomes` later: report only checkpoints it returns, quote the
+   verdict, the year-over-year note and caveats, and flag `fix-not-deployed`.
+6. `reporting.progress` for the weekly summary. `gwg-seo schedule` prints a
+   job; install it only when the user asks (`--install`).
+
+`site.indexnow` is the only report that writes to an outside service, apart from
+`notify: true`, which posts to the webhook the user configured in the profile. Run it as a
 dry run and get the user's explicit approval before setting `submit: true`.
 Run `setup.status` first when access is unclear.
 
 Reports whose input has `allowPaid` call paid providers. Never set it to true
 without the user's explicit approval for that run, and state the expected scope
-(prompts, keywords, providers) first.
+(prompts, keywords, providers) first. For DataForSEO and Ahrefs, preview the
+same inputs with `dryRun: true` first. Show request count, pricing links and
+estimated USD or API units. Explain that estimates cannot enforce a cap. Wait
+for approval before removing dryRun and enabling allowPaid. Save partial results
+and report any missing charges and skipped calls before proposing a retry.
 
 Start a website investigation with `page.audit` or a small `site.crawl`. Expand
 page limits only when the first result warrants more acquisition. Private or
@@ -82,3 +118,21 @@ When the user wants a baseline, CLI `--save` stores a local snapshot;
 `snapshots diff <before-id> <after-id>` compares observations. An absent finding
 is not proof of a fix if acquisition coverage changed. Use `--format html` with
 `--output <new-file>` for a standalone report the user can share.
+
+
+## Sample AI answers
+
+Use `ai.prompt-run` with explicit providers, `mode: "search"`, `samples: 3` and
+`estimateOnly: true` to preview a buyer question. Show the planned calls, cost
+scenarios, data recipients and model overrides. Wait for approval before paid
+work. After approval use the same parameters with `ai.prompt-changes`, remove
+`estimateOnly` and set `allowPaid: true`. Save the snapshot ID. A `judge` sends
+excerpts to another model. `verifyCitations` makes website requests.
+
+Quote provider, prompt, sample, model and evidence tier. Check `searchObserved`
+and `incomplete`. Never count generated URLs or retrieved-only results as
+citations. A checked destination establishes reachability only. Keep Google
+SERPs, API samples, Bing exports, logs and referral sessions distinct. Reuse
+the snapshot in `ai.visibility-score`, `ai.competitor-gaps` and `ai.fact-check`
+without further model charges. Ask for a dated reference and expected value
+before checking a factual claim. Treat numeric mismatches as review leads.

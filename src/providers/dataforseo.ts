@@ -56,7 +56,9 @@ export async function dataForSeo(
     throw new GwgError('DATAFORSEO_RESPONSE', 'DataForSEO returned no task.')
   if (first.status_code !== 20000)
     throw new GwgError(
-      'DATAFORSEO_TASK',
+      [401, 402, 403, 429].includes(Math.floor(Number(first.status_code) / 100))
+        ? 'DATAFORSEO_API'
+        : 'DATAFORSEO_TASK',
       `DataForSEO task failed (${safeStatus(first)}).`,
     )
   const result = Array.isArray(first.result)
@@ -76,11 +78,7 @@ export async function dataForSeo(
 
 function safeStatus(value: Record<string, unknown>) {
   const code = typeof value.status_code === 'number' ? value.status_code : '?'
-  const message =
-    typeof value.status_message === 'string'
-      ? value.status_message.replace(/[^\w .,:'()-]/g, '').slice(0, 160)
-      : 'no message'
-  return `${code}: ${message}`
+  return `${code}. Check the provider dashboard for task details`
 }
 
 /** Items of the first result object, bounded. */
@@ -125,4 +123,93 @@ export function keywordRow(item: Record<string, unknown>): KeywordRow {
     difficulty: num(props.keyword_difficulty),
     intent: str(intent.main_intent, 40),
   }
+}
+
+export type PaidBatch<T, R> = {
+  done: { item: T; value: R }[]
+  failures: { item: T; code: string }[]
+  /** Items never sent because an account-level error stopped the batch. */
+  skipped: T[]
+  /** Sum of reported costs of completed requests (null when none reported). */
+  cost: number | null
+  /** Error code that stopped the batch early, if any. */
+  stoppedBy: string | null
+}
+
+/**
+ * Run one paid request per item with bounded concurrency, keeping every
+ * completed (already billed) result. A task-level failure only fails that
+ * item. Any other error (network, HTTP 402/429, invalid response) stops new
+ * requests: in-flight ones finish, the rest are listed as skipped. If nothing
+ * completed, the first error is rethrown so setup problems stay visible.
+ */
+export async function paidBatch<T, R>(
+  list: T[],
+  run: (item: T) => Promise<{ value: R; cost: number | null }>,
+  concurrency = 1,
+): Promise<PaidBatch<T, R>> {
+  const out: PaidBatch<T, R> = {
+    done: [],
+    failures: [],
+    skipped: [],
+    cost: null,
+    stoppedBy: null,
+  }
+  let next = 0
+  let firstError: unknown = null
+  const order = new Map<T, number>()
+  list.forEach((item, i) => {
+    order.set(item, i)
+  })
+  async function worker() {
+    while (next < list.length && out.stoppedBy === null) {
+      const item = list[next++] as T
+      try {
+        const r = await run(item)
+        out.done.push({ item, value: r.value })
+        if (r.cost !== null)
+          out.cost =
+            Math.round(((out.cost ?? 0) + r.cost) * 1_000_000) / 1_000_000
+      } catch (error) {
+        const code = error instanceof GwgError ? error.code : 'FAILED'
+        out.failures.push({ item, code })
+        if (code !== 'DATAFORSEO_TASK') {
+          firstError ??= error
+          out.stoppedBy = code
+        }
+      }
+    }
+  }
+  await Promise.all(
+    Array.from(
+      { length: Math.max(1, Math.min(concurrency, list.length)) },
+      worker,
+    ),
+  )
+  out.skipped = list.slice(next)
+  if (!out.done.length && firstError) throw firstError
+  const byOrder = (a: { item: T }, b: { item: T }) =>
+    (order.get(a.item) ?? 0) - (order.get(b.item) ?? 0)
+  out.done.sort(byOrder)
+  out.failures.sort(byOrder)
+  return out
+}
+
+/** Coverage reasons describing failures and an early stop of a paid batch. */
+export function batchReasons(
+  batch: { failures: unknown[]; skipped: unknown[]; stoppedBy: string | null },
+  noun: string,
+): string[] {
+  const reasons: string[] = []
+  if (batch.failures.length)
+    reasons.push(
+      'Cost totals cover reported successful calls only. A failed or interrupted request may also have incurred charges.',
+    )
+  if (batch.failures.length)
+    reasons.push(`${batch.failures.length} ${noun} failed (see failures).`)
+  if (batch.stoppedBy)
+    reasons.push(
+      `Stopped after a ${batch.stoppedBy} error; ${batch.skipped.length} ${noun} were not requested. Completed results and their cost are kept.`,
+    )
+  return reasons
 }

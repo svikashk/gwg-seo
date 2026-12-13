@@ -37,12 +37,19 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
     family: string
     ip: string
     path: string
+    query: string
+    token?: string
     day: string
     status: string
   }[] = []
-  let rawCapped = false
+  let rawCapped = false,
+    truncated = 0
   const read = await readLog(input.file, input.maxBytes, ctx, (e) => {
     if (!e.family || !AI_FAMILIES.includes(e.family)) return
+    if (e.truncated) {
+      truncated++
+      return
+    }
     if (raw.length >= 2_000_000) {
       rawCapped = true
       return
@@ -51,12 +58,20 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
       family: e.family,
       ip: e.ip,
       path: e.path,
+      query: e.query,
+      token: ROBOTS_TOKENS[e.family]?.find((t) =>
+        e.agent.toLowerCase().includes(t.toLowerCase()),
+      ),
       day: e.day,
       status: e.status,
     })
     if (input.verify) tracker.add(e.family, e.ip)
   })
   reasons.push(...read.reasons)
+  if (truncated)
+    reasons.push(
+      `Skipped ${truncated} requests with long targets to avoid joining on a truncated path.`,
+    )
   if (rawCapped)
     reasons.push('Only the first 2,000,000 AI-crawler requests were analyzed.')
   let verdicts: Map<string, Map<string, string>> | undefined
@@ -129,16 +144,12 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
       h.statuses.set(r.status, (h.statuses.get(r.status) ?? 0) + 1)
       f.pages.set(key, h)
     }
-    if (policy) {
-      const tokens = ROBOTS_TOKENS[r.family] ?? []
+    if (policy && r.token) {
       let target: string | undefined
       try {
-        target = new URL(r.path, origin).href
+        target = new URL(r.path + (r.query ? `?${r.query}` : ''), origin).href
       } catch {}
-      if (
-        target &&
-        tokens.some((t) => policy?.isAllowed(target as string, t) === false)
-      ) {
+      if (target && policy.isAllowed(target, r.token) === false) {
         f.disallowedHits++
         if (f.disallowedSample.size < 10) f.disallowedSample.add(r.path)
       }
@@ -189,7 +200,7 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
         code: 'ai-bot-ignores-robots',
         severity: 'review',
         url: start,
-        observation: `${f.disallowedHits} ${family} requests fetched paths robots.txt disallows for ${tokens.join('/')} (e.g. ${[...f.disallowedSample].slice(0, 3).join(', ')}).`,
+        observation: `${f.disallowedHits} ${family} requests matched a restriction for their own crawler token in the current robots.txt (e.g. ${[...f.disallowedSample].slice(0, 3).join(', ')}).`,
         verify:
           'Confirm the requests are verified (rerun with verify: true), that robots.txt was in place at the time, and that the path rules match; then report or block at the CDN.',
       })

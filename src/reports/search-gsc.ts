@@ -7,16 +7,14 @@ import {
   googleErrorStatus,
   searchAnalytics,
 } from '../google.js'
-import { type Finding, report } from '../model.js'
+import { type Finding, GwgError, report } from '../model.js'
 import {
   analyzeBrandedSplit,
   analyzeHourly,
   brandTermsRegex,
   byKey,
   delta,
-  EMPTY_METRICS,
   type KeyedMetrics,
-  type Metrics,
   sumMetrics,
 } from './search-gsc-analysis.js'
 import { finding } from './search-lib.js'
@@ -24,7 +22,6 @@ import {
   addDays,
   daysBetween,
   define,
-  isoDay,
   previousWindow,
   type RunContext,
   ratio,
@@ -92,6 +89,11 @@ async function brandedRun(
     `Google's branded classification covers data from ${BRANDED_CLASSIFICATION_START} onward.`,
   ]
   const w = resolveWindow(input, ctx)
+  if (w.endDate < BRANDED_CLASSIFICATION_START)
+    throw new GwgError(
+      'INVALID_DATE',
+      `Choose dates on or after ${BRANDED_CLASSIFICATION_START} or use search.segment-trends with queryGroups.`,
+    )
   if (w.startDate < BRANDED_CLASSIFICATION_START) {
     reasons.push(
       `The window was trimmed to start on ${BRANDED_CLASSIFICATION_START}, the first date Google classifies queries as branded or non-branded.`,
@@ -153,7 +155,7 @@ async function brandedRun(
   if (native) {
     method = 'google-classification'
     reasons.push(
-      "Classified with Search Console's own brandedClassification dimension.",
+      "Classified with Search Console's own brandedClassification dimension. Query and page tables come from separate reads and can exclude anonymous or capped rows.",
     )
     const nb: AnalyticsFilter[] = [
       {
@@ -335,7 +337,8 @@ export const reports = [
               g,
             )
           } catch (error) {
-            if (googleErrorStatus(error) !== 400) throw error
+            if (googleErrorStatus(error) !== 400 || surface === 'web')
+              throw error
             requests++
             return { surface, available: false as const }
           }
@@ -354,14 +357,23 @@ export const reports = [
             daily.rows.filter(
               (r) => (r.keys[0] ?? '') >= from && (r.keys[0] ?? '') <= to,
             )
-          const current = sumMetrics(inWin(w.startDate, w.endDate))
-          const before = sumMetrics(inWin(p.startDate, p.endDate))
+          const currentRows = inWin(w.startDate, w.endDate),
+            previousRows = inWin(p.startDate, p.endDate)
+          const current = sumMetrics(currentRows)
+          const before = sumMetrics(previousRows)
           return {
             surface,
             available: true as const,
             current,
             previous: before,
-            change: delta(before, current),
+            daysObserved: {
+              current: currentRows.length,
+              previous: previousRows.length,
+            },
+            change:
+              currentRows.length === w.days && previousRows.length === w.days
+                ? delta(before, current)
+                : null,
             hasQueryData: !NO_QUERY.includes(surface),
             topPages: pages.rows.map((r) => ({
               page: r.keys[0] ?? '',
@@ -384,7 +396,7 @@ export const reports = [
       const out = results.map((r) => {
         if (!r.available) {
           reasons.push(
-            `${r.surface}: Google rejected this search type for the property (HTTP 400), so it is marked unavailable.`,
+            `${r.surface}: Google rejected the request (HTTP 400). Check the request dates and search type support before interpreting missing results.`,
           )
           return {
             surface: r.surface,
@@ -398,6 +410,10 @@ export const reports = [
             topPages: [],
           }
         }
+        if (r.daysObserved.current < w.days || r.daysObserved.previous < w.days)
+          reasons.push(
+            `${r.surface} has missing dates. Totals sum returned rows only and can understate activity.`,
+          )
         const c = r.change
         if (
           c &&
@@ -420,7 +436,13 @@ export const reports = [
           current: r.current,
           previous: r.previous,
           change: r.change,
-          shareOfClicks: round(ratio(r.current.clicks, denominator), 4),
+          daysObserved: r.daysObserved,
+          shareOfClicks:
+            r.surface === 'webMultimodal' ||
+            !r.daysObserved.current ||
+            !denominator
+              ? null
+              : round(ratio(r.current.clicks, denominator), 4),
           hasQueryData: r.hasQueryData,
           topPages: r.topPages,
         }
@@ -491,7 +513,7 @@ export const reports = [
     run: async (input, ctx) => {
       const reasons = [
         'Google only groups by search appearance on its own, so pages are read separately for each leading appearance with a filter.',
-        'Appearance types depend on what Google shows; a missing type means no impressions, not an error.',
+        'Missing appearance types stay unknown. Only matched types can show a measured decline.',
       ]
       const w = resolveWindow(input, ctx)
       const p = previousWindow(w)
@@ -515,24 +537,24 @@ export const reports = [
       const prev = byKey(keyed(before.rows))
       const appearances = [...new Set([...cur.keys(), ...prev.keys()])]
         .map((appearance) => {
-          const c: Metrics = cur.get(appearance) ?? EMPTY_METRICS
-          const b: Metrics = prev.get(appearance) ?? EMPTY_METRICS
+          const c = cur.get(appearance) ?? null
+          const b = prev.get(appearance) ?? null
           return {
             appearance,
             current: c,
             previous: b,
-            change: delta(b, c),
+            change: c ? delta(b, c) : null,
           }
         })
         .sort(
           (a, b) =>
-            b.current.clicks - a.current.clicks ||
-            b.current.impressions - a.current.impressions ||
-            b.previous.impressions - a.previous.impressions ||
+            (b.current?.clicks ?? 0) - (a.current?.clicks ?? 0) ||
+            (b.current?.impressions ?? 0) - (a.current?.impressions ?? 0) ||
+            (b.previous?.impressions ?? 0) - (a.previous?.impressions ?? 0) ||
             (a.appearance < b.appearance ? -1 : 1),
         )
       const leading = appearances
-        .filter((a) => a.current.impressions > 0)
+        .filter((a) => (a.current?.impressions ?? 0) > 0)
         .slice(0, input.topAppearances ?? 5)
       const pageLists = await Promise.all(
         leading.map((a) =>
@@ -572,6 +594,8 @@ export const reports = [
       const min = input.minImpressions ?? 100
       const lost = appearances.filter(
         (a) =>
+          a.previous &&
+          a.current &&
           a.previous.impressions >= min &&
           a.current.impressions <= a.previous.impressions * 0.5,
       )
@@ -579,7 +603,7 @@ export const reports = [
         finding(
           'appearance-lost',
           input.site,
-          `${a.appearance} impressions fell from ${a.previous.impressions} to ${a.current.impressions} (${a.change?.impressionsPct ?? -100}%) versus the previous ${w.days} days.`,
+          `${a.appearance} impressions fell from ${a.previous?.impressions} to ${a.current?.impressions} (${a.change?.impressionsPct ?? -100}%) versus the previous ${w.days} days.`,
           `In Search Console Performance, open Search appearance, select ${a.appearance} and compare the two date ranges; then check the matching Enhancements report and run an affected page through the Rich Results Test to see whether the markup or eligibility changed.`,
         ),
       )
@@ -593,6 +617,9 @@ export const reports = [
           appearances,
           topPages,
           lost: lost.map((a) => a.appearance),
+          unobserved: appearances
+            .filter((a) => !a.current)
+            .map((a) => a.appearance),
           requests,
         },
         reasons,
@@ -641,7 +668,13 @@ export const reports = [
         'Hourly data covers only the most recent days and is preliminary; Google can revise it before the daily data is final.',
         'Hours are in the time zone Google reports (Pacific time), compared by clock time as written.',
       ]
-      const today = isoDay(ctx.now ?? new Date())
+      const now = ctx.now ?? new Date()
+      const today = new Intl.DateTimeFormat('sv-SE', {
+        timeZone: 'America/Los_Angeles',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(now)
       const days = input.days ?? 10
       const startDate = addDays(today, -(days - 1))
       const result = await searchAnalytics(
@@ -657,16 +690,29 @@ export const reports = [
         ctx.google,
       )
       const a = analyzeHourly(
-        result.rows.map((r) => ({
-          hour: r.keys[0] ?? '',
-          clicks: r.clicks,
-          impressions: r.impressions,
-        })),
+        result.rows
+          .filter((r) => {
+            const key = r.keys[0] ?? ''
+            if (!/(?:Z|[+-]..:..)$/.test(key)) return true
+            const t = Date.parse(key)
+            if (!Number.isFinite(t) || t + 3600000 <= now.valueOf()) return true
+            reasons.push('An unfinished reporting hour was excluded.')
+            return false
+          })
+          .map((r) => ({
+            hour: r.keys[0] ?? '',
+            clicks: r.clicks,
+            impressions: r.impressions,
+          })),
         input.site,
       )
       if (a.skipped)
         reasons.push(
           `${a.skipped} rows had an unrecognized hour value and were left out.`,
+        )
+      if (a.latest24h && a.weekEarlier && !a.change)
+        reasons.push(
+          'Incomplete or repeated hours prevent a reliable comparison.',
         )
       if (a.latest24h && !a.weekEarlier)
         reasons.push(

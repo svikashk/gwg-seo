@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { ga4Rows, type SearchFilter } from '../google.js'
 import { type Finding, GwgError, type Report, report } from '../model.js'
 import { LocalStore } from '../store.js'
+import { assistant } from './ai-sources.js'
 import { withAudienceInput } from './deep-search-audience.js'
 import {
   cannibalization,
@@ -10,6 +11,17 @@ import {
   quickWins,
   strikingDistance,
 } from './search-analysis.js'
+import {
+  type ConversionInput,
+  clickDrivers,
+  conversionInput,
+  conversionWeights,
+  latestCompleted,
+  queryBreakdown,
+  queryGroups,
+  seasonality,
+} from './search-diagnostics.js'
+import { forecast } from './search-forecast.js'
 import {
   aggregate,
   change,
@@ -45,6 +57,8 @@ import {
   window,
 } from './shared.js'
 
+const MATCHED =
+  'Changes by key compare only rows observed in both windows. Missing rows can reflect filtering or row caps.'
 const limit = z.number().int().min(1).max(1000).optional()
 const rowCap = z
   .number()
@@ -104,9 +118,20 @@ function eventWindows(
   requested: number,
   ctx: RunContext,
   label: string,
+  endDate = eventDate,
 ) {
+  if (
+    !z.iso.date().safeParse(eventDate).success ||
+    !z.iso.date().safeParse(endDate).success ||
+    endDate < eventDate ||
+    daysBetween(eventDate, endDate) > 120
+  )
+    throw new GwgError(
+      'INVALID_DATE',
+      'Use valid rollout dates in order spanning at most 120 days.',
+    )
   const reasons: string[] = []
-  const available = daysBetween(addDays(eventDate, 1), latestDay(ctx))
+  const available = daysBetween(addDays(endDate, 1), latestDay(ctx))
   if (available < 1)
     throw new GwgError(
       'INVALID_DATE',
@@ -127,8 +152,8 @@ function eventWindows(
       endDate: addDays(eventDate, -1),
     },
     after: {
-      startDate: addDays(eventDate, 1),
-      endDate: addDays(eventDate, days),
+      startDate: addDays(endDate, 1),
+      endDate: addDays(endDate, days),
     },
   }
 }
@@ -143,7 +168,7 @@ function done(
   if (empty) {
     r.coverage.status = 'unavailable'
     r.coverage.reasons.push(
-      'Search Console returned no rows for this request. That is not proof of zero traffic; check the property, dates, and permissions.',
+      'There were no usable or comparable Search Console observations. Check the property, dates, permissions and row limits before inferring zero traffic.',
     )
   }
   return r
@@ -180,18 +205,29 @@ async function computeOverview(input: OverviewInput, ctx: RunContext) {
     previous = totals(dp.rows)
   const pages = compare(pp.rows, pc.rows, (r) => r.page)
   const queries = compare(qp.rows, qc.rows, (r) => r.query)
-  const byClicks = (list: typeof pages) =>
-    [...list]
-      .sort((a, b) => b.after.clicks - a.after.clicks || cmp(a.key, b.key))
+  const byClicks = (rows: Row[], key: 'query' | 'page', list: typeof pages) => {
+    const deltas = new Map(list.map((item) => [item.key, item.change.clicks]))
+    return aggregate(rows, (r) => r[key])
       .slice(0, top)
-      .map((x) => ({ key: x.key, ...x.after, clicksChange: x.change.clicks }))
+      .map((item) => ({ ...item, clicksChange: deltas.get(item.key) ?? null }))
+  }
+  const complete = [dc, dp].every(
+    (f) =>
+      f.rows.length === w.days &&
+      new Set(f.rows.map((r) => r.date)).size === w.days,
+  )
   const data = {
     site: input.site,
+    daysObserved: { current: dc.rows.length, previous: dp.rows.length },
     window: windowMeta(w),
     previousWindow: windowMeta(p),
-    totals: { current, previous, change: change(previous, current) },
-    topQueries: byClicks(queries),
-    topPages: byClicks(pages),
+    totals: {
+      current,
+      previous,
+      change: complete ? change(previous, current) : null,
+    },
+    topQueries: byClicks(qc.rows, 'query', queries),
+    topPages: byClicks(pc.rows, 'page', pages),
     movers: {
       pagesUp: pages.filter((x) => x.change.clicks > 0).slice(0, top),
       pagesDown: pages.filter((x) => x.change.clicks < 0).slice(0, top),
@@ -200,7 +236,16 @@ async function computeOverview(input: OverviewInput, ctx: RunContext) {
     },
   }
   const reasons = [
+    ...(complete
+      ? []
+      : [
+          'Date series incomplete. Window changes require every day in both windows.',
+        ]),
     ...dc.reasons,
+    ...dp.reasons,
+    ...pp.reasons,
+    ...qp.reasons,
+    MATCHED,
     ...qc.reasons,
     ...pc.reasons,
     'Totals come from the date dimension; query and page tables omit anonymized queries, so they do not sum to the totals.',
@@ -212,6 +257,10 @@ async function computeOverview(input: OverviewInput, ctx: RunContext) {
 
 function narrate(data: Awaited<ReturnType<typeof computeOverview>>['data']) {
   const { current, previous, change: c } = data.totals
+  if (!c)
+    return [
+      'At least one date window was incomplete. Check reporting lag and row limits before measuring a traffic change.',
+    ]
   const num = (n: number) => Math.round(n).toLocaleString('en-US')
   const dir = (n: number, up: string, down: string) =>
     n > 0 ? up : n < 0 ? down : 'held steady'
@@ -252,22 +301,6 @@ function narrate(data: Awaited<ReturnType<typeof computeOverview>>['data']) {
 
 /* ---------------------------- AI sources --------------------------- */
 
-const AI_SOURCES: [string, RegExp][] = [
-  ['ChatGPT', /(^|\.)(chatgpt\.com|chat\.openai\.com|openai\.com)$/i],
-  ['Perplexity', /(^|\.)perplexity\.ai$/i],
-  ['Claude', /(^|\.)claude\.ai$/i],
-  ['Gemini', /(^|\.)(gemini\.google\.com|bard\.google\.com)$/i],
-  [
-    'Microsoft Copilot',
-    /(^|\.)(copilot\.microsoft\.com|copilot\.cloud\.microsoft)$/i,
-  ],
-  ['DeepSeek', /(^|\.)deepseek\.com$/i],
-  ['Meta AI', /(^|\.)meta\.ai$/i],
-  ['You.com', /(^|\.)you\.com$/i],
-  ['Phind', /(^|\.)phind\.com$/i],
-  ['Grok', /(^|\.)grok\.com$/i],
-  ['Mistral Le Chat', /(^|\.)chat\.mistral\.ai$/i],
-]
 const AI_FILTER =
   'chatgpt\\.com|openai\\.com|perplexity|claude\\.ai|gemini\\.google|bard\\.google|copilot|deepseek|meta\\.ai|you\\.com|phind|grok\\.com|mistral'
 /** GA4 default channel group for sessions from AI assistants. */
@@ -367,16 +400,6 @@ export function reconcileAiChannel(
     },
   }
 }
-export function assistant(source: string) {
-  const host =
-    source
-      .toLowerCase()
-      .replace(/^https?:\/\//, '')
-      .split('/')[0] ?? ''
-  for (const [name, re] of AI_SOURCES) if (re.test(host)) return name
-  return undefined
-}
-
 /* ------------------------------ intents ---------------------------- */
 
 const COMMUNITY: [string, RegExp][] = [
@@ -392,7 +415,10 @@ const LOCAL_MODIFIERS: [string, RegExp][] = [
   ['near me', /\bnear ?me\b|\bnearby\b|\bclose to me\b/i],
   ['open now', /\bopen (now|today)\b/i],
   ['directions', /\bdirections?\b|\bhow to get to\b/i],
-  ['postcode', /\b\d{5}(-\d{4})?\b|\b[a-z]{1,2}\d[a-z\d]? ?\d[a-z]{2}\b/i],
+  [
+    'postcode',
+    /\b(?:zip(?: code)? |postcode |in |near )\d{5}\b|\b\d{5}-\d{4}\b|\b[a-z]{1,2}\d[a-z\d]? ?\d[a-z]{2}\b/i,
+  ],
 ]
 
 export function classifyIntent(q: string) {
@@ -441,7 +467,7 @@ export function toPrompt(q: string, intent: string) {
 export function template(page: string) {
   try {
     const parts = new URL(page).pathname.split('/').filter(Boolean)
-    if (parts.length < 2) return undefined
+    if (parts.length < 2) return parts.length ? '/*' : '/'
     return `/${parts[0]}/${parts
       .slice(1)
       .map(() => '*')
@@ -470,11 +496,13 @@ type FixInput = {
   maxRows?: number
   searchType?: 'web' | 'image' | 'video' | 'news'
   minImpressions?: number
+  conversions?: ConversionInput
 }
 async function computeTopFixes(input: FixInput, ctx: RunContext, max: number) {
   const w = resolveWindow(input, ctx),
     p = previousWindow(w),
     min = input.minImpressions ?? 50
+  const weight = conversionWeights(input.conversions, w)
   const opts = {
     site: input.site,
     maxRows: input.maxRows,
@@ -486,8 +514,9 @@ async function computeTopFixes(input: FixInput, ctx: RunContext, max: number) {
     fetchRows(ctx, { ...opts, window: p, dimensions: ['page'] }),
   ])
   const actions: Omit<Action, 'rank'>[] = []
+  const pool = weight ? qp.rows.length : 200
   const seen = new Set<string>()
-  for (const r of quickWins(qp.rows, min, 200).rows) {
+  for (const r of quickWins(qp.rows, min, pool).rows) {
     seen.add(`${r.query}\n${r.page}`)
     actions.push({
       type: 'quick-win',
@@ -501,7 +530,7 @@ async function computeTopFixes(input: FixInput, ctx: RunContext, max: number) {
         'Search the query, compare the live snippet with competitors, then measure CTR after 28 days with search.before-after.',
     })
   }
-  for (const r of ctrGaps(qp.rows, min, 0.5, 200).rows) {
+  for (const r of ctrGaps(qp.rows, min, 0.5, pool).rows) {
     if (seen.has(`${r.query}\n${r.page}`)) continue
     actions.push({
       type: 'ctr-gap',
@@ -515,7 +544,8 @@ async function computeTopFixes(input: FixInput, ctx: RunContext, max: number) {
         'Inspect the live results page for this query before editing; SERP features can explain low CTR.',
     })
   }
-  for (const r of decay(pp.rows, pc.rows, 10, 25, 100).rows)
+  for (const r of decay(pp.rows, pc.rows, 10, 25, weight ? pc.rows.length : 100)
+    .rows)
     actions.push({
       type: 'decay',
       target: r.page,
@@ -526,30 +556,60 @@ async function computeTopFixes(input: FixInput, ctx: RunContext, max: number) {
       verify:
         'Run search.page-queries for this URL to see which queries dropped.',
     })
-  for (const r of cannibalization(qp.rows, 0.2, min * 2, 100).rows)
+  for (const r of cannibalization(qp.rows, 0.1, min, 100).rows)
     actions.push({
       type: 'cannibalization',
       target: r.pages.map((x) => x.page).join(' | '),
       query: r.query,
-      score: round(r.impressions * 0.02, 1),
+      score: 0,
       evidence: `${r.pages.length} pages split ${r.impressions} impressions for "${r.query}".`,
       action:
         'Decide which page should own the query; consolidate or differentiate the others.',
       verify:
         'Confirm the pages serve the same intent before merging or redirecting.',
     })
-  actions.sort((a, b) => b.score - a.score || cmp(a.target, b.target))
+  const ranked = actions
+    .map((a) => ({
+      ...a,
+      conversion:
+        weight && a.type !== 'cannibalization'
+          ? weight(a.target, a.score)
+          : null,
+    }))
+    .sort(
+      (a, b) =>
+        (b.conversion?.weightedScore ?? -1) -
+          (a.conversion?.weightedScore ?? -1) ||
+        b.score - a.score ||
+        cmp(a.target, b.target),
+    )
   return {
     window: w,
-    actions: actions.slice(0, max).map((a, i) => ({ rank: i + 1, ...a })),
+    conversionRanking: input.conversions
+      ? {
+          goal: input.conversions.goal,
+          minSessions: input.conversions.minSessions ?? 30,
+          eligibleActions: ranked.filter((a) => a.conversion).length,
+          formula:
+            'Click score times the share of supplied organic sessions that converted on that landing page. Exact URLs only. Unmeasured actions follow the eligible set in click-score order.',
+        }
+      : null,
+    actions: ranked.slice(0, max).map((a, i) => ({ rank: i + 1, ...a })),
     available: actions.length,
     reasons: [
       ...qp.reasons,
       ...pc.reasons,
+      ...pp.reasons,
+      MATCHED,
       HEURISTIC,
-      'Score is the click shortfall against the site’s own CTR curve (clicks lost, for decay; 2% of split impressions, for cannibalization). It ranks work; it does not predict results.',
+      'Score uses click shortfall against the site CTR curve or measured clicks lost for decay. Split impressions alone provide no click estimate and receive a zero priority score. Signals can overlap across actions.',
+      ...(weight
+        ? [
+            'Conversion rates are supplied landing-page context. Search clicks and sessions differ. These scores cannot establish keyword conversions, attribution or incremental lift.',
+          ]
+        : []),
     ],
-    empty: !qp.rows.length,
+    empty: !qp.rows.length && !pc.rows.length,
   }
 }
 
@@ -566,6 +626,7 @@ const shapeRow = (r: Row) => ({
 })
 
 const definitions = [
+  forecast,
   define({
     id: 'search.overview',
     category: 'search',
@@ -588,7 +649,7 @@ const definitions = [
             finding(
               'page-clicks-down',
               x.key,
-              `Clicks fell by ${Math.abs(x.change.clicks)} versus the previous window.`,
+              `Clicks fell from ${x.before.clicks} to ${x.after.clicks}. Impressions moved from ${x.before.impressions} to ${x.after.impressions} and CTR from ${pct(x.before.ctr)} to ${pct(x.after.ctr)}.`,
               'Open the page and run search.page-queries to see which queries moved.',
             ),
           ),
@@ -743,6 +804,7 @@ const definitions = [
         { site: input.site, window: windowMeta(w), rows },
         [
           ...pages.reasons,
+          ...qp.reasons,
           'A page average blends many queries; check the query list before acting.',
         ],
         rows
@@ -864,7 +926,7 @@ const definitions = [
             finding(
               'cannibalization',
               r.pages[0]?.page ?? input.site,
-              `"${r.query}" splits impressions across ${r.pages.length} pages.`,
+              `"${r.query}" splits ${r.impressions} observed impressions across ${r.pages.length} qualifying pages. The top two shares are ${pct(r.pages[0]?.share ?? 0)} and ${pct(r.pages[1]?.share ?? 0)}.`,
               'Search the query and confirm whether both pages appear and serve the same intent before consolidating.',
             ),
           ),
@@ -898,25 +960,61 @@ const definitions = [
       const d = decay(b.rows, c.rows, min, drop, max)
       const reasons = [
         ...c.reasons,
+        ...b.reasons,
+        MATCHED,
         HEURISTIC,
         'Seasonal pages can look like decay against the previous window; use yearAgo to check.',
       ]
       let yoy: ReturnType<typeof decay> | undefined
       let yearWindow: Window | undefined
+      const observedYear = new Set<string>()
+      const priorPairs = new Map<string, ReturnType<typeof compare>[number]>()
+      let priorPrevious: Window | null = null
       if (input.yearAgo) {
         yearWindow = {
           startDate: addDays(w.startDate, -364),
           endDate: addDays(w.endDate, -364),
         }
-        const y = await fetchRows(ctx, {
-          ...input,
-          window: yearWindow,
-          dimensions: ['page'],
-        })
-        yoy = decay(y.rows, c.rows, min, drop, max)
-        if (!y.rows.length)
+        priorPrevious = {
+          startDate: addDays(p.startDate, -364),
+          endDate: addDays(p.endDate, -364),
+        }
+        const priorRead = async (window: Window) => {
+          if (window.startDate < addDays(isoDay(ctx.now ?? new Date()), -480)) {
+            reasons.push(
+              'A year-ago comparison window starts over 480 days ago and was skipped to reduce retention bias.',
+            )
+            return []
+          }
+          try {
+            const read = await fetchRows(ctx, {
+              ...input,
+              window,
+              dimensions: ['page'],
+            })
+            reasons.push(...read.reasons)
+            return read.rows
+          } catch {
+            reasons.push(
+              'A year-ago window could not be read. Verify Search Console access and dates before retrying.',
+            )
+            return []
+          }
+        }
+        const [y, yp] = await Promise.all([
+          priorRead(yearWindow),
+          priorRead(priorPrevious),
+        ])
+        reasons.push(
+          'Seasonal expectation scales previous clicks by the ratio of the same two windows 52 weeks earlier. Changes in position or content last year can confound this estimate.',
+        )
+        for (const row of y) if (row.page) observedYear.add(row.page)
+        for (const pair of compare(yp, y, (r) => r.page))
+          priorPairs.set(pair.key, pair)
+        yoy = decay(y, c.rows, min, drop, y.length)
+        if (!y.length)
           reasons.push(
-            'No year-ago rows were returned; the property may be newer than a year.',
+            'No year-ago rows were returned. The property may be newer than a year.',
           )
       }
       const both = yoy ? new Set(yoy.rows.map((r) => r.page)) : undefined
@@ -927,12 +1025,26 @@ const definitions = [
           window: windowMeta(w),
           previousWindow: windowMeta(p),
           yearAgoWindow: yearWindow ?? null,
+          yearAgoPreviousWindow: priorPrevious,
           total: d.total,
+          unmatched: {
+            previousOnly: d.previousOnly,
+            currentOnly: d.currentOnly,
+          },
+
           rows: d.rows.map((r) => ({
             ...r,
-            alsoDownYearOverYear: both ? both.has(r.page) : null,
+            drivers: clickDrivers(r.before, r.after),
+            seasonal: seasonality(
+              r.before,
+              r.after,
+              priorPairs.get(r.page)?.before,
+              priorPairs.get(r.page)?.after,
+            ),
+            alsoDownYearOverYear:
+              both && observedYear.has(r.page) ? both.has(r.page) : null,
           })),
-          yearOverYear: yoy?.rows ?? null,
+          yearOverYear: yoy?.rows.slice(0, max) ?? null,
         },
         reasons,
         d.rows
@@ -942,10 +1054,11 @@ const definitions = [
               'page-decay',
               r.page,
               `Clicks fell ${r.dropPct}% (${r.before.clicks} to ${r.after.clicks}).`,
-              'Run search.page-queries for this URL and check whether rankings, impressions, or CTR moved first.',
+              clickDrivers(r.before, r.after)?.verify ??
+                'Check impressions and data coverage before revising the page.',
             ),
           ),
-        !c.rows.length && !b.rows.length,
+        !c.rows.length || !b.rows.length || d.matched === 0,
       )
     },
   }),
@@ -1121,7 +1234,9 @@ const definitions = [
         (a, b) =>
           b.impressions - a.impressions || cmp(a.query ?? '', b.query ?? ''),
       )
-      const wins = sorted.filter((r) => r.position < 3.5).map(shapeRow)
+      const wins = sorted
+        .filter((r) => r.position < 3.5 && r.impressions >= min)
+        .map(shapeRow)
       const striking = sorted
         .filter(
           (r) => r.position >= 3.5 && r.position <= 20 && r.impressions >= min,
@@ -1148,6 +1263,7 @@ const definitions = [
         },
         [
           ...pageRows.reasons,
+          ...siteRows.reasons,
           HEURISTIC,
           'The page filter is an exact URL match; parameter or protocol variants are separate pages.',
         ],
@@ -1200,18 +1316,13 @@ const definitions = [
             strikingImpressions: round(striking.get(page) ?? 0, 0),
             ctrClickGap: round(gap.get(page) ?? 0, 1),
           }
-          const score = round(
-            components.lostClicks +
-              components.strikingImpressions * 0.05 +
-              components.ctrClickGap,
-            1,
-          )
+          const score = Math.max(components.lostClicks, components.ctrClickGap)
           const explanation = [
             components.lostClicks
               ? `${components.lostClicks} clicks lost vs previous window`
               : '',
             components.strikingImpressions
-              ? `${components.strikingImpressions} impressions at positions 4-20 (weighted 0.05)`
+              ? `${components.strikingImpressions} impressions at positions 4-20 (context only)`
               : '',
             components.ctrClickGap
               ? `${components.ctrClickGap} clicks short of the site CTR curve`
@@ -1221,8 +1332,14 @@ const definitions = [
             .join('; ')
           return { page, score, components, explanation }
         })
-        .filter((r) => r.score > 0)
-        .sort((a, b) => b.score - a.score || cmp(a.page, b.page))
+        .filter((r) => r.score > 0 || r.components.strikingImpressions > 0)
+        .sort(
+          (a, b) =>
+            b.score - a.score ||
+            b.components.strikingImpressions -
+              a.components.strikingImpressions ||
+            cmp(a.page, b.page),
+        )
         .slice(0, input.limit ?? 50)
       return done(
         'search.refresh-queue',
@@ -1230,10 +1347,10 @@ const definitions = [
           site: input.site,
           window: windowMeta(w),
           formula:
-            'score = lostClicks + 0.05 x strikingImpressions + ctrClickGap',
+            'score = max(lostClicks, ctrClickGap). Striking impressions only break ties to avoid counting one query twice.',
           rows,
         },
-        [...c.reasons, ...qp.reasons, HEURISTIC],
+        [...c.reasons, ...b.reasons, ...qp.reasons, MATCHED, HEURISTIC],
         rows
           .slice(0, 15)
           .map((r) =>
@@ -1288,6 +1405,16 @@ const definitions = [
         series.push({ date: d, value: byDay.get(d) ?? null })
       const missing = series.filter((s) => s.value === null).length
       const anomalies = []
+      const gaps: { startDate: string; endDate: string; days: number }[] = []
+      for (const point of series)
+        if (point.value === null) {
+          const last = gaps.at(-1)
+          if (last && point.date === addDays(last.endDate, 1)) {
+            last.endDate = point.date
+            last.days++
+          } else
+            gaps.push({ startDate: point.date, endDate: point.date, days: 1 })
+        }
       let flat = 0
       for (let i = lookback; i < series.length; i++) {
         const point = series[i]
@@ -1299,17 +1426,17 @@ const definitions = [
         if (prior.length < Math.ceil(lookback / 2)) continue
         const m = median(prior),
           mad = median(prior.map((v) => Math.abs(v - m)))
-        if (!mad) {
-          flat++
-          continue
-        }
-        const score = (0.6745 * (point.value - m)) / mad
+        if (!mad) flat++
+        const score = mad
+          ? (0.6745 * (point.value - m)) / mad
+          : (point.value - m) / Math.sqrt(Math.max(1, m))
         if (Math.abs(score) >= threshold)
           anomalies.push({
             date: point.date,
             value: point.value,
             baselineMedian: m,
-            robustZ: round(score, 2),
+            robustZ: mad ? round(score, 2) : null,
+            countDeviation: mad ? null : round(score, 2),
             direction: score > 0 ? 'spike' : 'drop',
           })
       }
@@ -1323,7 +1450,7 @@ const definitions = [
         )
       if (flat)
         reasons.push(
-          `${flat} days were skipped because the baseline had no variation.`,
+          `${flat} days had zero median absolute deviation. These use (observed minus median) / sqrt(max(1, median)) as a count heuristic.`,
         )
       if (series.length <= lookback)
         reasons.push(
@@ -1338,17 +1465,31 @@ const definitions = [
           lookback,
           threshold,
           series,
+          gaps,
           anomalies,
         },
         reasons,
-        anomalies.map((a) =>
-          finding(
-            `traffic-${a.direction}`,
-            input.site,
-            `${a.date}: ${metric} ${a.value} vs baseline median ${a.baselineMedian} (robust z ${a.robustZ}).`,
-            'Check deploy logs, tracking changes, robots or noindex changes, and known Google updates around this date.',
+        [
+          ...anomalies.map((a) =>
+            finding(
+              `traffic-${a.direction}`,
+              input.site,
+              `${a.date}: ${metric} ${a.value} vs baseline median ${a.baselineMedian} (${a.robustZ === null ? `count deviation ${a.countDeviation}` : `robust z ${a.robustZ}`}).`,
+              'Check deploy logs, tracking changes, robots or noindex changes, and known Google updates around this date.',
+            ),
           ),
-        ),
+          ...gaps
+            .filter((g) => g.days >= 2)
+            .slice(0, 10)
+            .map((g) =>
+              finding(
+                'traffic-data-gap',
+                input.site,
+                `No rows from ${g.startDate} to ${g.endDate}. Traffic is unknown for ${g.days} consecutive days.`,
+                'Check Search Console reporting lag and property scope. Cross-check logs and indexing before declaring an outage.',
+              ),
+            ),
+        ],
         !f.rows.length,
       )
     },
@@ -1358,8 +1499,8 @@ const definitions = [
     category: 'search',
     requires: ['google-search-console'],
     description:
-      'Compares a window with the previous one by URL segment (first directory or your regexes), device, and country.',
-    schema: z.strictObject({ ...base, segments, limit }),
+      'Compares a window with the previous one by URL segment, device and country. Set queryGroups to include brand, category and commercial intent trends.',
+    schema: z.strictObject({ ...base, segments, limit, queryGroups }),
     run: async (input, ctx) => {
       const seg = checkSegments(input.segments)
       const w = resolveWindow(input, ctx),
@@ -1372,6 +1513,30 @@ const definitions = [
         fetchRows(ctx, { ...input, window: w, dimensions: ['country'] }),
         fetchRows(ctx, { ...input, window: p, dimensions: ['country'] }),
       ])
+      const queryReasons: string[] = []
+      let querySegments = null
+      if (input.queryGroups) {
+        const split = queryBreakdown(input.queryGroups)
+        try {
+          const [before, after] = await Promise.all(
+            [p, w].map((window) =>
+              fetchRows(ctx, { ...input, window, dimensions: ['query'] }),
+            ),
+          )
+          if (before && after) {
+            querySegments = split(before.rows, after.rows)
+            queryReasons.push(
+              ...before.reasons,
+              ...after.reasons,
+              'Query groups use literal normalized phrases. Intent is a heuristic. Compare observed query samples only. Each breakdown overlaps the other breakdowns.',
+            )
+          }
+        } catch {
+          queryReasons.push(
+            'Optional query segments unavailable. Check quota and property access.',
+          )
+        }
+      }
       const max = input.limit ?? 50
       const segs = compare(pp.rows, pc.rows, (r) => seg(r.page)).slice(0, max)
       return done(
@@ -1381,11 +1546,19 @@ const definitions = [
           window: windowMeta(w),
           previousWindow: windowMeta(p),
           segments: segs,
+          querySegments,
           devices: compare(dp.rows, dc.rows, (r) => r.device),
           countries: compare(cp.rows, cc.rows, (r) => r.country).slice(0, max),
         },
         [
           ...pc.reasons,
+          ...pp.reasons,
+          ...dc.reasons,
+          ...dp.reasons,
+          ...cc.reasons,
+          ...cp.reasons,
+          ...queryReasons,
+          MATCHED,
           'Page rows can be capped or anonymized; segment totals are lower bounds.',
         ],
         segs
@@ -1432,29 +1605,86 @@ const definitions = [
             },
           ]
         : []
-      const [b, a] = await Promise.all([
-        fetchRows(ctx, {
-          ...input,
-          window: e.before,
-          dimensions: ['page'],
-          filters,
-        }),
-        fetchRows(ctx, {
-          ...input,
-          window: e.after,
-          dimensions: ['page'],
-          filters,
-        }),
-      ])
       const set = input.urls ? new Set(input.urls) : undefined
+      // Push exact URLs to Search Console before its click-ordered limit.
+      // Split escaped expressions conservatively and bound the request count.
+      const scopes: SearchFilter[][] = []
+      let terms: string[] = []
+      const flush = () => {
+        if (!terms.length) return
+        scopes.push([
+          ...filters,
+          {
+            dimension: 'page',
+            operator: 'includingRegex',
+            expression: `^(${terms.join('|')})$`,
+          },
+        ])
+        terms = []
+      }
+      for (const url of set ?? []) {
+        const term = url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        if (term.length > 3900) {
+          flush()
+          scopes.push([
+            ...filters,
+            { dimension: 'page', operator: 'equals', expression: url },
+          ])
+          continue
+        }
+        if (terms.join('|').length + term.length > 3900) flush()
+        terms.push(term)
+      }
+      flush()
+      if (!scopes.length) scopes.push(filters)
+      if (scopes.length > 32)
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Split long URL lists into smaller runs to stay within 32 filter batches.',
+        )
+      const load = async (window: Window) => {
+        const rows: Row[] = [],
+          reasons: string[] = []
+        for (const filters of scopes) {
+          const remaining = (input.maxRows ?? 5000) - rows.length
+          if (remaining <= 0) {
+            reasons.push(
+              'Row limit reached before all URL filters were checked.',
+            )
+            break
+          }
+          const result = await fetchRows(ctx, {
+            ...input,
+            window,
+            dimensions: ['page'],
+            filters,
+            maxRows: remaining,
+          })
+          rows.push(...result.rows)
+          reasons.push(...result.reasons)
+        }
+        return { rows, reasons }
+      }
+      const [b, a] = await Promise.all([load(e.before), load(e.after)])
       const keep = (rows: Row[]) =>
         set ? rows.filter((r) => set.has(r.page ?? '')) : rows
       const bb = keep(b.rows),
         aa = keep(a.rows)
-      const t = { before: totals(bb), after: totals(aa) }
+      const pages = compare(bb, aa, (r) => r.page)
+      const matched = new Set(pages.map((row) => row.key))
+      const t = {
+        before: totals(bb.filter((r) => matched.has(r.page ?? ''))),
+        after: totals(aa.filter((r) => matched.has(r.page ?? ''))),
+      }
       const seen = new Set([...bb, ...aa].map((r) => r.page))
       const unseen = set ? [...set].filter((u) => !seen.has(u)).sort() : []
-      const reasons = [...b.reasons, ...e.reasons, NOT_CAUSAL]
+      const reasons = [
+        ...b.reasons,
+        ...a.reasons,
+        ...e.reasons,
+        MATCHED,
+        NOT_CAUSAL,
+      ]
       if (unseen.length)
         reasons.push(
           `${unseen.length} URLs had no rows in either window (no impressions, or not exact matches).`,
@@ -1466,13 +1696,21 @@ const definitions = [
           changeDate: input.changeDate,
           before: windowMeta(e.before),
           after: windowMeta(e.after),
-          totals: { ...t, change: change(t.before, t.after) },
-          pages: compare(bb, aa, (r) => r.page).slice(0, 500),
+          totals: {
+            ...t,
+            change: pages.length ? change(t.before, t.after) : null,
+          },
+          matchedPages: pages.length,
+          pages: pages.slice(0, 500),
           unseenUrls: unseen,
+          oneWindowOnly: [...seen]
+            .filter((u) => u && !matched.has(u))
+            .sort()
+            .slice(0, 500),
         },
         reasons,
         [],
-        !bb.length && !aa.length,
+        !pages.length,
       )
     },
   }),
@@ -1481,16 +1719,41 @@ const definitions = [
     category: 'search',
     requires: ['google-search-console'],
     description:
-      'Sitewide clicks, impressions, CTR, and position before and after a search update date you supply, with the daily series and devices.',
+      'Compare equal windows outside a ranking rollout. Supply dates or use latestCompleted to discover a finished Google update from the public status feed.',
     schema: z.strictObject({
       site,
       searchType,
-      updateDate: day,
+      updateDate: z.iso.date().optional(),
+      updateEndDate: z.iso.date().optional(),
+      latestCompleted: z.boolean().optional(),
       updateName: z.string().min(1).max(120).optional(),
       days: z.number().int().min(3).max(60).optional(),
     }),
     run: async (input, ctx) => {
-      const e = eventWindows(input.updateDate, input.days ?? 14, ctx, 'update')
+      if (
+        input.latestCompleted
+          ? input.updateDate || input.updateEndDate || input.updateName
+          : !input.updateDate
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Choose latestCompleted alone or provide updateDate and optional updateEndDate and updateName.',
+        )
+      const update = input.latestCompleted
+        ? await latestCompleted(ctx, latestDay(ctx))
+        : {
+            start: input.updateDate as string,
+            end: (input.updateEndDate ?? input.updateDate) as string,
+            name: input.updateName ?? null,
+            source: null,
+          }
+      const e = eventWindows(
+        update.start,
+        input.days ?? 14,
+        ctx,
+        'update',
+        update.end,
+      )
       const o = { site: input.site, searchType: input.searchType }
       const [daily, db, da] = await Promise.all([
         fetchRows(ctx, {
@@ -1502,18 +1765,39 @@ const definitions = [
         fetchRows(ctx, { ...o, window: e.before, dimensions: ['device'] }),
         fetchRows(ctx, { ...o, window: e.after, dimensions: ['device'] }),
       ])
-      const pre = totals(
-          daily.rows.filter((r) => (r.date ?? '') < input.updateDate),
-        ),
-        post = totals(
-          daily.rows.filter((r) => (r.date ?? '') > input.updateDate),
+      const sampled = (win: Window) =>
+        daily.rows.filter(
+          (r) => r.date && r.date >= win.startDate && r.date <= win.endDate,
         )
-      const c = change(pre, post)
+      const before = sampled(e.before),
+        after = sampled(e.after)
+      const pre = totals(before),
+        post = totals(after)
+      const complete = [before, after].every(
+        (list) =>
+          list.length === e.days &&
+          new Set(list.map((r) => r.date)).size === e.days,
+      )
+      if (!complete)
+        e.reasons.push(
+          'Incomplete daily series. Comparison and impact findings are withheld until each day in both windows has one observation.',
+        )
+      const c =
+        complete && pre.impressions && post.impressions
+          ? change(pre, post)
+          : null
       return done(
         'search.update-impact',
         {
           site: input.site,
-          update: { date: input.updateDate, name: input.updateName ?? null },
+          update: {
+            date: update.start,
+            endDate: update.end,
+            name: update.name,
+            source: update.source,
+          },
+          daysObserved: { before: before.length, after: after.length },
+          drivers: c ? clickDrivers(pre, post) : null,
           before: windowMeta(e.before),
           after: windowMeta(e.after),
           totals: { before: pre, after: post, change: c },
@@ -1529,16 +1813,21 @@ const definitions = [
         },
         [
           ...daily.reasons,
+          ...db.reasons,
+          ...da.reasons,
+          MATCHED,
           ...e.reasons,
           NOT_CAUSAL,
-          'The update date is supplied by you and was not verified against Google announcements.',
+          update.source
+            ? 'The Google status feed identifies this completed ranking update in Pacific time. Other updates can overlap the comparison windows.'
+            : 'User-supplied rollout dates have no independent verification here.',
         ],
-        c.clicksPct !== null && Math.abs(c.clicksPct) >= 10
+        c && c.clicksPct !== null && Math.abs(c.clicksPct) >= 10
           ? [
               finding(
                 c.clicks < 0 ? 'update-loss' : 'update-gain',
                 input.site,
-                `Clicks ${c.clicks < 0 ? 'fell' : 'rose'} ${Math.abs(c.clicksPct)}% in the ${e.days} days after ${input.updateDate}.`,
+                `Clicks ${c.clicks < 0 ? 'fell' : 'rose'} ${Math.abs(c.clicksPct)}% in the ${e.days} days after ${update.end}.`,
                 'Run search.update-winners-losers to see which pages and segments moved, then compare with the same dates last year.',
               ),
             ]
@@ -1558,18 +1847,26 @@ const definitions = [
       searchType,
       maxRows: rowCap,
       updateDate: day,
+      updateEndDate: z.iso.date().optional(),
       days: z.number().int().min(3).max(60).optional(),
       segments,
       limit,
     }),
     run: async (input, ctx) => {
       const seg = checkSegments(input.segments)
-      const e = eventWindows(input.updateDate, input.days ?? 14, ctx, 'update')
+      const e = eventWindows(
+        input.updateDate,
+        input.days ?? 14,
+        ctx,
+        'update',
+        input.updateEndDate,
+      )
       const [b, a] = await Promise.all([
         fetchRows(ctx, { ...input, window: e.before, dimensions: ['page'] }),
         fetchRows(ctx, { ...input, window: e.after, dimensions: ['page'] }),
       ])
       const pages = compare(b.rows, a.rows, (r) => r.page)
+      const matched = new Set(pages.map((row) => row.key))
       const max = input.limit ?? 25
       const up = pages.filter((x) => x.change.clicks > 0)
       const down = pages.filter((x) => x.change.clicks < 0)
@@ -1609,15 +1906,24 @@ const definitions = [
         {
           site: input.site,
           updateDate: input.updateDate,
+          updateEndDate: input.updateEndDate ?? input.updateDate,
           before: windowMeta(e.before),
           after: windowMeta(e.after),
-          totals: { before: totals(b.rows), after: totals(a.rows) },
-          segments: compare(b.rows, a.rows, (r) => seg(r.page)),
+          totals: {
+            before: totals(b.rows.filter((r) => matched.has(r.page ?? ''))),
+            after: totals(a.rows.filter((r) => matched.has(r.page ?? ''))),
+          },
+          matchedPages: pages.length,
+          segments: compare(
+            b.rows.filter((r) => matched.has(r.page ?? '')),
+            a.rows.filter((r) => matched.has(r.page ?? '')),
+            (r) => seg(r.page),
+          ),
           winners: up.slice(0, max),
           losers: down.slice(0, max),
           patterns: { winners: patterns(up), losers: patterns(down) },
         },
-        [...b.reasons, ...e.reasons, NOT_CAUSAL],
+        [...b.reasons, ...a.reasons, ...e.reasons, MATCHED, NOT_CAUSAL],
         down
           .slice(0, 10)
           .map((x) =>
@@ -1628,7 +1934,7 @@ const definitions = [
               'Compare this page with the pages that replaced it for its main queries.',
             ),
           ),
-        !b.rows.length && !a.rows.length,
+        !pages.length,
       )
     },
   }),
@@ -1637,7 +1943,7 @@ const definitions = [
     category: 'search',
     requires: ['google-search-console'],
     description:
-      'Queries with local modifiers (near me, open now, postcodes, "in <place>", and your own place list), grouped by modifier and place.',
+      'Queries with local modifiers (near me, open now, postcode patterns and your own place list), grouped by modifier and place.',
     schema: z.strictObject({
       ...base,
       places: z.array(z.string().min(2).max(80)).max(200).optional(),
@@ -1672,7 +1978,7 @@ const definitions = [
         )
         const place =
           places.find((p) => p.re.test(q))?.name ??
-          /\b(?:in|near)\s+([a-z][a-z .'-]{2,40})$/i
+          /\bnear\s+([a-z][a-z .'-]{2,40})$/i
             .exec(q)?.[1]
             ?.trim()
             .replace(/^me$/i, '')
@@ -1731,7 +2037,7 @@ const definitions = [
     category: 'search',
     requires: ['google-search-console'],
     description:
-      'Queries looking for community proof: reddit, forums, reviews, comparisons, best-of lists, alternatives, and first-hand experience.',
+      'Separate community and review signals from comparison, shortlist and alternatives queries.',
     schema: z.strictObject({ ...base, limit }),
     run: async (input, ctx) => {
       const w = resolveWindow(input, ctx)
@@ -1778,14 +2084,25 @@ const definitions = [
           site: input.site,
           window: windowMeta(w),
           bySignal,
-          rows: rows.slice(0, input.limit ?? 200),
+          rows: rows.slice(0, input.limit ?? 200).map((r) => ({
+            ...r,
+            communitySignal: r.signals.some((s) =>
+              ['reddit', 'forum', 'reviews', 'experience'].includes(s),
+            ),
+          })),
         },
         [
           ...f.reasons,
-          'Signals are keyword patterns; review the queries before acting on a category.',
+          'Signals overlap. Comparison, best and alternatives queries alone do not establish demand for community proof.',
         ],
         rows
-          .filter((r) => r.position > 10)
+          .filter(
+            (r) =>
+              r.position > 10 &&
+              r.signals.some((s) =>
+                ['reddit', 'forum', 'reviews', 'experience'].includes(s),
+              ),
+          )
           .slice(0, 10)
           .map((r) =>
             finding(
@@ -1962,16 +2279,29 @@ const definitions = [
       let previous: Report | undefined
       for (const id of (await store.ids('snapshot-')).reverse().slice(0, 200)) {
         const r = await store.read<Report>(id)
-        const d = r?.data as { list?: string; site?: string } | undefined
+        const d = r?.data as
+          | {
+              list?: string
+              site?: string
+              searchType?: string
+              window?: Window
+            }
+          | undefined
         if (
           r?.id === 'search.rank-tracking' &&
           d?.list === input.list &&
-          d?.site === input.site
+          d?.site === input.site &&
+          (d.searchType ?? 'web') === (input.searchType ?? 'web') &&
+          d.window?.days === w.days &&
+          d.window.endDate <= w.endDate
         ) {
           previous = r
           break
         }
       }
+      const priorWindow = (previous?.data as { window?: Window } | undefined)
+        ?.window
+      const overlapping = !!priorWindow && priorWindow.endDate >= w.startDate
       const before = new Map(
         (
           (
@@ -2015,6 +2345,10 @@ const definitions = [
         ...f.reasons,
         'Positions are Search Console averages over the window, not a live results-page check.',
       ]
+      if (overlapping)
+        reasons.push(
+          'The saved ranking window overlaps this one. Position changes are descriptive only and decline findings are withheld.',
+        )
       const unobserved = rows.filter((r) => !r.observed).length
       if (unobserved)
         reasons.push(
@@ -2029,11 +2363,20 @@ const definitions = [
           list: input.list,
           window: windowMeta(w),
           comparedWith: previous ? previous.generatedAt : null,
+          searchType: input.searchType ?? 'web',
+          previousWindow: priorWindow ?? null,
+          overlapping,
           rows,
         },
         reasons,
         rows
-          .filter((r) => r.positionChange !== null && r.positionChange >= 3)
+          .filter(
+            (r) =>
+              !overlapping &&
+              (r.impressions ?? 0) >= 10 &&
+              r.positionChange !== null &&
+              r.positionChange >= 3,
+          )
           .map((r) =>
             finding(
               'keyword-dropped',
@@ -2053,8 +2396,13 @@ const definitions = [
     category: 'reporting',
     requires: ['google-search-console'],
     description:
-      'One ranked action list combining quick wins, CTR gaps, decaying pages, and cannibalization, each with its evidence and a verification step.',
-    schema: z.strictObject({ ...base, minImpressions, limit }),
+      'One ranked action list combining quick wins, CTR gaps, decaying pages, and cannibalization, with optional conversion weighting from supplied organic session counts, evidence and a verification step.',
+    schema: z.strictObject({
+      ...base,
+      minImpressions,
+      limit,
+      conversions: conversionInput,
+    }),
     run: async (input, ctx) => {
       const t = await computeTopFixes(input, ctx, input.limit ?? 25)
       return done(
@@ -2063,6 +2411,7 @@ const definitions = [
           site: input.site,
           window: windowMeta(t.window),
           available: t.available,
+          conversionRanking: t.conversionRanking,
           actions: t.actions,
         },
         t.reasons,
@@ -2082,6 +2431,7 @@ const definitions = [
     schema: z.strictObject({
       ...base,
       minImpressions,
+      conversions: conversionInput,
       month: month.describe('Plan month YYYY-MM (default next month)'),
       perWeek: z.number().int().min(1).max(20).optional(),
     }),
@@ -2115,11 +2465,12 @@ const definitions = [
           site: input.site,
           month: planMonth,
           basedOn: windowMeta(t.window),
+          conversionRanking: t.conversionRanking,
           weeks,
         },
         [
           ...t.reasons,
-          'The plan orders work by evidence strength only; adjust it for effort and business priority.',
+          'Review suggested priorities against effort and business goals before scheduling.',
         ],
         [],
         t.empty,
@@ -2200,8 +2551,14 @@ const definitions = [
           windows: { month: cur, previousMonth: prev, yearAgo: yoy },
           totals: {
             ...t,
-            vsPreviousMonth: change(t.previousMonth, t.month),
-            vsYearAgo: dy.rows.length ? change(t.yearAgo, t.month) : null,
+            vsPreviousMonth:
+              dp.rows.length && dc.rows.length
+                ? change(t.previousMonth, t.month)
+                : null,
+            vsYearAgo:
+              dc.rows.length && dy.rows.length
+                ? change(t.yearAgo, t.month)
+                : null,
           },
           topPages: aggregate(pc.rows, (r) => r.page).slice(0, max),
           topQueries: aggregate(qc.rows, (r) => r.query).slice(0, max),
@@ -2218,6 +2575,14 @@ const definitions = [
         },
         [
           ...dc.reasons,
+          ...dp.reasons,
+          ...dy.reasons,
+          ...pc.reasons,
+          ...pp.reasons,
+          ...qc.reasons,
+          ...qp.reasons,
+          ...dev.reasons,
+          MATCHED,
           ...reasons,
           'Calendar months differ in length and weekday mix; compare per-day values when months differ.',
         ],
@@ -2380,6 +2745,14 @@ const definitions = [
         'Only sessions with an AI assistant as the referrer are counted. Many assistant clicks arrive without a referrer and appear as direct traffic, so this is a lower bound.',
         'Assistant matching uses known referrer domains and can miss new or renamed assistants.',
       ]
+      if (w.endDate > addDays(today, -3))
+        reasons.push(
+          'Recent GA4 days may still be processing. Set endDate at least three days ago for a more stable comparison.',
+        )
+      if (prev.totalRows > prev.rows.length)
+        reasons.push('The previous GA4 source list was truncated.')
+      if (chPrev.totalRows > chPrev.rows.length)
+        reasons.push('The previous GA4 channel list was truncated.')
       if (cur.totalRows > cur.rows.length)
         reasons.push('More GA4 rows exist than were retrieved.')
       const { channel, reconciliation } = reconcileAiChannel(

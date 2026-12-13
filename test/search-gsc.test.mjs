@@ -272,10 +272,17 @@ function surfaceFetch(log, { failType, failStatus = 400, empty = false } = {}) {
     const s = empty ? undefined : SURF[body.type]
     if (!s) return respond(body, undefined)
     if (body.dimensions[0] === 'date')
-      return respond(body, [
-        row(['2026-10-15'], ...s.prev),
-        row(['2026-11-10'], ...s.cur),
-      ])
+      return respond(
+        body,
+        Array.from({ length: 56 }, (_, i) => {
+          const date = new Date(Date.parse('2026-10-10') + 86400000 * i)
+            .toISOString()
+            .slice(0, 10)
+          const [clicks, impressions, pos] = i < 28 ? s.prev : s.cur
+          const portion = (n) => Math.floor(n / 28) + (i % 28 < n % 28 ? 1 : 0)
+          return row([date], portion(clicks), portion(impressions), pos)
+        }),
+      )
     return respond(body, [row([P(`/${body.type}-top`)], ...s.cur)])
   }
 }
@@ -356,7 +363,7 @@ test('surfaces fails on non-400 Google errors and reports no data as unavailable
 // ---------- search.appearance ----------
 
 const APPEAR = {
-  current: [row(['REVIEW_SNIPPET'], 80, 3000, 4), row(['VIDEO'], 20, 900, 6)],
+  current: [row(['REVIEW_SNIPPET'], 80, 3000, 4), row(['VIDEO'], 20, 400, 6)],
   previous: [
     row(['REVIEW_SNIPPET'], 85, 3100, 4.2),
     row(['PRODUCT_SNIPPETS'], 30, 1200, 5),
@@ -391,8 +398,10 @@ test('appearance reads appearances alone, then pages per appearance, and flags l
     ['REVIEW_SNIPPET', 'VIDEO', 'PRODUCT_SNIPPETS'],
   )
   assert.equal(r.data.appearances[0].current.ctr, 0.0267)
-  assert.equal(r.data.appearances[2].change.impressionsPct, -100)
-  assert.deepEqual(r.data.lost, ['PRODUCT_SNIPPETS'])
+  assert.equal(r.data.appearances[2].change, null)
+  assert.deepEqual(r.data.unobserved, ['PRODUCT_SNIPPETS'])
+  assert.equal(r.data.appearances[1].change.impressionsPct, -60)
+  assert.deepEqual(r.data.lost, ['VIDEO'])
   assert.deepEqual(
     r.data.topPages.map((t) => t.appearance),
     ['REVIEW_SNIPPET', 'VIDEO'],
@@ -400,7 +409,7 @@ test('appearance reads appearances alone, then pages per appearance, and flags l
   assert.equal(r.data.topPages[0].pages[0].page, P('/review_snippet-1'))
   assert.deepEqual(
     r.findings.map((f) => [f.code, f.observation.split(' ')[0]]),
-    [['appearance-lost', 'PRODUCT_SNIPPETS']],
+    [['appearance-lost', 'VIDEO']],
   )
   const appearanceQueries = log.filter((b) =>
     b.dimensions.includes('searchAppearance'),
@@ -485,7 +494,7 @@ test('hourly builds an hour-of-day profile and flags the latest 24 hours against
   const r = await runReport(
     'search.hourly',
     { site: S },
-    ctx(hourlyFetch(log, rows)),
+    { ...ctx(hourlyFetch(log, rows)), now: new Date('2026-12-07T12:00:00Z') },
   )
   assert.equal(log.length, 1)
   assert.equal(log[0].dataState, 'hourly_all')

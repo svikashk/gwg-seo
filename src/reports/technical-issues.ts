@@ -643,6 +643,20 @@ const BASE: Entry[] = [
     'Synonyms, stemming, and irrelevant queries.',
   ),
   row(
+    'brand-mention-varies',
+    'The brand appeared in 20% to 80% of at least two complete answers.',
+    'A single answer can obscure variation in provider responses.',
+    'Review repeated answers to the same prompt, model and search settings.',
+    'Small samples and bulk generation of similar prompts.',
+  ),
+  row(
+    'possible-fact-mismatch',
+    'A brand sentence contains a value that differs from a supplied fact.',
+    'An outdated answer can send a buyer to the wrong price or plan.',
+    'Compare the quoted sentence to a current, dated first-party source.',
+    'Prices for another region, plan or billing period, and historical amounts.',
+  ),
+  row(
     'brand-not-mentioned',
     'An AI answer to a tracked prompt did not mention the brand.',
     'Shows where assistants recommend others.',

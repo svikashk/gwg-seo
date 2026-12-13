@@ -32,7 +32,7 @@ export type Renderer = {
 export type RendererFactory = () => Promise<Renderer>
 
 export const RENDER_USER_AGENT =
-  'Mozilla/5.0 (compatible; GWG-SEO/0.2; +https://www.getwickedgrowth.com/seo) HeadlessChromium'
+  'Mozilla/5.0 (compatible; GWG-SEO/0.6; +https://www.getwickedgrowth.com/seo) HeadlessChromium'
 
 let injected: RendererFactory | undefined
 /**
@@ -87,11 +87,15 @@ export async function openRenderer(): Promise<Renderer> {
   // biome-ignore lint/suspicious/noExplicitAny: optional dependency without types
   let browser: any
   try {
-    browser = await pw.chromium.launch({ headless: true })
+    const channel = process.env.GWG_SEO_BROWSER_CHANNEL
+    browser = await pw.chromium.launch({
+      headless: true,
+      ...(channel === 'chrome' || channel === 'msedge' ? { channel } : {}),
+    })
   } catch {
     throw new GwgError(
       'RENDERER_MISSING',
-      'Playwright is installed but Chromium could not start. Run: npx playwright install chromium',
+      'Playwright is installed but Chromium could not start. Run npx playwright install chromium, or set GWG_SEO_BROWSER_CHANNEL=chrome to use an installed Chrome.',
     )
   }
   return {

@@ -2,12 +2,21 @@ import { z } from 'zod'
 import { searchConsole } from '../google.js'
 import { type Finding, GwgError, report } from '../model.js'
 import {
+  costPreview,
+  dryRun,
+  googleAdsCall,
+  labsCall,
+  serpCall,
+} from '../providers/cost.js'
+import {
+  batchReasons,
   dataForSeo,
   items,
   type KeywordRow,
   keywordRow,
   num,
   obj,
+  paidBatch,
   requirePaid,
   str,
 } from '../providers/dataforseo.js'
@@ -49,6 +58,7 @@ const market = {
     .boolean()
     .optional()
     .describe('Must be true: confirms a paid DataForSEO request'),
+  dryRun,
 }
 type Market = { locationCode?: number; languageCode?: string }
 const marketFields = (input: Market) => ({
@@ -92,7 +102,7 @@ const byVolume = (a: KeywordRow, b: KeywordRow) =>
   a.keyword.localeCompare(b.keyword)
 
 const sumCost = (a: number | null, b: number | null) =>
-  a === null && b === null ? null : round((a ?? 0) + (b ?? 0), 4)
+  a === null && b === null ? null : round((a ?? 0) + (b ?? 0), 6)
 
 function paidMeta(cost: number | null, input: Market) {
   return { provider: 'DataForSEO', costUsd: cost, ...marketFields(input) }
@@ -112,7 +122,7 @@ async function ideas(
   const rows = items(result, limit)
     .map(keywordRow)
     .filter((r) => r.keyword)
-  return { rows, cost }
+  return { rows, cost, totalCount: num(result[0]?.total_count) }
 }
 
 /** Score = searchVolume × (100 − difficulty) / 100; unknown difficulty counts as 50. */
@@ -189,21 +199,39 @@ const dataForSeoReports: ReportDefinition[] = [
       ...market,
     }),
     run: async (input, context) => {
+      if (input.dryRun)
+        return costPreview('keywords.ideas', [
+          labsCall(
+            'dataforseo_labs/google/keyword_ideas/live',
+            1,
+            input.limit ?? 200,
+          ),
+        ])
       requirePaid(input.allowPaid)
       const limit = input.limit ?? 200
-      const { rows, cost } = await ideas(input.seeds, input, limit, context)
+      const { rows, cost, totalCount } = await ideas(
+        input.seeds,
+        input,
+        limit,
+        context,
+      )
       const reasons = [ESTIMATE]
-      if (rows.length >= limit)
+      if (totalCount !== null && totalCount > rows.length)
+        reasons.push(`Showing ${rows.length} of ${totalCount} ideas.`)
+      else if (totalCount === null && rows.length >= limit)
         reasons.push(`Row limit ${limit} reached; more ideas may exist.`)
-      return report(
+      const result = report(
         'keywords.ideas',
         {
           seeds: dedupe(input.seeds),
+          totalCount,
           ...paidMeta(cost, input),
           keywords: rows.sort(byVolume),
         },
         reasons,
       )
+      if (!rows.length) result.coverage.status = 'unavailable'
+      return result
     },
   }),
   define({
@@ -217,6 +245,13 @@ const dataForSeoReports: ReportDefinition[] = [
       ...market,
     }),
     run: async (input, context) => {
+      if (input.dryRun)
+        return costPreview('keywords.volume', [
+          googleAdsCall(
+            'keywords_data/google_ads/search_volume/live',
+            dedupe(input.keywords).length,
+          ),
+        ])
       requirePaid(input.allowPaid)
       const keywords = dedupe(input.keywords)
       const { result, cost } = await dataForSeo(
@@ -292,6 +327,18 @@ const dataForSeoReports: ReportDefinition[] = [
       ...market,
     }),
     run: async (input, context) => {
+      if (input.dryRun)
+        return costPreview(
+          'keywords.new-targets',
+          [
+            labsCall(
+              'dataforseo_labs/google/keyword_ideas/live',
+              1,
+              input.limit ?? 300,
+            ),
+          ],
+          input.site ? ['Search Console reads are free.'] : [],
+        )
       requirePaid(input.allowPaid)
       const limit = input.limit ?? 300
       const reasons = [ESTIMATE]
@@ -309,6 +356,10 @@ const dataForSeoReports: ReportDefinition[] = [
           },
           context.google,
         )
+        if (gsc.data.rows.length >= 10000)
+          reasons.push(
+            'Exclusions use at most 10,000 Search Console query rows. Some existing queries may remain.',
+          )
         existing = new Set(
           gsc.data.rows.map((r) => (r.keys[0] ?? '').toLowerCase().trim()),
         )
@@ -320,7 +371,14 @@ const dataForSeoReports: ReportDefinition[] = [
         reasons.push(
           'No site provided, so queries the site already ranks for were not excluded.',
         )
-      const { rows, cost } = await ideas(input.seeds, input, limit, context)
+      const { rows, cost, totalCount } = await ideas(
+        input.seeds,
+        input,
+        limit,
+        context,
+      )
+      if (totalCount !== null && totalCount > rows.length)
+        reasons.push(`Filtered ${rows.length} of ${totalCount} provider ideas.`)
       const known = (r: KeywordRow) =>
         existing.has(r.keyword.toLowerCase().trim())
       const minVolume = input.minVolume ?? 10
@@ -372,6 +430,14 @@ const dataForSeoReports: ReportDefinition[] = [
       ...market,
     }),
     run: async (input, context) => {
+      if (input.dryRun)
+        return costPreview('keywords.domain-rankings', [
+          labsCall(
+            'dataforseo_labs/google/ranked_keywords/live',
+            1,
+            input.limit ?? 200,
+          ),
+        ])
       requirePaid(input.allowPaid)
       const target = normalizeDomain(input.domain)
       const limit = input.limit ?? 200
@@ -426,6 +492,14 @@ const dataForSeoReports: ReportDefinition[] = [
       ...market,
     }),
     run: async (input, context) => {
+      if (input.dryRun)
+        return costPreview('keywords.competitor-only', [
+          labsCall(
+            'dataforseo_labs/google/domain_intersection/live',
+            new Set(input.competitors.map((c) => c.toLowerCase())).size,
+            input.limit ?? 200,
+          ),
+        ])
       requirePaid(input.allowPaid)
       const target = normalizeDomain(input.domain)
       const competitors = [
@@ -447,8 +521,7 @@ const dataForSeoReports: ReportDefinition[] = [
           }[]
         }
       >()
-      let cost: number | null = null
-      for (const competitor of competitors) {
+      const batch = await paidBatch(competitors, async (competitor) => {
         const res = await dataForSeo(
           'dataforseo_labs/google/domain_intersection/live',
           {
@@ -460,8 +533,16 @@ const dataForSeoReports: ReportDefinition[] = [
           },
           context,
         )
-        cost = sumCost(cost, res.cost)
-        for (const item of items(res.result, limit)) {
+        return {
+          value: {
+            items: items(res.result, limit),
+            totalCount: num(res.result[0]?.total_count),
+          },
+          cost: res.cost,
+        }
+      })
+      for (const { item: competitor, value } of batch.done) {
+        for (const item of value.items) {
           const kd = keywordRow(obj(item.keyword_data))
           if (!kd.keyword) continue
           const serp = obj(item.first_domain_serp_element)
@@ -494,11 +575,19 @@ const dataForSeoReports: ReportDefinition[] = [
         {
           domain: target,
           competitors,
-          ...paidMeta(cost, input),
+          samples: batch.done.map(({ item: domain, value }) => ({
+            domain,
+            totalCount: value.totalCount,
+            returned: value.items.length,
+          })),
+          failures: batch.failures,
+          skipped: batch.skipped,
+          ...paidMeta(batch.cost, input),
           keywords: rows,
         },
         [
           ESTIMATE,
+          ...batchReasons(batch, 'competitor requests'),
           `Each competitor query returned at most ${limit} keywords; the gap list is a sample, not exhaustive.`,
           "Not ranking means absent from DataForSEO's tracked results for the target domain.",
         ],
@@ -517,6 +606,15 @@ const dataForSeoReports: ReportDefinition[] = [
       ...market,
     }),
     run: async (input, context) => {
+      if (input.dryRun)
+        return costPreview('keywords.domain-summary', [
+          labsCall('dataforseo_labs/google/domain_rank_overview/live', 1, 1),
+          labsCall(
+            'dataforseo_labs/google/competitors_domain/live',
+            1,
+            (input.competitorLimit ?? 20) + 1,
+          ),
+        ])
       requirePaid(input.allowPaid)
       const target = normalizeDomain(input.domain)
       const overview = await dataForSeo(
@@ -525,6 +623,7 @@ const dataForSeoReports: ReportDefinition[] = [
         context,
       )
       const limit = input.competitorLimit ?? 20
+      const failures: { item: string; code: string }[] = []
       const rivals = await dataForSeo(
         'dataforseo_labs/google/competitors_domain/live',
         {
@@ -534,7 +633,13 @@ const dataForSeoReports: ReportDefinition[] = [
           exclude_top_domains: true,
         },
         context,
-      )
+      ).catch((error) => {
+        failures.push({
+          item: 'competitors',
+          code: error instanceof GwgError ? error.code : 'FAILED',
+        })
+        return { result: [], cost: null }
+      })
       const metrics = obj(items(overview.result, 1)[0]?.metrics)
       const shape = (m: Record<string, unknown>) => ({
         keywords: num(m.count),
@@ -558,7 +663,7 @@ const dataForSeoReports: ReportDefinition[] = [
             keywords: num(organic.count),
           }
         })
-        .filter((c) => c.domain && c.domain !== target)
+        .filter((c) => c.domain && !matchesDomain(c.domain, target))
         .sort(
           (a, b) =>
             (b.sharedKeywords ?? 0) - (a.sharedKeywords ?? 0) ||
@@ -569,6 +674,7 @@ const dataForSeoReports: ReportDefinition[] = [
         'keywords.domain-summary',
         {
           domain: target,
+          failures,
           ...paidMeta(sumCost(overview.cost, rivals.cost), input),
           organic: shape(obj(metrics.organic)),
           paid: shape(obj(metrics.paid)),
@@ -576,6 +682,10 @@ const dataForSeoReports: ReportDefinition[] = [
         },
         [
           ESTIMATE,
+          ...batchReasons(
+            { failures, skipped: [], stoppedBy: null },
+            'competitor requests',
+          ),
           'Competitors are domains sharing ranking keywords, not necessarily business competitors.',
         ],
       )
@@ -606,6 +716,14 @@ const dataForSeoReports: ReportDefinition[] = [
       ...market,
     }),
     run: async (input, context) => {
+      if (input.dryRun)
+        return costPreview('keywords.serp', [
+          serpCall(
+            'serp/google/organic/live/advanced',
+            [input.keyword],
+            input.depth ?? 100,
+          ),
+        ])
       requirePaid(input.allowPaid)
       const serp = await liveSerp(input.keyword, input, context)
       return report(
@@ -635,6 +753,14 @@ const dataForSeoReports: ReportDefinition[] = [
       ...market,
     }),
     run: async (input, context) => {
+      if (input.dryRun)
+        return costPreview('keywords.serp-domains', [
+          labsCall(
+            'dataforseo_labs/google/serp_competitors/live',
+            1,
+            input.limit ?? 50,
+          ),
+        ])
       requirePaid(input.allowPaid)
       const keywords = dedupe(input.keywords)
       const limit = input.limit ?? 50
@@ -647,6 +773,17 @@ const dataForSeoReports: ReportDefinition[] = [
         .map((i) => ({
           domain: str(i.domain, 253).toLowerCase(),
           keywordsRanked: num(i.keywords_count),
+          matchingQueries: Object.entries(obj(i.keywords_positions))
+            .filter(([q]) =>
+              keywords.some((k) => k.toLowerCase() === q.toLowerCase()),
+            )
+            .slice(0, 10)
+            .map(([query, positions]) => ({
+              query,
+              positions: Array.isArray(positions)
+                ? positions.filter((p) => num(p) !== null).slice(0, 10)
+                : [],
+            })),
           averagePosition: num(i.avg_position),
           medianPosition: num(i.median_position),
           visibility: num(i.visibility),
@@ -661,10 +798,20 @@ const dataForSeoReports: ReportDefinition[] = [
         )
       return report(
         'keywords.serp-domains',
-        { keywords, ...paidMeta(cost, input), domains },
+        {
+          keywords,
+          ...paidMeta(cost, input),
+          domains,
+          totalCount: num(result[0]?.total_count),
+        },
         [
           ESTIMATE,
-          'Based on DataForSEO SERP data for the given keywords only.',
+          ...((num(result[0]?.total_count) ?? 0) > domains.length
+            ? [
+                `Showing ${domains.length} of ${num(result[0]?.total_count)} domains.`,
+              ]
+            : []),
+          'Query evidence is limited to 10 matching queries per domain. Based on DataForSEO SERP data for the given keywords only.',
         ],
       )
     },
@@ -683,6 +830,22 @@ const dataForSeoReports: ReportDefinition[] = [
       ...market,
     }),
     run: async (input, context) => {
+      if (input.dryRun)
+        return costPreview(
+          'keywords.live-rank',
+          [
+            serpCall(
+              'serp/google/organic/live/advanced',
+              input.keywords ? dedupe(input.keywords).slice(0, 100) : 100,
+              input.depth ?? 100,
+            ),
+          ],
+          input.keywords
+            ? []
+            : [
+                'Saved list size is not read in a dry run; the estimate assumes the 100-keyword cap.',
+              ],
+        )
       requirePaid(input.allowPaid)
       const target = normalizeDomain(input.domain)
       let keywords: string[]
@@ -700,37 +863,42 @@ const dataForSeoReports: ReportDefinition[] = [
         keywords = keywords.slice(0, 100)
       }
       const depth = input.depth ?? 100
-      let cost: number | null = null
-      const rows = []
-      const failures: { keyword: string; code: string }[] = []
-      for (const kw of keywords) {
-        try {
-          const serp = await liveSerp(kw, { ...input, depth }, context)
-          cost = sumCost(cost, serp.cost)
-          const hit = serp.organic.find((o) => matchesDomain(o.domain, target))
-          rows.push({
+      const batch = await paidBatch(keywords, async (kw) => {
+        const serp = await liveSerp(kw, { ...input, depth }, context)
+        const hit = serp.organic.find((o) => matchesDomain(o.domain, target))
+        return {
+          cost: serp.cost,
+          value: {
             keyword: kw,
             position: hit?.position ?? null,
             absolutePosition: hit?.absolutePosition ?? null,
             url: hit?.url ?? null,
             topResult: serp.organic[0]?.domain ?? null,
             features: serp.features,
-          })
-        } catch (error) {
-          if (error instanceof GwgError && error.code === 'DATAFORSEO_TASK')
-            failures.push({ keyword: kw, code: error.code })
-          else throw error
+            organicResults: serp.organic.length,
+          },
         }
-      }
+      })
+      const cost = batch.cost
+      const rows = batch.done.map((x) => x.value)
+      const failures = batch.failures.map(({ item: keyword, code }) => ({
+        keyword,
+        code,
+      }))
+      reasons.push(...batchReasons(batch, 'keyword requests'))
+      if (rows.some((r) => !r.organicResults))
+        reasons.push(
+          'Some queries returned no organic results. Their position is unknown.',
+        )
       if (failures.length)
         reasons.push(`${failures.length} keywords could not be checked.`)
       const findings: Finding[] = rows
-        .filter((r) => r.position === null)
+        .filter((r) => r.position === null && r.organicResults > 0)
         .map((r) => ({
           code: 'not-in-top-results',
           severity: 'review' as const,
           url: `https://${target}/`,
-          observation: `${target} was not found in the top ${depth} organic results for "${r.keyword}".`,
+          observation: `${target} was absent from ${r.organicResults} returned organic results for "${r.keyword}".`,
           verify:
             'Search the keyword in the same market (incognito) and check Search Console impressions before acting.',
         }))
@@ -754,6 +922,7 @@ const dataForSeoReports: ReportDefinition[] = [
               a.keyword.localeCompare(b.keyword),
           ),
           failures,
+          skipped: batch.skipped,
         },
         reasons,
         findings,

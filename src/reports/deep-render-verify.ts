@@ -15,11 +15,14 @@ export const VERIFICATION: Record<
   Google: {
     ranges: [
       'https://developers.google.com/static/crawling/ipranges/common-crawlers.json',
-      'https://developers.google.com/static/crawling/ipranges/special-crawlers.json',
-      'https://developers.google.com/static/crawling/ipranges/user-triggered-fetchers.json',
-      'https://developers.google.com/static/crawling/ipranges/user-triggered-fetchers-google.json',
     ],
-    hostnames: ['googlebot.com', 'google.com', 'googleusercontent.com'],
+    hostnames: ['googlebot.com'],
+  },
+  'Google AdsBot': {
+    ranges: [
+      'https://developers.google.com/static/crawling/ipranges/special-crawlers.json',
+    ],
+    hostnames: [],
   },
   Bing: {
     ranges: ['https://www.bing.com/toolbox/bingbot.json'],
@@ -141,6 +144,11 @@ export async function verifyCrawlers(
         timeoutMs: 20000,
       })
         .then(parsePrefixes)
+        .then((list) => {
+          if (!list.length)
+            reasons.push(`No valid IP ranges returned by ${url}.`)
+          return list
+        })
         .catch((error) => {
           reasons.push(
             `Published IP range list ${url} could not be loaded (${failure(error).code}).`,
@@ -187,7 +195,7 @@ export async function verifyCrawlers(
             out.set(ip, 'verified')
             return
           }
-          if (lists.some((l) => !l)) definitive = false
+          if (lists.some((l) => !l?.length)) definitive = false
         }
         if (how.hostnames.length) {
           try {

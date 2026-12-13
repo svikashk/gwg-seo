@@ -55,7 +55,8 @@ export function analyzeAiFeatures(input: AiFeaturesInput) {
   const min = input.minImpressions ?? AI_MIN_IMPRESSIONS
   const limit = input.limit ?? 25
   const now = byPage(input.ai)
-  const hasPrevious = Array.isArray(input.previousAi)
+  const hasPrevious =
+    Array.isArray(input.previousAi) && input.previousAi.length > 0
   const before = byPage(input.previousAi)
   const hasOverall = Array.isArray(input.overall) && input.overall.length > 0
   const all = byPage(input.overall)
@@ -66,13 +67,11 @@ export function analyzeAiFeatures(input: AiFeaturesInput) {
   const pages = [...now.entries()].map(([page, v]) => {
     const ai = metrics(v)
     const o = all.get(page)
-    const prev = hasPrevious ? metrics(before.get(page)) : null
+    const prev = before.has(page) ? metrics(before.get(page)) : null
     return {
       page,
       ai,
-      overall: hasOverall
-        ? { clicks: o?.clicks ?? 0, impressions: o?.impressions ?? 0 }
-        : null,
+      overall: o ? { clicks: o.clicks, impressions: o.impressions } : null,
       aiShareOfImpressions:
         hasOverall && o?.impressions
           ? round(ratio(ai.impressions, o.impressions), 4)
@@ -100,7 +99,7 @@ export function analyzeAiFeatures(input: AiFeaturesInput) {
 
   const declining = hasPrevious
     ? [...before.entries()]
-        .filter(([, v]) => v.impressions >= min)
+        .filter(([page, v]) => now.has(page) && v.impressions >= min)
         .map(([page, v]) => {
           const cur = metrics(now.get(page))
           const prev = metrics(v)
@@ -154,15 +153,23 @@ export function analyzeAiFeatures(input: AiFeaturesInput) {
   ]
 
   return {
+    unmatched: {
+      previousOnly: [...before.keys()].filter((p) => !now.has(p)).length,
+      currentOnly: hasPrevious
+        ? [...now.keys()].filter((p) => !before.has(p)).length
+        : null,
+    },
     totals: {
       ai: aiTotal,
       previousAi: aiPrevious,
-      aiClicksChangePct: aiPrevious
-        ? pctChange(aiPrevious.clicks, aiTotal.clicks)
-        : null,
-      aiImpressionsChangePct: aiPrevious
-        ? pctChange(aiPrevious.impressions, aiTotal.impressions)
-        : null,
+      aiClicksChangePct:
+        aiPrevious && now.size
+          ? pctChange(aiPrevious.clicks, aiTotal.clicks)
+          : null,
+      aiImpressionsChangePct:
+        aiPrevious && now.size
+          ? pctChange(aiPrevious.impressions, aiTotal.impressions)
+          : null,
       overall: overallTotal,
       aiShareOfImpressions: overallTotal?.impressions
         ? round(ratio(aiTotal.impressions, overallTotal.impressions), 4)
