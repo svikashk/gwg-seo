@@ -188,9 +188,10 @@ export type BingPageShare = {
 }
 
 /**
- * Sum GetQueryPageStats weekly rows per page. Bing puts the page URL in the
- * row; the field name differs across docs (Page, Url, or Query), so the first
- * one holding an http(s) URL wins.
+ * Sum GetQueryPageStats weekly rows per page. The method returns QueryStats
+ * rows (AvgClickPosition, AvgImpressionPosition, Clicks, Date, Impressions,
+ * Query), which has no page field, so the page URL arrives in Query. Page and
+ * Url are read only as a fallback; the first value holding an http(s) URL wins.
  */
 export function summarizeQueryPages(rows: unknown): {
   clicks: number
@@ -203,7 +204,7 @@ export function summarizeQueryPages(rows: unknown): {
     { clicks: number; impressions: number; pos: number }
   >()
   for (const row of bingRows(rows, method)) {
-    const url = [row.Page, row.Url, row.Query].find(
+    const url = [row.Query, row.Page, row.Url].find(
       (v): v is string => typeof v === 'string' && /^https?:\/\//i.test(v),
     )
     if (!url) throw malformed(method, 'a row has no page URL')
