@@ -520,14 +520,55 @@ export async function googleSites(context: GoogleContext = {}) {
     undefined,
     context,
   )
+  if (data.siteEntry !== undefined && !Array.isArray(data.siteEntry))
+    throw new GwgError(
+      'GOOGLE_RESPONSE',
+      'Search Console returned an invalid property list.',
+    )
+  const entries = Array.isArray(data.siteEntry) ? data.siteEntry : []
+  const sites = entries.slice(0, 1000)
+  if (
+    sites.some(
+      (s) =>
+        !s ||
+        typeof s.siteUrl !== 'string' ||
+        !s.siteUrl.trim() ||
+        s.siteUrl.length > 4096,
+    )
+  )
+    throw new GwgError(
+      'GOOGLE_RESPONSE',
+      'A Search Console entry had no usable property identifier.',
+    )
+  const truncated = entries.length > sites.length
+  const unverified = sites.filter(
+    (s) => s.permissionLevel === 'siteUnverifiedUser',
+  ).length
+  const unknown = sites.filter(
+    (s) =>
+      ![
+        'siteOwner',
+        'siteFullUser',
+        'siteRestrictedUser',
+        'siteUnverifiedUser',
+      ].includes(s.permissionLevel),
+  ).length
   return report(
     'google.sites',
-    {
-      sites: Array.isArray(data.siteEntry) ? data.siteEntry.slice(0, 1000) : [],
-    },
-    Array.isArray(data.siteEntry) && data.siteEntry.length > 1000
-      ? ['Site list capped at 1000.']
-      : [],
+    { sites, truncated, unverified, unknownPermissions: unknown },
+    [
+      ...(truncated ? ['Site list capped at 1000.'] : []),
+      ...(unverified
+        ? [
+            'Some entries are unverified. Listing them does not grant performance access.',
+          ]
+        : []),
+      ...(unknown
+        ? [
+            'Some permission levels were absent or unfamiliar. Verify access before relying on those entries.',
+          ]
+        : []),
+    ],
   )
 }
 export type AnalyticsOptions = {

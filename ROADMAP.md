@@ -4,6 +4,8 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 
 ## 01 / Protect decisions from weak evidence
 
+- [x] Distinguish configured credentials, a listed property, a recognized permission and a successful query. Test unverified and unknown roles, truncated property lists and a missing robots.txt against local fixtures. A public audit needs no Google session.
+
 - [x] Independently review the 37 additional reports against the original 111. Fix unit and currency comparisons in AI fact checks, query identity in migration plans, inbound versus outbound DNS claims and mismatched AI search periods. Retain the fixture versus live distinction.
 - [x] Review all 111 baseline reports for correctness, evidence and test coverage. The initial two-site audit exercised 29 tasks with 28 passes on both sites. The optional renderer was subsequently tested against a local Chromium fixture.
 - [x] Keep absent Search Console and Analytics rows distinct from zeros, preserve successful Bing sections on partial failures, separate estimated query labels from crawler activity, and avoid treating generic dollar prices or recurring payments as proof of a currency or software product.

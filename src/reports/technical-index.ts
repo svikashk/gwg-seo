@@ -363,23 +363,45 @@ export async function setupCheck(
   }
   if (input.checkGoogle !== false) {
     try {
-      const r = await googleSites(ctx.google)
-      const sites = (
-        r.data.sites as { siteUrl?: string; permissionLevel?: string }[]
-      ).map((s) => s.siteUrl ?? '')
+      const r = await googleSites({ store: ctx.store, ...ctx.google })
+      const { sites, truncated, unverified, unknownPermissions } = r.data
       checks.push({
         check: 'google-access',
-        status: sites.length ? 'ok' : 'warning',
-        detail: `${sites.length} Search Console properties visible.`,
+        status:
+          sites.length > unverified + unknownPermissions ? 'ok' : 'warning',
+        detail: `${sites.length} Search Console properties listed. ${unverified} unverified, ${unknownPermissions} with unknown permission.${truncated ? ' Only the first 1000 entries were checked.' : ''}`,
       })
-      if (site)
+      if (site) {
+        const match = sites.find((s) => s.siteUrl === site)
+        const role = match?.permissionLevel
+        const verified = [
+          'siteOwner',
+          'siteFullUser',
+          'siteRestrictedUser',
+        ].includes(role)
+        const missing = truncated
+          ? 'The list reached its limit. Absence cannot establish lack of access.'
+          : 'Check the exact property string and the identity in use.'
         checks.push({
           check: 'search-console-property',
-          status: sites.includes(site) ? 'ok' : 'failed',
-          detail: sites.includes(site)
-            ? `${site} is accessible.`
-            : `${site} is not among the accessible properties. Check the exact property string.`,
+          status: !match
+            ? truncated
+              ? 'warning'
+              : 'failed'
+            : verified
+              ? 'ok'
+              : role === 'siteUnverifiedUser'
+                ? 'failed'
+                : 'warning',
+          detail: !match
+            ? missing
+            : verified
+              ? `Property listed with permission ${role}. Run a scoped read to confirm the report you need.`
+              : role === 'siteUnverifiedUser'
+                ? 'The property is listed as unverified. Confirm access with a verified owner.'
+                : 'The permission level is missing or unfamiliar. Confirm access with the owner.',
         })
+      }
     } catch (error) {
       checks.push({
         check: 'google-access',
@@ -400,10 +422,12 @@ export async function setupCheck(
       const allowed = policy.isAllowed(webUrl(url), 'GWG-SEO') !== false
       checks.push({
         check: 'robots',
-        status: allowed ? 'ok' : 'warning',
-        detail: allowed
-          ? 'robots.txt reachable; start URL allowed.'
-          : 'Start URL is disallowed for GWG-SEO.',
+        status: allowed && !session.policyNotes.size ? 'ok' : 'warning',
+        detail: session.policyNotes.size
+          ? Array.from(session.policyNotes).join(' ')
+          : allowed
+            ? 'robots.txt reachable; start URL allowed.'
+            : 'Start URL is disallowed for GWG-SEO.',
       })
       const maps = policy.getSitemaps()
       const first = maps[0] ?? `${new URL(webUrl(url)).origin}/sitemap.xml`
