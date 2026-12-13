@@ -265,6 +265,13 @@ scorecard. Count a name plus host once. Compare `mentionRule` with
 `previousMentionRule`. If `comparable` is false, withhold mention changes.
 A matched citation comparison requires its own provider evidence.
 
+Check `promptScope` and `namedEntities` before collection and inspect
+`promptBreakdown.groups` for each provider. Report planned and eligible
+attempts. Neutral means no tracked name or domain matched. Withhold discovery
+share for incomplete groups or zero votes. Use positive `priorityPoints` for
+discovery, keep named `comparisonPoints` separate and suggest a question
+that preserves the need without naming a vendor.
+
 For independent review use `ai.visibility-score` with one authorized local
 snapshot. Pick `review.seed` and `review.size` (1 to 50) before inspecting
 answers. Export CSV privately. Wait for independent decisions in

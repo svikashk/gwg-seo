@@ -48,6 +48,11 @@ export type { Research } from './ai-research.js'
 function mentionFindings(r: Research) {
   const findings: Finding[] = []
   for (const row of statsOf(r)) {
+    if (
+      r.prompts.find((p) => p.text === row.prompt)?.promptScope !== 'neutral' ||
+      row.samples !== (r.samples ?? 1)
+    )
+      continue
     if (row.brand.mentions > 0 && !row.brand.unstable) continue
     findings.push({
       code: row.brand.unstable ? 'brand-mention-varies' : 'brand-not-mentioned',
@@ -253,7 +258,14 @@ const promptObservations = define({
           change.delta = null
         row.largeObservedMove = false
       }
-      return { ...row, comparable, samplesComparable }
+      const question = research.prompts.find((p) => p.text === row.prompt)
+      return {
+        ...row,
+        promptScope: question?.promptScope,
+        namedEntities: question?.namedEntities,
+        comparable,
+        samplesComparable,
+      }
     })
     if (rates.some((r) => !r.samplesComparable))
       reasons.push(
@@ -289,14 +301,18 @@ const promptObservations = define({
     reasons.push(
       'Gains and losses cross zero in fully sampled prompt/provider pairs. Large observed moves flag at least a 0.5 change across two stable groups of 3+ answers. A deployment date is context only. These observations do not establish causation or statistical significance.',
     )
-    const findings: Finding[] = changes.brandMentionLost.map((c) => ({
-      code: 'brand-mention-lost',
-      severity: 'review',
-      url: research.brand.domain ? `https://${research.brand.domain}/` : '',
-      observation: `${c.provider} mentioned ${research.brand.name} previously but not now for: ${c.prompt}`,
-      verify:
-        'Repeat the same schedule and compare sources before drawing conclusions.',
-    }))
+    const findings: Finding[] = changes.brandMentionLost
+      .filter((c) =>
+        rates.some((r) => r.prompt === c.prompt && r.promptScope === 'neutral'),
+      )
+      .map((c) => ({
+        code: 'brand-mention-lost',
+        severity: 'review',
+        url: research.brand.domain ? `https://${research.brand.domain}/` : '',
+        observation: `${c.provider} mentioned ${research.brand.name} previously but not now for: ${c.prompt}`,
+        verify:
+          'Repeat the same schedule and compare sources before drawing conclusions.',
+      }))
     const result = report(
       'ai.prompt-changes',
       {
@@ -424,6 +440,7 @@ const scorecard = define({
       reasons,
       savedSnapshot,
       commercial,
+      promptBreakdown,
       evidenceCoverage,
     } = await commercialRun(request, ctx)
     const checked =
@@ -464,7 +481,8 @@ const scorecard = define({
         })),
       }
     })
-    const overall = table[0]?.entities ?? []
+    const discovery = promptBreakdown.groups[0]
+    const overall = discovery?.complete ? discovery.entities : []
     const brandRow = overall[0]
     const findings: Finding[] = []
     const leader = [...overall].sort((a, b) => b.mentions - a.mentions)[0]
@@ -478,9 +496,9 @@ const scorecard = define({
         code: 'share-of-voice-behind',
         severity: 'review',
         url: research.brand.domain ? `https://${research.brand.domain}/` : '',
-        observation: `${leader.name} was mentioned in ${leader.mentions} answers vs ${brandRow.mentions} for ${brandRow.name}.`,
+        observation: `${leader.name} was mentioned in ${leader.mentions} answers vs ${brandRow.mentions} for ${brandRow.name} across ${discovery?.eligible} answers to questions without a tracked name or domain.`,
         verify:
-          'Run ai.competitor-gaps to see which prompts and cited sources favour the competitor; repeat runs before drawing conclusions.',
+          'Run ai.competitor-gaps to see which prompts and cited sources favour the competitor. Repeat runs before drawing conclusions.',
       })
     const result = report(
       'ai.visibility-score',
@@ -496,6 +514,7 @@ const scorecard = define({
         prompts: research.prompts.length,
         answers: research.answers.length,
         commercial,
+        promptBreakdown,
         evidenceCoverage,
         ...(raw.pageVerification
           ? { pageVerification: raw.pageVerification }
@@ -534,13 +553,21 @@ const geoGaps = define({
       reasons,
       savedSnapshot,
       commercial,
+      promptBreakdown,
       evidenceCoverage,
     } = await commercialRun(input, ctx)
+    const pairs = new Map(
+      commercial.opportunities.map((row, index) => [
+        JSON.stringify([row.prompt, row.provider]),
+        { ...row, index },
+      ]),
+    )
     const gaps = research.answers
       .filter(
         (a) => !a.brand.mentioned && !(citationEvidence(a) && a.brand.cited),
       )
       .map((a) => {
+        const pair = pairs.get(JSON.stringify([a.prompt, a.provider]))
         const winners = Object.entries(a.competitors)
           .filter(([, m]) => m.mentioned || (citationEvidence(a) && m.cited))
           .map(([name, m]) => ({
@@ -551,6 +578,9 @@ const geoGaps = define({
           }))
         return {
           prompt: a.prompt,
+          promptScope: pair?.promptScope,
+          namedEntities: pair?.namedEntities,
+          complete: pair?.complete,
           provider: a.provider,
           model: a.model,
           sample: a.sample,
@@ -563,32 +593,33 @@ const geoGaps = define({
       .filter((g) => g.competitors.length)
       .sort(
         (a, b) =>
+          Number(a.promptScope !== 'neutral') -
+            Number(b.promptScope !== 'neutral') ||
           b.competitors.length - a.competitors.length ||
           a.prompt.localeCompare(b.prompt) ||
           a.provider.localeCompare(b.provider),
       )
     const sources = outreach(research)
-    const rank = new Map(
-      commercial.opportunities.map((r, i) => [
-        JSON.stringify([r.prompt, r.provider]),
-        i,
-      ]),
-    )
     if (commercial.weightedPrompts)
       gaps.sort(
         (a, b) =>
-          (rank.get(JSON.stringify([a.prompt, a.provider])) ?? Infinity) -
-          (rank.get(JSON.stringify([b.prompt, b.provider])) ?? Infinity),
+          (pairs.get(JSON.stringify([a.prompt, a.provider]))?.index ??
+            Infinity) -
+          (pairs.get(JSON.stringify([b.prompt, b.provider]))?.index ??
+            Infinity),
       )
-    const findings: Finding[] = gaps.slice(0, 25).map((g) => ({
-      code: 'geo-gap',
-      severity: 'review' as const,
-      url: research.brand.domain ? `https://${research.brand.domain}/` : '',
-      observation: `${g.provider} returned ${g.competitors.map((c) => (c.mentioned ? c.name : `${c.name} (citation only)`)).join(', ')}. No text mention of ${research.brand.name} in sample ${g.sample ?? 1} for: ${g.prompt}`,
-      verify: g.citedDomains.length
-        ? `Read the cited sources (${g.citedDomains.slice(0, 5).join(', ')}) and check the claims. Repeat the prompt before proposing a correction.`
-        : 'Inspect the original text. No attributable citation set was available. Repeat the prompt with observed search before considering outreach.',
-    }))
+    const findings: Finding[] = gaps
+      .filter((g) => g.complete && g.promptScope === 'neutral')
+      .slice(0, 25)
+      .map((g) => ({
+        code: 'geo-gap',
+        severity: 'review' as const,
+        url: research.brand.domain ? `https://${research.brand.domain}/` : '',
+        observation: `${g.provider} returned ${g.competitors.map((c) => (c.mentioned ? c.name : `${c.name} (citation only)`)).join(', ')}. No text mention of ${research.brand.name} in sample ${g.sample ?? 1} for: ${g.prompt}`,
+        verify: g.citedDomains.length
+          ? `Read the cited sources (${g.citedDomains.slice(0, 5).join(', ')}) and check the claims. Repeat the prompt before proposing a correction.`
+          : 'Inspect the original text. No attributable citation set was available. Repeat the prompt with observed search before considering outreach.',
+      }))
     const result = report(
       'ai.competitor-gaps',
       {
@@ -602,6 +633,7 @@ const geoGaps = define({
         ...(!savedSnapshot ? { answerEvidence: raw.answers } : {}),
         answers: research.answers.length,
         commercial,
+        promptBreakdown,
         evidenceCoverage,
         gaps,
         citedSources: sources,

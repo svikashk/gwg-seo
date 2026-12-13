@@ -881,3 +881,27 @@ test('assistant traffic join excludes paid, organic and private paths and only f
   assert.equal(failed.data.pages.length, 2)
   assert.match(failed.coverage.reasons.join(' '), /join unavailable/)
 })
+
+test('competitor citation alerts exclude named comparisons while retaining their source records', async () => {
+  const store = new LocalStore(join(dir, 'named-comparisons'))
+  const prompt = 'Which alternatives to Rival work for couples?'
+  const named = researchReport('2026-12-01T10:00:00.000Z', [
+    answer(prompt, 'perplexity', ['https://rival.com/compare'], false, false),
+    answer(
+      'Budget app for couples?',
+      'perplexity',
+      ['https://rival.com/app'],
+      false,
+      false,
+    ),
+  ])
+  await store.write('snapshot-1765500000000-aaaa0003', named)
+  const report = await runReport('ai.citations', {}, ctx({ store }))
+  assert.ok(report.data.competitorUrls.some((p) => p.prompts.includes(prompt)))
+  assert.deepEqual(
+    report.findings
+      .filter((f) => f.code === 'competitor-cited-instead')
+      .map((f) => f.url),
+    ['https://rival.com/app'],
+  )
+})

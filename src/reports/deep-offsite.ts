@@ -27,6 +27,7 @@ import {
 import { assistant } from './ai-sources.js'
 import { pathOnly } from './conversions.js'
 import { linkReports } from './deep-offsite-links.js'
+import { classifyPrompt } from './entity-mentions.js'
 import { cmp, fetchRows } from './search-lib.js'
 import {
   addDays,
@@ -448,6 +449,7 @@ const citations = define({
       string,
       { url: string; domain: string; prompts: Set<string>; count: number }
     >()
+    const namedQuestions = new Set<string>()
     const promptBrandCited = new Map<string, boolean>()
     usable.forEach((run, index) => {
       const at = run.report.generatedAt
@@ -552,6 +554,21 @@ const citations = define({
           c.count++
           competitorUrls.set(key, c)
         }
+        if (
+          !namedQuestions.has(a.prompt) &&
+          classifyPrompt(
+            a.prompt,
+            {
+              name: data.brand?.name ?? '',
+              domain: data.brand?.domain || domain,
+            },
+            (data.competitors ?? []).map((c) => ({
+              name: c.name ?? '',
+              domain: c.domain ?? '',
+            })),
+          ).promptScope !== 'neutral'
+        )
+          namedQuestions.add(a.prompt)
         promptBrandCited.set(
           a.prompt,
           (promptBrandCited.get(a.prompt) ?? false) || brandCited,
@@ -638,10 +655,14 @@ const citations = define({
           verify:
             'Re-run the same prompts a few times before concluding; check whether the page changed or a competitor page now answers the prompt.',
         })
+    if (namedQuestions.size)
+      notes.push(
+        'The citation ledger includes named comparisons. Questions that supply tracked names or domains cannot trigger competitor-only discovery alerts.',
+      )
     for (const [prompt, cited] of [...promptBrandCited].sort((a, b) =>
       cmp(a[0], b[0]),
     )) {
-      if (cited || incompleteSeries) continue
+      if (cited || incompleteSeries || namedQuestions.has(prompt)) continue
       const rivals = competitors.filter((c) => c.prompts.includes(prompt))
       if (rivals.length)
         findings.push({

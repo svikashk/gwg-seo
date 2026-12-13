@@ -314,6 +314,33 @@ export function briefReport(report: Report) {
           900,
         )
   }
+  if (
+    !data.review &&
+    (report.id === 'ai.visibility-score' || report.id === 'ai.competitor-gaps')
+  ) {
+    const groups = (data.promptBreakdown as { groups?: unknown })?.groups
+    if (Array.isArray(groups))
+      for (const [i, value] of groups.slice(0, 4).entries()) {
+        if (value?.promptScope === 'neutral' || value?.planned)
+          append(
+            brief.evidence,
+            { ref: `/data/promptBreakdown/groups/${i}`, value },
+            2000,
+          )
+      }
+    const pairs = (data.commercial as { opportunities?: unknown })
+      ?.opportunities
+    if (Array.isArray(pairs))
+      for (const key of ['priorityPoints', 'comparisonPoints']) {
+        const i = pairs.findIndex((p) => p?.[key] > 0)
+        if (i >= 0)
+          append(
+            brief.evidence,
+            { ref: `/data/commercial/opportunities/${i}`, value: pairs[i] },
+            1400,
+          )
+      }
+  }
   if (report.id === 'ai.prompt-changes' && Array.isArray(data.rates))
     for (const [i, value] of data.rates.slice(0, 2).entries())
       append(brief.evidence, { ref: `/data/rates/${i}`, value }, 1500)

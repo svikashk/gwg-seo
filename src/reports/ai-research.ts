@@ -39,7 +39,12 @@ import {
 } from './ai-evidence.js'
 import { hostOf } from './ai-html.js'
 import { googleAiMode, googleAiOverview } from './deep-offsite-links.js'
-import { MENTION_RULE, mentionOrder, nameKey } from './entity-mentions.js'
+import {
+  labelPrompts,
+  MENTION_RULE,
+  mentionOrder,
+  nameKey,
+} from './entity-mentions.js'
 import type { RunContext } from './shared.js'
 
 export const CAPTURE_SURFACES = [
@@ -252,7 +257,7 @@ export type Research = {
     observedAt: string
     context: string
   }
-  prompts: { text: string; generated: boolean }[]
+  prompts: ReturnType<typeof labelPrompts>
   promptSetKey: string
   answers: Answer[]
   failures: {
@@ -455,7 +460,7 @@ export async function judgeLabel(
 type Plan = {
   brand: Entity
   competitors: Entity[]
-  prompts: { text: string; generated: boolean }[]
+  prompts: ReturnType<typeof labelPrompts>
   providers: LlmProvider[]
   mode: LlmMode | 'provider-default'
   samples: number
@@ -662,7 +667,7 @@ export function planResearch(
   return {
     brand,
     competitors,
-    prompts,
+    prompts: labelPrompts(prompts, brand, competitors),
     providers,
     mode,
     samples,
@@ -1279,6 +1284,13 @@ export async function loadSnapshot(
       'Snapshot was not found or is not an AI mention research result.',
     )
   validateSampleSlots(saved.data)
+  // Classify against the actual questions. Old snapshots lacked these
+  // labels and imported snapshots may have stale or inconsistent labels.
+  saved.data.prompts = labelPrompts(
+    saved.data.prompts,
+    saved.data.brand,
+    saved.data.competitors,
+  )
   if (saved.data.mentionRule !== MENTION_RULE) {
     saved.data = reviewMentions(saved.data)
     saved.coverage.reasons.push(

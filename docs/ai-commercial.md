@@ -76,6 +76,23 @@ Assign relative business priority before reviewing the results. For example, use
 gwg-seo reports run ai.competitor-gaps --params '{"snapshot":"snapshot-123-example","promptValues":[{"prompt":"Explain project tracking.","value":4},{"prompt":"Compare project tracking vendors for procurement.","value":100}]}'
 ```
 
+### Did the question supply the answer?
+
+I scored two fictional replies with 100 points per question. The combined scorecard gave each company half the votes. Only one question let the assistant introduce either company without a cue.
+
+| Question | Reply | Group | Discovery points | Comparison points |
+| --- | --- | --- | ---: | ---: |
+| Which scheduler handles shared calendars? | Try Acme. | neutral | 0 | unknown |
+| What are the best alternatives to Rival? | Rival is one option. Try a local calendar instead. | competitor | unknown | 100 |
+
+I kept the second reply for comparison. The answer repeated Rival without recommending a specific alternative. Before changing a page, I would ask which scheduler handles the same shared calendars and collect repeated answers. One reply cannot establish a stable lead.
+
+Read `promptBreakdown.questions` for the tracked names detected in each question. Groups cover neither name, your brand, a competitor, or both. Configured domains count too. Neutral means no literal tracked match. An alias, an untracked company or a loaded question can still influence the answer. Compare providers separately in `promptBreakdown.groups`. Three eligible replies out of four planned leave the group share unknown. Four eligible replies without a single tracked mention give a mention rate of zero and no share denominator.
+
+Neutral pairs appear first in `commercial.opportunities` and can receive `priorityPoints`. Named pairs receive only `comparisonPoints`. A zero is a measured result or a supplied zero weight. A null can indicate missing samples, no weight or an inapplicable column. The overall scorecard continues to include eligible answers from every group. Use `neutralAnswers` and `namedAnswers` to check a publisher's exposure before considering outreach.
+
+### Calculate points for a neutral question
+
 Both reports accept `promptValues` and return `commercial.opportunities`. Rescore the same snapshot to compare business priorities without paying for another run.
 
 | Fixture prompt | Competitor-only text mentions | Competitor-only domain citations | Supplied value | Priority points |
@@ -87,7 +104,7 @@ In the first row both answers mentioned Acme. One cited Rival’s pricing and an
 
 For each prompt and provider, the tool multiplies your value by the larger measurable gap rate. The first row earned `100 × max(0, 0.5) = 50`. The second earned `4 × max(1, 0.5) = 4`. Taking the larger rate keeps the same answer from accumulating two separate penalties. It also means the result can understate the combined reach of different kinds of gaps. Inspect both component rates. The calculation uses unrounded rates, displays rates to three decimal places and rounds points to four places. These unitless points estimate review priority. They carry no interpretation as expected revenue, traffic, conversion probability or causal lift.
 
-A pair requires all planned sample numbers. A citation gap rate also requires domains for every tracked entity and attributable citation evidence across the entire pair. When only the mention gap is measurable, the priority uses that rate alone. Rows without supplied weights follow scored rows, ordered by the strongest measurable gap rate. Read `mode`, `complete` and `citationAnswers` before comparing rows. A complete single sample can still be highly variable.
+A pair requires all planned sample numbers. A citation gap rate also requires domains for every tracked entity and attributable citation evidence across the entire pair. When only the mention gap is measurable, the priority uses that rate alone. Within each section, rows without supplied weights follow scored rows, ordered by the strongest measurable gap rate. Read `mode`, `complete` and `citationAnswers` before comparing rows. A complete single sample can still be highly variable.
 
 ### Investigate publishers without overstating the evidence
 
@@ -99,7 +116,7 @@ The list retains up to 50 domains and three examples per domain. Each example id
 
 ### Copy this opportunity prompt
 
-> Use @getwickedgrowth/seo to run ai.competitor-gaps on my saved snapshot. Use only my exact prompt texts and supplied promptValues. Leave missing values unweighted. Show the highest-priority complete prompt/provider pair, both gap rates, the calculation and one evidence reference. Distinguish competitor-only citations from missing brand mentions. Give me one verification step and flag uncertain attribution. Do not contact publishers, make edits or start paid calls.
+> Use @getwickedgrowth/seo to run ai.competitor-gaps on my saved snapshot. Use only my exact prompt texts and supplied promptValues. Leave missing values unweighted. Separate named comparisons from neutral questions. If no complete neutral pair has positive priorityPoints, say so. Otherwise show the highest-priority complete neutral prompt/provider pair, both gap rates, the calculation and one evidence reference. Distinguish competitor-only citations from missing brand mentions. Give me one verification step and flag uncertain attribution. Do not contact publishers, make edits or start paid calls.
 
 ## Check movement around a website update
 

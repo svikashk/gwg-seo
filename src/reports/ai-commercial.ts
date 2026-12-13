@@ -14,6 +14,7 @@ import {
   type Research,
   type ResearchInput,
 } from './ai-research.js'
+import { promptGroups } from './entity-mentions.js'
 import { type RunContext, round } from './shared.js'
 
 export const promptValues = z
@@ -78,7 +79,42 @@ export async function commercialRun(
     reasons.push(
       'Some prompts lack business weights. Their priorities remain null.',
     )
-  return { ...run, raw, research, reasons, commercial, evidenceCoverage }
+  const promptBreakdown = {
+    method:
+      'Neutral means no configured name or domain matched the question. Untracked names and wording can still influence the answer. Each tracked entity gets at most one vote per eligible answer. Share divides mentions by votes within the group. Missing attempts withhold group rates. Zero votes leave share unknown.',
+    questions: research.prompts,
+    groups: [null, ...research.providers].flatMap((provider) =>
+      promptGroups(
+        research.prompts.map((p) => p.text),
+        research.brand,
+        research.competitors,
+        (research.samples ?? 1) * (provider ? 1 : research.providers.length),
+        provider ? answers.filter((a) => a.provider === provider) : answers,
+      ).map((group) => ({ provider: provider ?? 'all', ...group })),
+    ),
+  }
+  const neutral = promptBreakdown.groups[0]
+  if (raw.prompts.some((p) => p.promptScope !== 'neutral'))
+    reasons.push(
+      'Overall counts include questions naming tracked entities. Inspect promptBreakdown by provider. Named questions receive comparison points only. Repeat the same need without naming a vendor before prioritizing discovery.',
+    )
+  if (!neutral?.planned)
+    reasons.push(
+      'No neutral questions were scheduled. Discovery share is unknown.',
+    )
+  else if (!neutral.complete)
+    reasons.push(
+      'Neutral coverage is incomplete. Only complete prompt and provider pairs can receive discovery points.',
+    )
+  return {
+    ...run,
+    raw,
+    research,
+    reasons,
+    commercial,
+    evidenceCoverage,
+    promptBreakdown,
+  }
 }
 
 export const evidenceNotes = [
@@ -116,77 +152,88 @@ function signals(a: Answer, r: Research) {
 
 function priorities(r: Research, weights: Map<string, number>) {
   const expected = r.samples ?? 1
-  const rows = r.prompts.flatMap(({ text: prompt }) =>
-    r.providers.map((provider) => {
-      const subset = r.answers.filter(
-        (a) => a.prompt === prompt && a.provider === provider,
-      )
-      const samples = new Set(subset.map((a) => a.sample ?? 1))
-      const complete =
-        subset.length === expected &&
-        samples.size === expected &&
-        [...samples].every((n) => n >= 1 && n <= expected)
-      const value = weights.get(prompt) ?? null
-      const citationAnswers = subset.filter(citationEvidence).length
-      const measurable =
-        !!r.brand.domain &&
-        r.competitors.length > 0 &&
-        r.competitors.every((c) => c.domain)
-      const gaps = subset.map((a) => signals(a, r))
-      const mentionGaps = r.competitors.length
-        ? gaps.filter((g) => g.mention).length
-        : null
-      const citationGaps =
-        measurable && citationAnswers
-          ? gaps.filter((g) => g.citation).length
+  const rows = r.prompts.flatMap(
+    ({ text: prompt, promptScope, namedEntities }) =>
+      r.providers.map((provider) => {
+        const subset = r.answers.filter(
+          (a) => a.prompt === prompt && a.provider === provider,
+        )
+        const samples = new Set(subset.map((a) => a.sample ?? 1))
+        const complete =
+          subset.length === expected &&
+          samples.size === expected &&
+          [...samples].every((n) => n >= 1 && n <= expected)
+        const value = weights.get(prompt) ?? null
+        const citationAnswers = subset.filter(citationEvidence).length
+        const measurable =
+          !!r.brand.domain &&
+          r.competitors.length > 0 &&
+          r.competitors.every((c) => c.domain)
+        const gaps = subset.map((a) => signals(a, r))
+        const mentionGaps = r.competitors.length
+          ? gaps.filter((g) => g.mention).length
           : null
-      const mentionRate =
-        complete && mentionGaps !== null ? mentionGaps / expected : null
-      const citationRate =
-        complete && citationAnswers === expected && citationGaps !== null
-          ? citationGaps / expected
-          : null
-      const strongest =
-        mentionRate === null && citationRate === null
-          ? null
-          : Math.max(mentionRate ?? 0, citationRate ?? 0)
-      const mode = subset[0]?.mode ?? null
-      return {
-        prompt,
-        provider,
-        mode,
-        value,
-        expected,
-        answers: subset.length,
-        complete,
-        citationAnswers,
-        mentionGaps,
-        citationGaps,
-        mentionGapRate: mentionRate === null ? null : round(mentionRate, 3),
-        citationGapRate: citationRate === null ? null : round(citationRate, 3),
-        strongestGapRate: strongest === null ? null : round(strongest, 3),
-        priorityPoints:
+        const citationGaps =
+          measurable && citationAnswers
+            ? gaps.filter((g) => g.citation).length
+            : null
+        const mentionRate =
+          complete && mentionGaps !== null ? mentionGaps / expected : null
+        const citationRate =
+          complete && citationAnswers === expected && citationGaps !== null
+            ? citationGaps / expected
+            : null
+        const strongest =
+          mentionRate === null && citationRate === null
+            ? null
+            : Math.max(mentionRate ?? 0, citationRate ?? 0)
+        const mode = subset[0]?.mode ?? null
+        const points =
           strongest === null || value === null
             ? null
-            : round(strongest * value, 4),
-        nextStep: !complete
-          ? 'Repeat the missing or incomplete samples before ranking this pair.'
-          : !r.competitors.length
-            ? 'Add competitors to compare mention and citation gaps.'
-            : citationRate !== null &&
-                citationRate > 0 &&
-                citationRate >= (mentionRate ?? 0)
-              ? 'Review competitor citations and compare the supporting facts with your page.'
-              : mentionRate
-                ? 'Read the rival mentions in context and repeat the prompt before proposing an edit.'
-                : citationRate === null
-                  ? 'Check citation coverage before concluding there is no citation gap.'
-                  : 'Keep this pair in the monitoring set.',
-      }
-    }),
+            : round(strongest * value, 4)
+        return {
+          prompt,
+          promptScope,
+          namedEntities,
+          provider,
+          mode,
+          value,
+          expected,
+          answers: subset.length,
+          complete,
+          citationAnswers,
+          mentionGaps,
+          citationGaps,
+          mentionGapRate: mentionRate === null ? null : round(mentionRate, 3),
+          citationGapRate:
+            citationRate === null ? null : round(citationRate, 3),
+          strongestGapRate: strongest === null ? null : round(strongest, 3),
+          priorityPoints: promptScope === 'neutral' ? points : null,
+          comparisonPoints: promptScope === 'neutral' ? null : points,
+          nextStep: !complete
+            ? 'Repeat the missing or incomplete samples before ranking this pair.'
+            : promptScope !== 'neutral'
+              ? 'Review this named comparison separately. Ask about the same need without supplying tracked names or domains.'
+              : !r.competitors.length
+                ? 'Add competitors to compare mention and citation gaps.'
+                : citationRate !== null &&
+                    citationRate > 0 &&
+                    citationRate >= (mentionRate ?? 0)
+                  ? 'Review competitor citations and compare the supporting facts with your page.'
+                  : mentionRate
+                    ? 'Read the rival mentions in context and repeat the prompt before proposing an edit.'
+                    : citationRate === null
+                      ? 'Check citation coverage before concluding there is no citation gap.'
+                      : 'Keep this pair in the monitoring set.',
+        }
+      }),
   )
   rows.sort(
     (a, b) =>
+      Number(a.promptScope !== 'neutral') -
+        Number(b.promptScope !== 'neutral') ||
+      (b.comparisonPoints ?? -1) - (a.comparisonPoints ?? -1) ||
       (b.priorityPoints ?? -1) - (a.priorityPoints ?? -1) ||
       (b.strongestGapRate ?? -1) - (a.strongestGapRate ?? -1) ||
       b.answers - a.answers ||
@@ -196,7 +243,7 @@ function priorities(r: Research, weights: Map<string, number>) {
   return {
     weightedPrompts: weights.size,
     method:
-      'Per provider, multiply the supplied prompt value by the larger measurable competitor-only mention or domain-citation gap rate. Use unrounded rates. No score for incomplete schedules or missing values. Compare providers separately. Points express review priority, never traffic, revenue, lift or causation.',
+      'Per provider, multiply the supplied prompt value by the larger measurable competitor-only mention or domain-citation gap rate. Use unrounded rates. Neutral questions receive priorityPoints. Questions naming tracked entities receive comparisonPoints separately. No score for incomplete schedules or missing values. Compare providers separately. Points express review priority, never traffic, revenue, lift or causation.',
     opportunities: rows,
   }
 }
@@ -211,8 +258,17 @@ export function outreach(r: Research) {
   }
   const domains = new Map<
     string,
-    { domain: string; answers: number; examples: Example[] }
+    {
+      domain: string
+      answers: number
+      neutralAnswers: number
+      namedAnswers: number
+      examples: Example[]
+    }
   >()
+  const neutral = new Set(
+    r.prompts.filter((p) => p.promptScope === 'neutral').map((p) => p.text),
+  )
   const tracked = [r.brand, ...r.competitors].map((e) => e.domain)
   for (const a of r.answers) {
     if (!citationEvidence(a)) continue
@@ -228,8 +284,16 @@ export function outreach(r: Research) {
       )
         continue
       seen.add(domain)
-      const row = domains.get(domain) ?? { domain, answers: 0, examples: [] }
+      const row = domains.get(domain) ?? {
+        domain,
+        answers: 0,
+        neutralAnswers: 0,
+        namedAnswers: 0,
+        examples: [],
+      }
       row.answers++
+      if (neutral.has(a.prompt)) row.neutralAnswers++
+      else row.namedAnswers++
       domains.set(domain, row)
       if (row.examples.length >= 3) continue
       let url: string | null = null
@@ -250,6 +314,11 @@ export function outreach(r: Research) {
     }
   }
   return [...domains.values()]
-    .sort((a, b) => b.answers - a.answers || a.domain.localeCompare(b.domain))
+    .sort(
+      (a, b) =>
+        b.neutralAnswers - a.neutralAnswers ||
+        b.answers - a.answers ||
+        a.domain.localeCompare(b.domain),
+    )
     .slice(0, 50)
 }

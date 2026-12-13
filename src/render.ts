@@ -12,6 +12,24 @@ const rows = (v: unknown): v is Row[] =>
 const fields = (r: Report) => (record(r.data) ? r.data : {})
 const text = (v: unknown) =>
   v == null ? 'Unknown' : typeof v === 'object' ? JSON.stringify(v) : String(v)
+function scopeRows(d: Row) {
+  const groups = record(d.promptBreakdown) ? d.promptBreakdown.groups : null
+  return rows(groups) ? groups : []
+}
+function discoveryColumns(groups: Row[], provider: unknown, name: unknown) {
+  const group = groups.find(
+    (g) => g.provider === provider && g.promptScope === 'neutral',
+  )
+  if (!group || !rows(group.entities)) return {}
+  const entity = group.entities.find((e) => e.name === name)
+  return {
+    neutralPlanned: group.planned,
+    neutralEligible: group.eligible,
+    neutralVotes: group.votes,
+    neutralMentions: entity?.mentions,
+    neutralShareOfVoice: entity?.shareOfVoice,
+  }
+}
 const findingColumns = ['code', 'severity', 'url', 'observation', 'verify']
 
 /** Keep today's top recommendation even when there are no alternatives. */
@@ -195,7 +213,18 @@ function mainTable(r: Report): {
       })),
     }
   }
+  if (
+    r.id === 'ai.competitor-gaps' &&
+    record(d.commercial) &&
+    rows(d.commercial.opportunities) &&
+    d.promptBreakdown
+  )
+    return {
+      key: 'Discovery and named comparisons by provider',
+      items: d.commercial.opportunities,
+    }
   if (r.id === 'ai.visibility-score' && rows(d.scorecard)) {
+    const groups = scopeRows(d)
     return {
       key: 'Text mentions and provider annotations',
       items: d.scorecard.flatMap((group) =>
@@ -209,6 +238,7 @@ function mainTable(r: Report): {
               mentions: entity.mentions,
               shareOfVoice: entity.shareOfVoice,
               ...entity,
+              ...discoveryColumns(groups, group.provider, entity.name),
               mentionRule: d.mentionRule,
             }))
           : [],
@@ -216,9 +246,11 @@ function mainTable(r: Report): {
     }
   }
   if (r.id === 'ai.prompt-run' && rows(d.answers) && d.mentionRule) {
+    const questions = rows(d.prompts) ? d.prompts : []
     return {
       key: 'Brand evidence per attempt',
       items: d.answers.map((answer) => {
+        const question = questions.find((q) => q.text === answer.prompt)
         const brand = record(answer.brand) ? answer.brand : {}
         const included =
           !answer.incomplete &&
@@ -231,6 +263,8 @@ function mainTable(r: Report): {
           mentioned: brand.mentioned,
           matchedBy: brand.matchedBy,
           position: brand.position,
+          promptScope: question?.promptScope,
+          namedEntities: question?.namedEntities,
           model: answer.model,
           mode: answer.mode,
           mentionRule: d.mentionRule,
@@ -776,6 +810,22 @@ function highlights(value: Report) {
             `${text(c.metric)} outside good on ${text(c.affected)} of ${text(c.observed)} measured pages in ${text(c.template)}. Inspect ${text(c.exampleUrl)}. ${text(c.action)}`,
           )
     }
+  }
+  if (
+    !d.review &&
+    (value.id === 'ai.visibility-score' || value.id === 'ai.competitor-gaps') &&
+    d.promptBreakdown
+  ) {
+    for (const g of scopeRows(d).filter(
+      (g) => g.provider === 'all' && (g.planned || g.promptScope === 'neutral'),
+    )) {
+      items.push(
+        `${text(g.promptScope)} questions · ${text(g.eligible)} of ${text(g.planned)} eligible answers · ${text(g.votes)} votes. ${!g.complete || !g.votes ? 'Share unavailable.' : 'Compare providers separately.'}`,
+      )
+    }
+    items.push(
+      'Neutral questions omit tracked names and domains. Only these can earn discovery points. Review named comparisons separately.',
+    )
   }
   if (value.id === 'ai.visibility-score' && record(d.review)) {
     const review = d.review

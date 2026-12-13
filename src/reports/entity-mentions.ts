@@ -124,3 +124,90 @@ export function mentionOrder<T extends Entity>(text: string, entities: T[]) {
     .filter((x) => x.i >= 0)
     .sort((a, b) => a.i - b.i)
 }
+
+// "Neutral" means only that this question has no literal match among the
+// supplied entities. It says nothing about intent, aliases or model bias.
+const scopes = ['neutral', 'brand', 'competitor', 'both'] as const
+export type PromptScope = (typeof scopes)[number]
+export function classifyPrompt(
+  text: string,
+  brand: Entity,
+  competitors: Entity[],
+) {
+  const hits = mentionOrder(text, [brand, ...competitors])
+  const own = hits.some((hit) => hit.e === brand)
+  const other = hits.some((hit) => hit.e !== brand)
+  const promptScope: PromptScope = own
+    ? other
+      ? 'both'
+      : 'brand'
+    : other
+      ? 'competitor'
+      : 'neutral'
+  return { promptScope, namedEntities: hits.map((hit) => hit.e.name) }
+}
+export function labelPrompts(
+  prompts: { text: string; generated: boolean }[],
+  brand: Entity,
+  competitors: Entity[],
+) {
+  return prompts.map(({ text, generated }) => ({
+    text,
+    generated,
+    ...classifyPrompt(text, brand, competitors),
+  }))
+}
+
+type AnswerVote = {
+  prompt: string
+  brand: { mentioned: boolean }
+  competitors: Record<string, { mentioned: boolean }>
+}
+// Only pass eligible, unique attempts. Use the planned questions to retain
+// empty schedules, even when an entire provider or question is missing.
+export function promptGroups(
+  prompts: string[],
+  brand: Entity,
+  competitors: Entity[],
+  attemptsPerQuestion: number,
+  eligibleAnswers: AnswerVote[],
+) {
+  const byScope = new Map(
+    prompts.map((p) => [p, classifyPrompt(p, brand, competitors).promptScope]),
+  )
+  const rate = (n: number, d: number) =>
+    d ? Math.round((1000 * n) / d) / 1000 : null
+  return scopes.map((promptScope) => {
+    const questions = [...byScope.values()].filter(
+      (s) => s === promptScope,
+    ).length
+    const planned = questions * attemptsPerQuestion
+    const rows = eligibleAnswers.filter(
+      (a) => byScope.get(a.prompt) === promptScope,
+    )
+    const eligible = rows.length
+    const complete = planned > 0 && eligible === planned
+    const counts = [brand, ...competitors].map((e) => ({
+      name: e.name,
+      mentions: rows.filter(
+        (a) =>
+          (e === brand ? a.brand : a.competitors[e.name])?.mentioned === true,
+      ).length,
+    }))
+    const votes = counts.reduce((n, c) => n + c.mentions, 0)
+    return {
+      promptScope,
+      questions,
+      planned,
+      eligible,
+      missing: planned - eligible,
+      complete,
+      votes,
+      entities: counts.map((c) => ({
+        ...c,
+        mentionRate: complete ? rate(c.mentions, eligible) : null,
+        shareOfVoice: complete ? rate(c.mentions, votes) : null,
+      })),
+    }
+  })
+}

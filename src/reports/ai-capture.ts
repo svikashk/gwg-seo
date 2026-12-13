@@ -15,7 +15,7 @@ import {
   type ResearchInput,
   validDomain,
 } from './ai-research.js'
-import { MENTION_RULE, nameKey } from './entity-mentions.js'
+import { labelPrompts, MENTION_RULE, nameKey } from './entity-mentions.js'
 
 export const captureField = z
   .strictObject({
@@ -200,7 +200,11 @@ export function analyzeCapture(
     brand,
     competitors,
     providers: [provider],
-    prompts: texts.map((text) => ({ text, generated: false })),
+    prompts: labelPrompts(
+      texts.map((text) => ({ text, generated: false })),
+      brand,
+      competitors,
+    ),
     samples,
     mode: 'manual',
     promptSetKey,

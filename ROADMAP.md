@@ -4,6 +4,8 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 
 ## 01 / Protect decisions from weak evidence
 
+- [x] Separate questions naming a tracked brand or domain from neutral discovery. Retain combined counts, suppress discovery alerts for named questions and test incomplete samples in simulated and captured runs.
+
 - [x] Test nested audit paths when the homepage allows crawlers and the supplied URL blocks one. Separate rules from observed fetches.
 - [x] Withhold weekly Bing citation changes when any of the last 14 dates is missing or when rows are skipped, undated or truncated. A recorded zero counts as evidence. When countBasis is rows, legacy count fields represent row frequencies only and cannot support a citation finding.
 
