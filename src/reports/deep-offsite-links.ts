@@ -99,6 +99,18 @@ function sampleReasons(result: Record<string, unknown>[], limit: number) {
       ? [`Row limit ${limit} reached. This is a sample.`]
       : []
 }
+function observedCount(v: unknown) {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null
+}
+function observedDay(v: unknown) {
+  if (
+    typeof v !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}(?:$|[T ]\d{2}:\d{2})/.test(v)
+  )
+    return null
+  const parsed = z.iso.date().safeParse(v.slice(0, 10))
+  return parsed.success ? parsed.data : null
+}
 function domainOrThrow(value: string) {
   const d = normalizeDomain(value)
   if (!d)
@@ -308,6 +320,7 @@ const linkReports: ReportDefinition[] = [
       dryRun,
     }),
     run: async (input, ctx) => {
+      const domain = domainOrThrow(input.target)
       if (input.dryRun)
         return costPreview('links.overview', [
           backlinksCall('backlinks/summary/live', 1, 1),
@@ -318,7 +331,6 @@ const linkReports: ReportDefinition[] = [
           ),
         ])
       requirePaid(input.allowPaid)
-      const domain = domainOrThrow(input.target)
       const summary = await dataForSeo(
         'backlinks/summary/live',
         {
@@ -351,14 +363,26 @@ const linkReports: ReportDefinition[] = [
         })
         return { result: [], cost: null }
       })
-      const series = items(history.result, 60)
-        .map((i) => ({
-          date: str(i.date, 40).slice(0, 10),
-          newBacklinks: num(i.new_backlinks),
-          lostBacklinks: num(i.lost_backlinks),
-          newReferringDomains: num(i.new_referring_domains),
-          lostReferringDomains: num(i.lost_referring_domains),
-        }))
+      const candidates = items(history.result, 60)
+      const dateFrom = isoDay(monthStart)
+      const buckets = new Map<string, number>()
+      const dated = candidates.flatMap((i) => {
+        const date = observedDay(i.date)
+        if (!date || date < dateFrom || date > today) return []
+        const month = date.slice(0, 7)
+        buckets.set(month, (buckets.get(month) ?? 0) + 1)
+        return [
+          {
+            date,
+            newBacklinks: observedCount(i.new_backlinks),
+            lostBacklinks: observedCount(i.lost_backlinks),
+            newReferringDomains: observedCount(i.new_referring_domains),
+            lostReferringDomains: observedCount(i.lost_referring_domains),
+          },
+        ]
+      })
+      const series = dated
+        .filter((r) => buckets.get(r.date.slice(0, 7)) === 1)
         .sort((a, b) => a.date.localeCompare(b.date))
       const findings: Finding[] = []
       const recent = series
@@ -384,24 +408,32 @@ const linkReports: ReportDefinition[] = [
           verify:
             'Run links.lost for the same period and check whether the lost links pointed at pages that now error or redirect.',
         })
-      return report(
+      const result = report(
         'links.overview',
         {
           target: domain,
           ...meta(sumCost(summary.cost, history.cost)),
           summary: {
             rank: num(s.rank),
-            backlinks: num(s.backlinks),
-            referringDomains: num(s.referring_domains),
-            referringMainDomains: num(s.referring_main_domains),
-            referringIps: num(s.referring_ips),
-            nofollowReferringDomains: num(s.referring_domains_nofollow),
-            brokenBacklinks: num(s.broken_backlinks),
-            brokenPages: num(s.broken_pages),
+            backlinks: observedCount(s.backlinks),
+            referringDomains: observedCount(s.referring_domains),
+            referringMainDomains: observedCount(s.referring_main_domains),
+            referringIps: observedCount(s.referring_ips),
+            nofollowReferringDomains: observedCount(
+              s.referring_domains_nofollow,
+            ),
+            brokenBacklinks: observedCount(s.broken_backlinks),
+            brokenPages: observedCount(s.broken_pages),
             spamScore: num(s.backlinks_spam_score),
             firstSeen: str(s.first_seen, 40) || null,
           },
           history: series,
+          lossReview: {
+            months: recent.map((r) => r.date.slice(0, 7)),
+            gained: recent.length ? gained : null,
+            lost: recent.length ? lost : null,
+          },
+          costComplete: summary.cost !== null && history.cost !== null,
           failures,
         },
         [
@@ -410,10 +442,37 @@ const linkReports: ReportDefinition[] = [
             { failures, skipped: [], stoppedBy: null },
             'history requests',
           ),
+          ...(series.length < candidates.length
+            ? [
+                'Excluded invalid dates, out-of-window records and duplicate month buckets.',
+              ]
+            : []),
+          ...(!recent.length
+            ? [
+                'No completed month with both referring-domain counts. The loss check is unavailable.',
+              ]
+            : []),
+          ...(series.some(
+            (r) =>
+              r.newReferringDomains === null || r.lostReferringDomains === null,
+          )
+            ? ['Incomplete domain counts are excluded from the loss check.']
+            : []),
+          ...(summary.cost === null || history.cost === null
+            ? [
+                'Some charges are unknown. costUsd contains only disclosed costs.',
+              ]
+            : []),
           'The net-loss check excludes the current partial month. Monthly new/lost counts reflect when DataForSEO observed a change, which can lag the real change by weeks.',
         ],
         findings,
       )
+      if (
+        !series.length &&
+        Object.values(result.data.summary).every((v) => v === null)
+      )
+        result.coverage.status = 'unavailable'
+      return result
     },
   }),
   define({
@@ -574,7 +633,11 @@ const linkReports: ReportDefinition[] = [
       'Backlinks lost in a date window, grouped by the page they pointed to, with a live status probe of each target so links to now-broken pages surface as recovery candidates. Paid; requires allowPaid: true.',
     schema: z.strictObject({
       target,
-      startDate: day.optional().describe('Defaults to 90 days ago'),
+      startDate: day
+        .optional()
+        .describe(
+          'Defaults to 89 days before endDate, a 90-day inclusive window',
+        ),
       endDate: day.optional().describe('Defaults to today'),
       limit: limit(1000, 300),
       probeTargets: z
@@ -585,22 +648,35 @@ const linkReports: ReportDefinition[] = [
       dryRun,
     }),
     run: async (input, ctx) => {
-      if (input.dryRun)
-        return costPreview(
-          'links.lost',
-          [backlinksCall('backlinks/backlinks/live', 1, input.limit ?? 300)],
-          ['Target status probes are free website requests.'],
-        )
-      requirePaid(input.allowPaid)
       const domain = domainOrThrow(input.target)
       const today = isoDay(ctx.now ?? new Date())
       const endDate = input.endDate ?? today
+      if (
+        !z.iso.date().safeParse(endDate).success ||
+        endDate > today ||
+        (input.startDate && !z.iso.date().safeParse(input.startDate).success)
+      )
+        throw new GwgError(
+          'INVALID_DATE',
+          'Use valid calendar dates through today (UTC).',
+        )
       const startDate = input.startDate ?? addDays(endDate, -89)
       if (startDate > endDate)
         throw new GwgError(
           'INVALID_DATE',
           'startDate must be on or before endDate.',
         )
+      if (input.dryRun)
+        return costPreview(
+          'links.lost',
+          [backlinksCall('backlinks/backlinks/live', 1, input.limit ?? 300)],
+          [
+            input.probeTargets === false
+              ? 'Target probes are disabled.'
+              : 'The approved run may also probe up to 100 target URLs on your site.',
+          ],
+        )
+      requirePaid(input.allowPaid)
       const n = input.limit ?? 300
       const r = await dataForSeo(
         'backlinks/backlinks/live',
@@ -619,18 +695,37 @@ const linkReports: ReportDefinition[] = [
         },
         ctx,
       )
-      const links = items(r.result, n)
-        .map((i) => ({
-          from: str(i.url_from),
-          fromDomain: str(i.domain_from, 253).toLowerCase(),
-          fromRank: num(i.domain_from_rank),
-          to: str(i.url_to),
-          anchor: str(i.anchor, 200),
-          dofollow: i.dofollow === true,
-          lastSeen: str(i.last_seen, 40).slice(0, 10) || null,
-          providerTargetStatus: num(i.url_to_status_code),
-        }))
-        .filter((l) => l.from && l.to)
+      const candidates = items(r.result, n)
+      const links = candidates.flatMap((i) => {
+        let from: string, to: string
+        try {
+          from = webUrl(str(i.url_from, 4097))
+          to = webUrl(str(i.url_to, 4097))
+        } catch {
+          return []
+        }
+        const lastSeen = observedDay(i.last_seen)
+        if (
+          !hostMatches(new URL(to).hostname, domain) ||
+          (i.last_seen != null &&
+            (!lastSeen || lastSeen < startDate || lastSeen > endDate))
+        )
+          return []
+        return [
+          {
+            from,
+            fromDomain: new URL(from).hostname
+              .toLowerCase()
+              .replace(/^www\./, ''),
+            fromRank: num(i.domain_from_rank),
+            to,
+            anchor: str(i.anchor, 200),
+            dofollow: typeof i.dofollow === 'boolean' ? i.dofollow : null,
+            lastSeen,
+            providerTargetStatus: num(i.url_to_status_code),
+          },
+        ]
+      })
       const byTarget = new Map<string, typeof links>()
       for (const l of links)
         byTarget.set(l.to, [...(byTarget.get(l.to) ?? []), l])
@@ -642,28 +737,30 @@ const linkReports: ReportDefinition[] = [
       const reasons = [
         ESTIMATE,
         ...sampleReasons(r.result, n),
+        ...(candidates.length > links.length
+          ? [
+              'Excluded unsafe URLs, other target hosts and inconsistent last-seen dates.',
+            ]
+          : []),
+        ...(links.some((l) => l.dofollow === null || !l.lastSeen)
+          ? [
+              'Some rows lack a follow flag or date. Only confirmed follow flags contribute to lostDofollow.',
+            ]
+          : []),
+        ...(targets.some((t) => (byTarget.get(t)?.length ?? 0) > 20)
+          ? [
+              'At most 20 example links per target are shown. Totals cover all usable supplied rows.',
+            ]
+          : []),
         'A lost link may have been removed, moved, or simply not recrawled yet. Check the source page before outreach.',
       ]
       const probed = new Map<string, Probe>()
       if (input.probeTargets !== false) {
-        const own = targets.filter((t) => {
-          try {
-            const host = new URL(webUrl(t)).hostname
-            if (hostMatches(host, domain)) return true
-          } catch {}
-          probed.set(t, {
-            url: t,
-            status: null,
-            outcome: 'unverified',
-            reason: 'SCOPE_MISMATCH',
-          })
-          return false
-        })
-        for (const p of await probe(own.slice(0, 100), ctx))
+        for (const p of await probe(targets.slice(0, 100), ctx))
           probed.set(p.url, p)
-        if (own.length > 100)
+        if (targets.length > 100)
           reasons.push(
-            `Probed 100 of ${own.length} lost target URLs; the rest are unverified.`,
+            `Probed 100 of ${targets.length} lost target URLs; the rest are unverified.`,
           )
         if ([...probed.values()].some((p) => p.outcome === 'unverified'))
           reasons.push(
@@ -677,6 +774,7 @@ const linkReports: ReportDefinition[] = [
           target: t,
           lostLinks: list.length,
           lostDofollow: list.filter((l) => l.dofollow).length,
+          unknownFollow: list.filter((l) => l.dofollow === null).length,
           referringDomains: [...new Set(list.map((l) => l.fromDomain))].sort()
             .length,
           liveStatus: p?.status ?? null,
@@ -699,9 +797,9 @@ const linkReports: ReportDefinition[] = [
           url: r.target,
           observation: `${r.lostLinks} lost backlinks (${r.referringDomains} domains) pointed here, and the URL now returns HTTP ${r.liveStatus}.`,
           verify:
-            'Confirm the 404 in a browser, then redirect the URL to its closest live replacement or restore the page.',
+            'Confirm the 404 or 410 and verify the source link. Restore the page or redirect only when a relevant replacement exists.',
         }))
-      return report(
+      const result = report(
         'links.lost',
         {
           target: domain,
@@ -717,6 +815,13 @@ const linkReports: ReportDefinition[] = [
         reasons,
         findings,
       )
+      if (!links.length) {
+        result.coverage.status = 'unavailable'
+        result.coverage.reasons.push(
+          'No usable lost-link records. Verify provider coverage before inferring an absence of lost links.',
+        )
+      }
+      return result
     },
   }),
   define({
@@ -742,15 +847,6 @@ const linkReports: ReportDefinition[] = [
       dryRun,
     }),
     run: async (input, ctx) => {
-      if (input.dryRun)
-        return costPreview('links.gap', [
-          backlinksCall(
-            'backlinks/domain_intersection/live',
-            1,
-            input.limit ?? 200,
-          ),
-        ])
-      requirePaid(input.allowPaid)
       const domain = domainOrThrow(input.target)
       const rivals = [...new Set(input.competitors.map(domainOrThrow))].filter(
         (c) => c !== domain,
@@ -766,6 +862,15 @@ const linkReports: ReportDefinition[] = [
           'INVALID_INPUT',
           'minCompetitors exceeds the number of distinct rival domains.',
         )
+      if (input.dryRun)
+        return costPreview('links.gap', [
+          backlinksCall(
+            'backlinks/domain_intersection/live',
+            1,
+            input.limit ?? 200,
+          ),
+        ])
+      requirePaid(input.allowPaid)
       const n = input.limit ?? 200
       const targets: Record<string, string> = {}
       rivals.forEach((c, i) => {
@@ -784,35 +889,69 @@ const linkReports: ReportDefinition[] = [
         },
         ctx,
       )
+      let incomplete = !Array.isArray(r.result[0]?.items)
       const rows = items(r.result, n)
-        .map((i) => {
-          const inter = obj(i.domain_intersection)
-          const entries: (Record<string, unknown> & { key: string })[] =
-            Object.entries(inter).map(([k, v]) => ({ ...obj(v), key: k }))
-          const referrer =
-            entries.map((e) => str(e.domain, 253)).find(Boolean) ||
-            str(i.domain, 253) ||
-            entries.map((e) => str(e.target, 253)).find(Boolean) ||
-            ''
-          const linksTo = entries
-            .filter(
-              (e) => Object.keys(e).length > 1 && (num(e.backlinks) ?? 1) > 0,
-            )
-            .map((e) => targets[e.key] ?? '')
-            .filter(Boolean)
-          return {
-            domain: referrer.toLowerCase(),
-            rank: Math.max(-1, ...entries.map((e) => num(e.rank) ?? -1)),
-            linksTo: [...new Set(linksTo)].sort(),
-            backlinks: entries.reduce((a, e) => a + (num(e.backlinks) ?? 0), 0),
+        .flatMap((i) => {
+          if (!Object.keys(obj(i.domain_intersection)).length) incomplete = true
+          const referrers = new Set<string>()
+          const linksTo: string[] = []
+          let backlinks = 0,
+            rank = -1
+          for (const [key, rival] of Object.entries(targets)) {
+            const entry = obj(obj(i.domain_intersection)[key])
+            if (!Object.keys(entry).length) continue
+            const count = observedCount(entry.backlinks)
+            if (count === null) {
+              incomplete = true
+              continue
+            }
+            if (!count) continue
+            const value = entry.domain || i.domain || entry.target
+            if (
+              typeof value !== 'string' ||
+              value.length > 253 ||
+              /[/:@?#]/.test(value)
+            ) {
+              incomplete = true
+              continue
+            }
+            let referrer: string
+            try {
+              referrer = normalizeDomain(value)
+            } catch {
+              incomplete = true
+              continue
+            }
+            if (
+              hostMatches(referrer, domain) ||
+              rivals.some((r) => hostMatches(referrer, r))
+            ) {
+              incomplete = true
+              continue
+            }
+            if (
+              typeof entry.target === 'string' &&
+              rivals.includes(entry.target) &&
+              entry.target !== rival
+            ) {
+              incomplete = true
+              continue
+            }
+            referrers.add(referrer)
+            linksTo.push(rival)
+            backlinks += count
+            rank = Math.max(rank, num(entry.rank) ?? -1)
           }
+          if (referrers.size > 1) {
+            incomplete = true
+            return []
+          }
+          const referrer = [...referrers][0]
+          if (!referrer || linksTo.length < minimum) return []
+          return [
+            { domain: referrer, rank, linksTo: linksTo.sort(), backlinks },
+          ]
         })
-        .filter(
-          (x) =>
-            x.domain &&
-            !hostMatches(x.domain, domain) &&
-            x.linksTo.length >= minimum,
-        )
         .sort(
           (a, b) =>
             b.linksTo.length - a.linksTo.length ||
@@ -826,11 +965,11 @@ const linkReports: ReportDefinition[] = [
           code: 'link-gap-domain',
           severity: 'review' as const,
           url: `https://${x.domain}/`,
-          observation: `${x.domain} links to ${x.linksTo.join(', ')} but not to ${domain}.`,
+          observation: `The provider sample shows ${x.domain} linking to ${x.linksTo.join(', ')}. Check whether it also links to ${domain}.`,
           verify:
             'Open the linking pages to see why competitors are referenced, and whether your content fits that context.',
         }))
-      return report(
+      const result = report(
         'links.gap',
         {
           target: domain,
@@ -845,10 +984,17 @@ const linkReports: ReportDefinition[] = [
         [
           ESTIMATE,
           ...sampleReasons(r.result, n),
+          ...(incomplete
+            ? [
+                'Ignored incomplete, inconsistent or out-of-scope intersection evidence. Only positive reported backlink counts qualify.',
+              ]
+            : []),
           'Absence of a link in this index does not prove the site never linked to you.',
         ],
         findings,
       )
+      if (incomplete && !rows.length) result.coverage.status = 'unavailable'
+      return result
     },
   }),
   define({
@@ -869,12 +1015,12 @@ const linkReports: ReportDefinition[] = [
       dryRun,
     }),
     run: async (input, ctx) => {
+      const domain = domainOrThrow(input.target)
       if (input.dryRun)
         return costPreview('links.anchors', [
           backlinksCall('backlinks/anchors/live', 1, input.limit ?? 200),
         ])
       requirePaid(input.allowPaid)
-      const domain = domainOrThrow(input.target)
       const n = input.limit ?? 200
       const r = await dataForSeo(
         'backlinks/anchors/live',
@@ -902,43 +1048,69 @@ const linkReports: ReportDefinition[] = [
         if (generic.test(t)) return 'generic'
         return 'other'
       }
-      const rows = items(r.result, n)
-        .map((i) => {
+      const candidates = items(r.result, n)
+      const rows = candidates
+        .flatMap((i) => {
+          if (i.anchor !== null && typeof i.anchor !== 'string') return []
           const anchor = str(i.anchor, 200)
-          return {
-            anchor,
-            type: classify(anchor),
-            backlinks: num(i.backlinks),
-            referringDomains: num(i.referring_domains),
-            firstSeen: str(i.first_seen, 40).slice(0, 10) || null,
-          }
+          return [
+            {
+              anchor,
+              type: classify(str(i.anchor, 4096)),
+              backlinks: observedCount(i.backlinks),
+              referringDomains: observedCount(i.referring_domains),
+              firstSeen: observedDay(i.first_seen),
+            },
+          ]
         })
         .sort(
           (a, b) =>
-            (b.referringDomains ?? 0) - (a.referringDomains ?? 0) ||
+            (b.referringDomains ?? -1) - (a.referringDomains ?? -1) ||
             a.anchor.localeCompare(b.anchor),
         )
-      const byType: Record<string, number> = {}
-      const totalRd = rows.reduce((a, x) => a + (x.referringDomains ?? 0), 0)
-      for (const x of rows)
-        byType[x.type] = (byType[x.type] ?? 0) + (x.referringDomains ?? 0)
-      const distribution = Object.entries(byType)
-        .map(([type, rd]) => ({
+      const byType = new Map<string, number | null>()
+      let total = 0
+      for (const row of rows) {
+        const count = row.referringDomains
+        const previous = byType.get(row.type)
+        byType.set(
+          row.type,
+          count === null || previous === null ? null : (previous ?? 0) + count,
+        )
+        if (count !== null) total += count
+      }
+      const rawItems = r.result[0]?.items
+      const missing =
+        !Array.isArray(rawItems) ||
+        Math.min(n, rawItems.length) !== rows.length ||
+        rows.some((r) => r.referringDomains === null)
+      const distribution = [...byType]
+        .map(([type, referringDomains]) => ({
           type,
-          referringDomains: rd,
-          share: totalRd ? Math.round((rd / totalRd) * 1000) / 1000 : 0,
+          referringDomains,
+          share:
+            !missing && total > 0 && referringDomains !== null
+              ? Math.round((referringDomains / total) * 1000) / 1000
+              : null,
         }))
-        .sort((a, b) => b.referringDomains - a.referringDomains)
-      return report(
+        .sort((a, b) => (b.referringDomains ?? -1) - (a.referringDomains ?? -1))
+      const result = report(
         'links.anchors',
         { target: domain, ...meta(r.cost), distribution, anchors: rows },
         [
           ESTIMATE,
           ...sampleReasons(r.result, n),
+          ...(missing || !total
+            ? [
+                'Shares withheld because anchor evidence or referring-domain counts are missing, invalid or sum to zero.',
+              ]
+            : []),
           'Shares use the sum of referring domains per returned anchor. The same domain can appear under more than one anchor.',
           'Anchor classification is a keyword heuristic. Add brandTerms for brand names that differ from the domain.',
         ],
       )
+      if (!rows.length) result.coverage.status = 'unavailable'
+      return result
     },
   }),
   define({

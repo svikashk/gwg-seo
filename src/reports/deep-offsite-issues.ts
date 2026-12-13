@@ -81,12 +81,12 @@ export const issues: IssueEntry[] = [
   {
     code: 'share-of-voice-down',
     meaning:
-      'A topic group share-of-voice score fell by 10 or more points week over week.',
+      'A topic visibility score fell by at least 10 points across adjacent weeks with matching samples.',
     whyItMatters:
-      'A drop across rank and AI components together is a stronger signal than either alone.',
+      'The change identifies a topic to investigate. Each score can use rankings alone, AI answers alone or both.',
     verify:
       'Check which component dropped and whether the same keywords and prompts were measured both weeks.',
     falsePositives:
-      'Different keyword or prompt sets between weeks, or a single noisy AI run.',
+      'Overlapping reporting windows, different daily conditions or a small sample of variable answers.',
   },
 ]

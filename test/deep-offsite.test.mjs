@@ -672,7 +672,7 @@ test('reporting.share-of-voice combines rank and AI snapshots weekly', async () 
     'snapshot-1765500000001-bbbb0002',
     rank('2026-12-01T09:00:00.000Z', [
       { keyword: 'budget template', position: 21 },
-      { keyword: 'budget app', position: null },
+      { keyword: 'budget app', position: 31 },
     ]),
   )
   await store.write('keywords-budget', {

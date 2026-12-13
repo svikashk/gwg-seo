@@ -5,7 +5,13 @@ import {
   googleErrorStatus,
   type SearchFilter,
 } from '../google.js'
-import { type Finding, GwgError, type Report, report } from '../model.js'
+import {
+  type Finding,
+  GwgError,
+  type Report,
+  report,
+  webUrl,
+} from '../model.js'
 import { LocalStore } from '../store.js'
 import { assistant } from './ai-sources.js'
 import { pathOnly, sourceOnly } from './conversions.js'
@@ -585,7 +591,16 @@ async function computeOverview(input: OverviewInput, ctx: RunContext) {
 
 /* ---------------------------- narrative ---------------------------- */
 
-function narrate(data: Awaited<ReturnType<typeof computeOverview>>['data']) {
+function narrate(
+  data: Awaited<ReturnType<typeof computeOverview>>['data'],
+  searchType: OverviewInput['searchType'] = 'web',
+) {
+  const surface = {
+    web: 'Google Search',
+    image: 'Google Image Search',
+    video: 'the Videos tab in Google Search',
+    news: 'the News tab in Google Search',
+  }[searchType]
   const { current, previous, change: c } = data.totals
   if (!c || current.clicks === null || current.impressions === null)
     return [
@@ -596,7 +611,7 @@ function narrate(data: Awaited<ReturnType<typeof computeOverview>>['data']) {
     n > 0 ? up : n < 0 ? down : 'held steady'
   const paragraphs: string[] = []
   paragraphs.push(
-    `From ${data.window.startDate} to ${data.window.endDate}, ${data.site} received ${num(current.clicks)} clicks from ${num(current.impressions)} impressions in Google Search. ` +
+    `From ${data.window.startDate} to ${data.window.endDate}, ${data.site} received ${num(current.clicks)} clicks from ${num(current.impressions)} impressions in ${surface}. ` +
       `Clicks ${dir(c.clicks, 'rose', 'fell')}${c.clicks ? ` by ${num(Math.abs(c.clicks))}` : ''}${c.clicksPct !== null && c.clicks ? ` (${Math.abs(c.clicksPct)}%)` : ''} compared with the previous ${data.window.days} days, ` +
       `and impressions ${dir(c.impressions, 'rose', 'fell')}${c.impressions ? ` by ${num(Math.abs(c.impressions))}` : ''}.`,
   )
@@ -1476,7 +1491,7 @@ const definitions = [
         dimensions: ['query', 'page'],
         filters: [filter],
       })
-      const rows = [...group(f.rows, (r) => r.query)]
+      const groups = [...group(f.rows, (r) => r.query)]
         .map(([query, list]) => ({
           query,
           ...totals(list),
@@ -1495,13 +1510,25 @@ const definitions = [
             })),
         }))
         .sort((a, b) => b.impressions - a.impressions || cmp(a.query, b.query))
-        .slice(0, input.limit ?? 100)
+      const rows = groups.slice(0, input.limit ?? 100)
+      const hidden = groups.length - rows.length
       return done(
         'search.query-pages',
-        { site: input.site, window: windowMeta(w), filter, rows },
+        {
+          site: input.site,
+          window: windowMeta(w),
+          filter,
+          rows,
+          matchedQueries: groups.length,
+          hiddenQueries: hidden,
+        },
         evidence(
           [f],
-          [],
+          hidden
+            ? [
+                `The display limit hid ${hidden} of ${groups.length} returned query groups. Raise limit to review more.`,
+              ]
+            : [],
           [
             'Search Console regex uses RE2 syntax; a pattern valid here can still be rejected by Google.',
           ],
@@ -1524,6 +1551,7 @@ const definitions = [
       limit,
     }),
     run: async (input, ctx) => {
+      webUrl(input.page)
       const w = resolveWindow(input, ctx)
       const [pageRows, siteRows] = await Promise.all([
         optionalRows(ctx, {
@@ -1574,7 +1602,7 @@ const definitions = [
           site: input.site,
           page: input.page,
           window: windowMeta(w),
-          totals: totals(pageRows.rows),
+          totals: eventTotals(pageRows.rows),
           wins: wins.slice(0, max),
           strikingDistance: striking.slice(0, max),
           ctrGaps: gaps.slice(0, max),
@@ -2342,13 +2370,16 @@ const definitions = [
         window: w,
         dimensions: ['query'],
       })
-      const places = (input.places ?? []).map((p) => ({
-        name: p,
-        re: new RegExp(
-          `\\b${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
-          'i',
-        ),
-      }))
+      const places = (input.places ?? [])
+        .map((p) => p.normalize().trim())
+        .filter(Boolean)
+        .map((p) => ({
+          name: p,
+          re: new RegExp(
+            `(?<![\\p{L}\\p{M}\\p{N}])${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{M}\\p{N}])`,
+            'iu',
+          ),
+        }))
       const matched: {
         query: string
         modifiers: string[]
@@ -2363,11 +2394,11 @@ const definitions = [
           ([n]) => n,
         )
         const place =
-          places.find((p) => p.re.test(q))?.name ??
-          /\bnear\s+([a-z][a-z .'-]{2,40})$/i
+          places.find((p) => p.re.test(q.normalize()))?.name ??
+          /\bnear\s+(?!me\b|open\b)([a-z][a-z .'-]{2,40})$/i
             .exec(q)?.[1]
             ?.trim()
-            .replace(/^me$/i, '')
+            .replace(/\s+open (now|today)$/i, '')
         if (place) modifiers.push('place')
         if (!modifiers.length) continue
         matched.push({
@@ -2949,6 +2980,24 @@ const definitions = [
       const pool = matchedRows(pp.rows, pc.rows, 'page')
       const ready = dc.complete && cur.endDate <= latest
       const comparable = ready && dp.complete
+      function dailyAverage(series: typeof dc, range: typeof cur) {
+        const expectedDays = daysBetween(range.startDate, range.endDate)
+        const observedDays = series.rows.length
+        const complete =
+          series.complete &&
+          range.endDate <= latest &&
+          observedDays === expectedDays
+        const sum = totals(series.rows)
+        return {
+          observedDays,
+          expectedDays,
+          complete,
+          clicks: complete ? round(sum.clicks / expectedDays, 2) : null,
+          impressions: complete
+            ? round(sum.impressions / expectedDays, 2)
+            : null,
+        }
+      }
       const pages = comparable
         ? compare(pool.before, pool.after, (r) => r.page)
         : []
@@ -2961,6 +3010,11 @@ const definitions = [
           site: input.site,
           month: cur.startDate.slice(0, 7),
           windows: { month: cur, previousMonth: prev, yearAgo: yoy },
+          dailyAverages: {
+            month: dailyAverage(dc, cur),
+            previousMonth: dailyAverage(dp, prev),
+            yearAgo: dailyAverage(dy, yoy),
+          },
           totals: {
             ...t,
             vsPreviousMonth: comparable ? eventChange(dp.rows, dc.rows) : null,
@@ -3008,11 +3062,12 @@ const definitions = [
     schema: z.strictObject({ ...base }),
     run: async (input, ctx) => {
       const o = await computeOverview({ ...input, top: 5 }, ctx)
-      const paragraphs = narrate(o.data)
+      const paragraphs = narrate(o.data, input.searchType)
       return done(
         'reporting.summary',
         {
           site: input.site,
+          searchType: input.searchType ?? 'web',
           window: o.data.window,
           previousWindow: o.data.previousWindow,
           totals: o.data.totals,

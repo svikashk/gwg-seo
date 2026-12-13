@@ -17,7 +17,7 @@ const fields = `
   contactsRead contactsAnalyzed evidence totals conversionGoal commercial today next
   summary triggerCheck nextCheck nextStep interpretation criteria requests attempted
   discovered remaining bytes total count clicks impressions ctr position wordCount
-  months conversion highestPositiveContribution notes
+  months conversion highestPositiveContribution notes dailyAverages matchedQueries hiddenQueries
   protocol authorized port registeredAt ageDays httpStatus asOf formFactor
   robotsStatus userAgent sitemapUrls sitemapUrlsLinked linksComplete sitemapComplete
   crawlId nodes edges pagesCrawled parsed verified inspected usable keyVerified urlCount
@@ -170,6 +170,24 @@ export function briefReport(report: Report) {
       const value = selection[field]
       if (value !== undefined)
         append(brief.evidence, { ref: `/data/selection/${field}`, value }, 200)
+    }
+  }
+  if (report.id === 'reporting.share-of-voice' && Array.isArray(data.groups)) {
+    // Keep the last two points with their sample counts and comparability.
+    // Long series remain omitted as complete rows in the brief.
+    for (const [i, g] of data.groups.slice(0, 2).entries()) {
+      if (!g || !Array.isArray(g.points) || g.points.length <= 2) continue
+      append(
+        brief.evidence,
+        { ref: `/data/groups/${i}/group`, value: g.group },
+        250,
+      )
+      for (let j = g.points.length - 2; j < g.points.length; j++)
+        append(
+          brief.evidence,
+          { ref: `/data/groups/${i}/points/${j}`, value: g.points[j] },
+          850,
+        )
     }
   }
   for (const key of fields) {

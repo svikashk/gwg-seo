@@ -19,13 +19,26 @@ import { define, resolveWindow, site, window } from './shared.js'
 /** Headings and paragraph-like blocks from fetched HTML, bounded. */
 async function pageText(fetcher: AiFetcher, url: string) {
   const { response } = await fetcher.get(url)
+  if (response.status !== 200)
+    throw new GwgError(
+      `HTTP_${response.status}`,
+      'Expected a complete HTTP 200 response.',
+    )
+  if (response.redirects.length)
+    throw new GwgError(
+      'REDIRECTED',
+      'The requested page redirected to another URL.',
+    )
   if (!isHtml(response))
     throw new GwgError('NOT_HTML', 'Response was not served as HTML.')
+  if (!response.body.trim())
+    throw new GwgError('NO_TEXT', 'No HTML to inspect.')
   const p = parsePage(response)
   const out: PageText & { faqSchema: boolean } = {
-    headings: p.headings
-      .filter((h) => h.level === 2 || h.level === 3)
-      .map((h) => h.text),
+    headings: Array.from(p.document.querySelectorAll('h2,h3'))
+      .slice(0, 300)
+      .map((el) => text((el as { textContent?: string }).textContent, 200))
+      .filter(Boolean),
     paragraphs: Array.from(
       p.document.querySelectorAll('p,li,dt,dd,summary,blockquote'),
     )
@@ -34,6 +47,8 @@ async function pageText(fetcher: AiFetcher, url: string) {
       .filter(Boolean),
     faqSchema: p.jsonLd.some((n) => n.types.includes('FAQPage')),
   }
+  if (!out.headings.length && !out.paragraphs.length)
+    throw new GwgError('NO_TEXT', 'No readable headings or answer blocks.')
   return out
 }
 
@@ -43,7 +58,7 @@ export const reports = [
     category: 'search',
     requires: ['google-search-console'],
     description:
-      'An FAQ brief per page from the question-shaped, long and agent-like queries it already appears for in Search Console: de-duplicated questions with impressions, a suggested FAQ wording for each, and (optionally) whether the page already answers them in a subheading or paragraph.',
+      'An FAQ brief per page from the question-shaped, long and agent-like queries it already appears for in Search Console: de-duplicated questions with impressions, a suggested FAQ wording for each, and (optionally) whether key words match a subheading or paragraph in the fetched HTML.',
     schema: z.strictObject({
       site,
       ...window,
@@ -93,7 +108,7 @@ export const reports = [
         .boolean()
         .optional()
         .describe(
-          'Fetch each briefed page and check whether its H2/H3s or paragraphs already answer each question',
+          'Fetch each briefed page and check whether its H2/H3s or paragraphs match the key words of each question',
         ),
     }),
     run: async (input, ctx) => {
@@ -123,8 +138,8 @@ export const reports = [
       )
       const out = [
         ...reasons,
-        'Questions come from queries that are question-shaped (start with a question word or end in "?"), 7+ words long, or classified as AI-agent by the same heuristic as the agent query report. Search Console hides rare queries, so long questions are under-counted.',
-        'Suggested wording is template based; no model is called. Edit it to match how your readers ask.',
+        'Questions come from queries that are question-shaped (3+ words and start with a question word or end in "?"), 7+ words long, or classified as AI-agent by the same heuristic as the agent query report. Search Console hides rare queries, so long questions are under-counted.',
+        'Templates suggest wording without calling a model. Edit it to match how your readers ask.',
       ]
       const findings: Finding[] = []
       const fetchFailures: { page: string; code: string }[] = []
@@ -162,7 +177,7 @@ export const reports = [
             finding(
               'faq-unanswered',
               p.page,
-              `${unanswered.length} questions with ${high}+ impressions are not answered in a subheading or paragraph: ${unanswered
+              `${unanswered.length} questions with ${high}+ impressions had no key word match in a checked subheading or text block: ${unanswered
                 .slice(0, 5)
                 .map((q) => `"${q.question}" (${q.impressions})`)
                 .join(', ')}.`,
@@ -172,18 +187,20 @@ export const reports = [
         pages.push({
           ...p,
           check,
-          unanswered: questions.filter((q) => q.answered === false).length,
+          unanswered: check.checked
+            ? questions.filter((q) => q.answered === false).length
+            : null,
           questions,
         })
       }
       if (input.checkPages) {
         out.push(
           FETCHED_HTML_ONLY,
-          'An answer counts as present when one H2/H3 or one paragraph, list item or FAQ toggle contains the question’s key words (all of them for one or two key words, three quarters otherwise). Synonyms are not matched, so check misses by eye.',
+          'A match requires one H2/H3 or text block with all key words for one or two terms, otherwise at least three quarters. Checks sample up to 300 headings of 200 characters and 3000 text blocks of 1000 characters. Verify matches and misses manually. Wording alone cannot establish answer quality.',
         )
         if (fetchFailures.length)
           out.push(
-            `${fetchFailures.length} page(s) could not be fetched; their questions are left unchecked (answered: null).`,
+            `${fetchFailures.length} page(s) lacked a usable direct HTML response. Inspect fetchFailures and retry after resolving the issue. Answer checks and unanswered counts are unknown for these pages.`,
           )
       } else
         out.push(

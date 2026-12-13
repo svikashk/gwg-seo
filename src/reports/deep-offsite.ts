@@ -9,14 +9,19 @@ import {
 } from '../model.js'
 import { isRedirectCitation } from '../providers/llm.js'
 import type { LocalStore } from '../store.js'
-import { citationEvidence } from './ai-evidence.js'
+import {
+  citationEvidence,
+  countableAnswer,
+  onDomain as matchesDomain,
+  sourceDomain,
+} from './ai-evidence.js'
 import { hostOf } from './ai-html.js'
 import { type Answer, llmReports, type Research } from './ai-llm.js'
 import { researchFields, validDomain } from './ai-research.js'
 import { assistant } from './ai-sources.js'
 import { pathOnly } from './conversions.js'
 import { linkReports } from './deep-offsite-links.js'
-import { cmp, fetchRows, group } from './search-lib.js'
+import { cmp, fetchRows } from './search-lib.js'
 import {
   addDays,
   day,
@@ -53,7 +58,14 @@ async function savedReports<T>(
   const out: { snapshot: string; report: Report<T> }[] = []
   for (const name of names) {
     const r = await store.read<Report<T>>(name)
-    if (r && ids.includes(r.id) && r.data && typeof r.data === 'object')
+    if (
+      r &&
+      ids.includes(r.id) &&
+      r.data &&
+      typeof r.data === 'object' &&
+      typeof r.generatedAt === 'string' &&
+      Number.isFinite(Date.parse(r.generatedAt))
+    )
       out.push({ snapshot: name, report: r })
     else if (explicit?.length)
       throw new GwgError(
@@ -578,7 +590,7 @@ const citations = define({
             excludedRows++
             continue
           }
-          const key = urlKey('https://' + host + path)
+          const key = urlKey(`https://${host}${path}`)
           const total = (sessionsByPath.get(key) ?? 0) + value
           if (!Number.isSafeInteger(total))
             throw new GwgError(
@@ -720,7 +732,24 @@ const citations = define({
 })
 
 type Group = { name: string; keywords: string[]; prompts: string[] }
-type RankPoint = { keyword: string; position: number | null }
+type RankPoint = {
+  keyword: string
+  position: number | null
+  observed?: boolean
+  impressions?: number
+  organicResults?: number
+}
+function phrase(text: string) {
+  return (
+    ' ' +
+    text
+      .normalize()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
+      .trim() +
+    ' '
+  )
+}
 
 /** Visibility of one position: 1.0 at #1, linear to 0.05 at #20, 0 beyond. */
 export function positionVisibility(position: number | null) {
@@ -751,6 +780,15 @@ const shareOfVoice = define({
       .min(1)
       .max(20),
     weeks: z.number().int().min(1).max(52).optional().describe('Default 12'),
+    domain: z
+      .string()
+      .trim()
+      .min(1)
+      .max(255)
+      .optional()
+      .describe(
+        'Limit snapshots to one domain without contacting Search Console',
+      ),
     site: site.optional().describe('Add weekly Search Console clicks'),
   }),
   run: async (input, ctx) => {
@@ -763,7 +801,11 @@ const shareOfVoice = define({
         const saved = await store.read<{ keywords?: string[] }>(
           `keywords-${g.list}`,
         )
-        if (!saved || !Array.isArray(saved.keywords))
+        if (
+          !saved ||
+          !Array.isArray(saved.keywords) ||
+          saved.keywords.some((k) => typeof k !== 'string')
+        )
           throw new GwgError(
             'KEYWORDS_MISSING',
             `No saved keyword list named ${g.list}.`,
@@ -780,73 +822,230 @@ const shareOfVoice = define({
         prompts: g.prompts ?? [],
       })
     }
+    const phrases = new Map(
+      groups.map((g) => [
+        g,
+        g.keywords.map(phrase).filter((t) => t.length > 2),
+      ]),
+    )
+    const matches = (g: Group, q: string) =>
+      phrases.get(g)?.some((k) => q.includes(k))
     const weeks = input.weeks ?? 12
-    const today = isoDay(ctx.now ?? new Date())
-    const firstWeek = weekOf(`${addDays(today, -(weeks - 1) * 7)}T00:00:00Z`)
-    const inRange = (w: string) => w >= firstWeek
-
-    const rankRuns = await savedReports<{
-      rows?: RankPoint[]
-      keywords?: RankPoint[]
-    }>(store, ['search.rank-tracking', 'keywords.live-rank'])
-    const rankByWeek = new Map<string, Map<string, number | null>>()
-    for (const r of rankRuns) {
-      const w = weekOf(r.report.generatedAt)
-      if (!inRange(w)) continue
-      const points = r.report.data.rows ?? r.report.data.keywords ?? []
-      const m = rankByWeek.get(w) ?? new Map<string, number | null>()
-      for (const p of points)
-        if (p && typeof p.keyword === 'string')
-          m.set(p.keyword.toLowerCase(), p.position ?? null)
+    const now = ctx.now ?? new Date()
+    const today = isoDay(now)
+    const firstWeek = weekOf(addDays(today, -(weeks - 1) * 7))
+    const inRange = (stamp: string) =>
+      Number.isFinite(Date.parse(stamp)) &&
+      Date.parse(stamp) <= now.getTime() &&
+      weekOf(stamp) >= firstWeek
+    if (
+      new Set(groups.map((g) => g.name.trim().toLowerCase())).size !==
+        groups.length ||
+      groups.some(
+        (g) =>
+          !g.name.trim() ||
+          (!g.keywords.length && !g.prompts.some((p) => p.trim())),
+      )
+    )
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Use distinct topic names and at least one keyword or prompt in each group.',
+      )
+    const notes = [
+      'Snapshot weeks begin on Monday UTC. Positions use the latest observation per keyword in each week. Scores are descriptive visibility indices, not percentages of a market or observed traffic.',
+      'Only adjacent weeks with matching rank and answer samples can raise a drop finding. Date windows for saved averages may overlap. Review them before assigning a cause.',
+      'Clicks are sums of returned matching query rows. A missing match is unknown. Groups can overlap. A citation is provider attribution, separate from verification or referrals.',
+    ]
+    if ((await store.ids('snapshot-')).length > SCAN_LIMIT)
+      reasons.push('Only the latest 300 local snapshots were scanned.')
+    const ranks = (
+      await savedReports<{
+        rows?: RankPoint[]
+        keywords?: RankPoint[]
+        site?: string
+        domain?: string
+        searchType?: string
+        window?: { days?: number }
+        location_code?: number
+        language_code?: string
+        depth?: number
+      }>(store, ['search.rank-tracking', 'keywords.live-rank'])
+    ).filter((r) => inRange(r.report.generatedAt))
+    const runs = (await savedReports<Research>(store, AI_RUN_IDS)).filter(
+      (r) =>
+        inRange(r.report.generatedAt) &&
+        !r.report.data.capture &&
+        Array.isArray(r.report.data.answers),
+    )
+    const host = (s?: string) =>
+      typeof s === 'string' && s ? hostOf(s.replace(/^sc-domain:/, '')) : ''
+    const domains = new Set(
+      [
+        ...ranks.map((r) => host(r.report.data.site ?? r.report.data.domain)),
+        ...runs.map((r) => host(r.report.data.brand?.domain)),
+      ].filter(Boolean),
+    )
+    const requested = input.domain ? validDomain(input.domain) : undefined
+    const propertyHost = input.site
+      ? validDomain(input.site.replace(/^sc-domain:/, ''))
+      : undefined
+    if (requested && propertyHost && requested !== propertyHost)
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Use the same domain for snapshots and the Search Console property.',
+      )
+    if (!requested && !propertyHost && domains.size > 1)
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Snapshots cover multiple domains. Set domain to one host, or site for the matching Search Console property.',
+      )
+    const domain = requested ?? propertyHost ?? [...domains][0] ?? null
+    let ignored = 0,
+      missingRanks = 0,
+      excluded = 0
+    type Rank = { position: number | null; source: string }
+    const rankByWeek = new Map<string, Map<string, Rank>>()
+    for (const { report: r } of ranks) {
+      const d = r.data
+      if (
+        !domain ||
+        host(d.site ?? d.domain) !== domain ||
+        (input.site && d.site && d.site !== input.site)
+      ) {
+        ignored++
+        continue
+      }
+      const points = d.rows ?? d.keywords
+      if (!Array.isArray(points)) continue
+      const w = weekOf(r.generatedAt)
+      const m = rankByWeek.get(w) ?? new Map<string, Rank>()
+      const source = JSON.stringify([
+        r.id,
+        d.site,
+        d.searchType,
+        d.window?.days,
+        d.location_code,
+        d.language_code,
+        d.depth,
+      ])
+      for (const p of points) {
+        if (!p || typeof p.keyword !== 'string') continue
+        const k = p.keyword.toLowerCase().trim()
+        // A shallow SERP with no match cannot establish absence from the top 20.
+        const absent =
+          r.id === 'keywords.live-rank' &&
+          p.position === null &&
+          (p.organicResults ?? 0) >= 20
+        if (
+          p.observed === false ||
+          p.impressions === 0 ||
+          p.organicResults === 0 ||
+          (!absent &&
+            (typeof p.position !== 'number' ||
+              !Number.isFinite(p.position) ||
+              p.position < 1))
+        ) {
+          missingRanks++
+          m.delete(k)
+          continue
+        }
+        m.set(k, { position: p.position, source })
+      }
       rankByWeek.set(w, m)
     }
-    const aiRuns = (await savedReports<Research>(store, AI_RUN_IDS)).filter(
-      (r) => !r.report.data.capture && Array.isArray(r.report.data.answers),
-    )
     const aiByWeek = new Map<string, Answer[]>()
-    for (const r of aiRuns) {
-      const w = weekOf(r.report.generatedAt)
-      if (inRange(w))
-        aiByWeek.set(w, [
-          ...(aiByWeek.get(w) ?? []),
-          ...r.report.data.answers.filter((a) => !a.incomplete),
-        ])
-    }
-    const promptInGroup = (prompt: string, g: Group) => {
-      const p = prompt.toLowerCase()
-      return (
-        g.prompts.some((x) => x.toLowerCase() === p) ||
-        g.keywords.some((k) => p.includes(k))
-      )
-    }
-    const clicksByWeek = new Map<string, Map<string, number>>()
-    if (input.site) {
-      const w = resolveWindow(
-        { startDate: firstWeek, endDate: addDays(today, -3) },
-        ctx,
-      )
-      const f = await fetchRows(ctx, {
-        site: input.site,
-        window: w,
-        dimensions: ['query', 'date'],
-        maxRows: 25000,
-      })
-      reasons.push(...f.reasons)
-      for (const g of groups) {
-        const rows = f.rows.filter((r) => {
-          const q = (r.query ?? '').toLowerCase()
-          return g.keywords.some((k) => q === k || q.includes(k))
-        })
-        for (const [wk, list] of group(rows, (r) =>
-          r.date ? weekOf(`${r.date}T00:00:00Z`) : undefined,
-        )) {
-          const m = clicksByWeek.get(wk) ?? new Map<string, number>()
-          m.set(
-            g.name,
-            list.reduce((x, r) => x + r.clicks, 0),
-          )
-          clicksByWeek.set(wk, m)
+    const failedWeeks = new Set<string>()
+    let brandName: string | undefined
+    for (const { report: r } of runs) {
+      const d = r.data
+      if (!domain || host(d.brand?.domain) !== domain) {
+        ignored++
+        continue
+      }
+      const label = d.brand?.name?.trim().toLowerCase()
+      if (brandName && label !== brandName)
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Saved answers for this domain use multiple brand names. Use a store with one brand definition for comparable runs.',
+        )
+      brandName = label
+      const w = weekOf(r.generatedAt)
+      const answers = aiByWeek.get(w) ?? []
+      for (const a of d.answers) {
+        if (
+          !a ||
+          !countableAnswer(a) ||
+          typeof a.prompt !== 'string' ||
+          typeof a.brand?.mentioned !== 'boolean' ||
+          !['model-only', 'search'].includes(a.mode ?? '')
+        ) {
+          excluded++
+          failedWeeks.add(w)
+          continue
         }
+        answers.push(a)
+      }
+      if (d.failures?.length || d.skippedCalls) failedWeeks.add(w)
+      excluded += (d.failures?.length ?? 0) + (d.skippedCalls ?? 0)
+      aiByWeek.set(w, answers)
+    }
+    if (ignored)
+      notes.push(
+        String(ignored) +
+          ' snapshots outside the requested scope or without a linked domain were excluded.',
+      )
+    if (missingRanks)
+      reasons.push(
+        String(missingRanks) +
+          ' rank observations were unknown, including missing query rows or insufficient depth.',
+      )
+    if (excluded)
+      reasons.push(
+        String(excluded) +
+          ' incomplete, failed or unobserved answer samples were excluded.',
+      )
+    const clicksByWeek = new Map<string, Map<string, number>>()
+    const endDate = addDays(today, -3)
+    if (input.site && firstWeek > endDate)
+      reasons.push(
+        'The selected week is inside the Search Console reporting delay.',
+      )
+    else if (input.site) {
+      try {
+        const f = await fetchRows(ctx, {
+          site: input.site,
+          window: resolveWindow({ startDate: firstWeek, endDate }, ctx),
+          dimensions: ['query', 'date'],
+          maxRows: 10000,
+        })
+        reasons.push(...f.gaps)
+        notes.push(...f.notes)
+        for (const row of f.rows) {
+          if (
+            !row.date ||
+            !row.query ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(row.date) ||
+            !Number.isFinite(Date.parse(row.date)) ||
+            row.date < firstWeek ||
+            row.date > endDate ||
+            isoDay(new Date(row.date)) !== row.date
+          )
+            continue
+          const q = phrase(row.query)
+          const week = weekOf(row.date)
+          for (const g of groups) {
+            if (!matches(g, q)) continue
+            const map = clicksByWeek.get(week) ?? new Map<string, number>()
+            map.set(g.name, (map.get(g.name) ?? 0) + row.clicks)
+            clicksByWeek.set(week, map)
+          }
+        }
+      } catch (err) {
+        reasons.push(
+          'Search Console clicks unavailable (' +
+            failure(err).code +
+            '). Check access and quota. Saved evidence was retained.',
+        )
       }
     }
     const allWeeks = [
@@ -856,95 +1055,153 @@ const shareOfVoice = define({
         ...clicksByWeek.keys(),
       ]),
     ].sort()
+    const findings: Finding[] = []
     const series = groups.map((g) => {
-      const points = allWeeks.map((week) => {
+      let previousSignature = ''
+      const points = allWeeks.map((week, i) => {
         const ranks = rankByWeek.get(week)
-        const tracked = ranks ? g.keywords.filter((k) => ranks.has(k)) : []
+        const tracked = g.keywords.filter((k) => ranks?.has(k))
         const rankScore = tracked.length
           ? round(
               tracked.reduce(
-                (x, k) => x + positionVisibility(ranks?.get(k) ?? null),
+                (s, k) =>
+                  s + positionVisibility(ranks?.get(k)?.position ?? null),
                 0,
               ) / tracked.length,
               4,
             )
           : null
-        const answers = (aiByWeek.get(week) ?? []).filter((a) =>
-          promptInGroup(a.prompt, g),
-        )
+        const answers = (aiByWeek.get(week) ?? []).filter((a) => {
+          const q = phrase(a.prompt)
+          return (
+            g.prompts.some(
+              (p) => p.trim().toLowerCase() === a.prompt.trim().toLowerCase(),
+            ) || matches(g, q)
+          )
+        })
         const mentionRate = answers.length
-          ? answers.filter((a) => a.brand?.mentioned).length / answers.length
+          ? answers.filter((a) => a.brand.mentioned).length / answers.length
           : null
-        const typed = answers.filter((a) => a.evidence && a.mode === 'search')
-        const citationRate = typed.length
-          ? typed.filter((a) => a.brand?.cited).length / typed.length
-          : null
+        const typed = answers.filter(
+          (a) =>
+            Array.isArray(a.evidence?.citedSources) &&
+            a.evidence.citedSources.every((s) => typeof s?.url === 'string') &&
+            citationEvidence(a),
+        )
+        const citationRate =
+          typed.length && typed.length === answers.length
+            ? typed.filter((a) =>
+                a.evidence?.citedSources.some((s) =>
+                  matchesDomain(sourceDomain(s), domain ?? ''),
+                ),
+              ).length / typed.length
+            : null
         const aiScore =
-          mentionRate === null || citationRate === null
-            ? null
-            : round((mentionRate + citationRate) / 2, 4)
+          mentionRate !== null && citationRate !== null
+            ? round((mentionRate + citationRate) / 2, 4)
+            : null
         const parts = [rankScore, aiScore].filter(
           (x): x is number => x !== null,
         )
+        const signature = JSON.stringify([
+          tracked.map((k) => [k, ranks?.get(k)?.source]),
+          aiScore !== null,
+          answers
+            .map((a) => JSON.stringify([sampleKey(a), a.model, a.mode]))
+            .sort(),
+        ])
+        const comparableToPrevious =
+          !!i &&
+          !!parts.length &&
+          !failedWeeks.has(week) &&
+          !failedWeeks.has(addDays(week, -7)) &&
+          addDays(week, -7) === allWeeks[i - 1] &&
+          signature === previousSignature
+        previousSignature = signature
         return {
           week,
           score: parts.length
-            ? round((parts.reduce((x, y) => x + y, 0) / parts.length) * 100, 1)
+            ? round((parts.reduce((s, v) => s + v, 0) * 100) / parts.length, 1)
             : null,
           rankScore,
           trackedKeywords: tracked.length,
           aiScore,
           aiAnswers: answers.length,
+          citationSamples: typed.length,
           mentionRate: mentionRate === null ? null : round(mentionRate, 3),
           citationRate: citationRate === null ? null : round(citationRate, 3),
-          searchClicks: input.site
-            ? (clicksByWeek.get(week)?.get(g.name) ?? 0)
-            : null,
+          searchClicks: clicksByWeek.get(week)?.get(g.name) ?? null,
+          comparableToPrevious,
         }
       })
-      return { group: g.name, keywords: g.keywords.length, points }
-    })
-    const findings: Finding[] = []
-    for (const s of series) {
-      const scored = s.points.filter((p) => p.score !== null)
-      const last = scored[scored.length - 1]
-      const prev = scored[scored.length - 2]
-      if (last && prev && (prev.score ?? 0) - (last.score ?? 0) >= 10)
+      const last = points.at(-1),
+        prev = points.at(-2)
+      if (
+        domain &&
+        last?.comparableToPrevious &&
+        last.score !== null &&
+        prev?.score != null &&
+        prev.score - last.score >= 10
+      ) {
         findings.push({
           code: 'share-of-voice-down',
           severity: 'review',
-          url: input.site ?? s.group,
-          observation: `"${s.group}" share of voice fell from ${prev.score} (week of ${prev.week}) to ${last.score} (week of ${last.week}).`,
+          url: `https://${domain}/`,
+          observation:
+            '"' +
+            g.name +
+            '" visibility fell from ' +
+            prev.score +
+            ' (week of ' +
+            prev.week +
+            ') to ' +
+            last.score +
+            ' (week of ' +
+            last.week +
+            ') across ' +
+            last.trackedKeywords +
+            ' keywords and ' +
+            last.aiAnswers +
+            ' answers per week.',
           verify:
-            'Check whether the drop comes from the rank or AI component, and whether the same keywords and prompts were measured both weeks.',
+            'Compare the rank and AI components separately. Check sampling variation and overlapping date ranges before changing the page.',
         })
-    }
+      }
+      if (points.some((p) => p.aiAnswers && p.citationRate === null))
+        reasons.push(
+          'Citation coverage is incomplete for ' +
+            g.name +
+            '. The AI component is withheld for affected weeks.',
+        )
+      return { group: g.name, keywords: g.keywords.length, points }
+    })
     const sources = {
-      rank: rankByWeek.size > 0,
-      ai: aiByWeek.size > 0,
-      searchConsole: !!input.site,
+      rank: series.some((s) => s.points.some((p) => p.rankScore !== null)),
+      ai: series.some((s) => s.points.some((p) => p.aiAnswers > 0)),
+      searchConsole: clicksByWeek.size > 0,
     }
     const missing = Object.entries(sources)
       .filter(([, v]) => !v)
       .map(([k]) => k)
     if (missing.length)
       reasons.push(
-        `Missing sources: ${missing.join(', ')}. Save rank results (search.rank-tracking with save, or keywords.live-rank with --save) and run ai.prompt-changes to fill them.`,
+        'Missing sources: ' +
+          missing.join(', ') +
+          '. Check saved observations, the domain and the topic terms. Search Console clicks require site.',
       )
-    reasons.push(
-      'Weeks with no saved snapshot have no score; gaps are not zero visibility. Components are only comparable week to week when the same keywords and prompts were measured.',
-    )
     const result = report(
       'reporting.share-of-voice',
       {
+        domain,
         formula: {
           score:
-            '100 x mean of the available components (rankScore, aiScore) for the group and week',
+            '100 x mean of the available rankScore and aiScore components. Check comparableToPrevious before comparing.',
           rankScore:
-            'mean over tracked keywords of visibility(position), where visibility = (21 - position) / 20 for positions 1-20 and 0 otherwise (not ranking counts as 0)',
+            'Mean of (21 - position) / 20 for positions 1 to 20 and zero below the top 20. Unknown positions are excluded.',
           aiScore:
-            '(brand mention rate + brand citation rate) / 2 over AI answers whose prompt belongs to the group (listed prompt, or contains a group keyword)',
-          searchClicks: 'reported alongside, not part of the score',
+            'Mean of mention and citation rates. Requires attributed citation evidence on every included answer. Prompts match exactly or contain a keyword phrase.',
+          searchClicks:
+            'Matching returned queries only. Clicks are separate from the visibility score.',
         },
         sources,
         weeks: allWeeks,
@@ -952,8 +1209,10 @@ const shareOfVoice = define({
       },
       reasons,
       findings,
+      notes,
     )
-    if (!allWeeks.length) result.coverage.status = 'unavailable'
+    if (!Object.values(sources).some(Boolean))
+      result.coverage.status = 'unavailable'
     return result
   },
 })

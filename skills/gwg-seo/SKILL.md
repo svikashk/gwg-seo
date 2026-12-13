@@ -157,6 +157,16 @@ is not proof of a fix if acquisition coverage changed. Use `--format html` with
 `--output <new-file>` for a standalone report the user can share.
 
 
+## Check a reported change
+
+Use the same domain, search surface and sample before explaining any movement.
+For reporting.share-of-voice, use domain for local history. Supplying site adds
+a Search Console read. Check comparableToPrevious, trackedKeywords, aiAnswers
+and citationSamples. Show the two components separately. Missing scores,
+missing clicks and missing citations cannot establish a decline.
+For reporting.month-review, show complete dailyAverages beside calendar totals.
+Ask which conversion defines success before weighting an action list.
+
 ## Keep a review small
 
 Filter local discovery with `gwg-seo reports list --query "GA4 analytics.conversions" --view brief`

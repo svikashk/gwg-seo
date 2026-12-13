@@ -8,6 +8,7 @@ Requires Node.js 22.19 or newer. Website reports need no account or API key.
 
 For command examples and output formats, see the [CLI guide](https://www.getwickedgrowth.com/seo/cli/).
 To check a site in your browser, open the [SEO tools directory](https://www.getwickedgrowth.com/seo/tools/).
+For weekly visibility checks and calendar comparisons, see [how to compare the same samples](docs/reporting-evidence.md).
 For a monthly review, compare two Search Console Pages exports in the
 [monthly SEO report generator](https://www.getwickedgrowth.com/seo/tools/monthly-seo-report/).
 
