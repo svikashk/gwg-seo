@@ -105,6 +105,14 @@ the 13 selected codes, such as missing date signals, appear separately in
 `unscoredFindings`. I did not classify those as true or false positives.
 A report marked partial still has acquisition or interpretation limits.
 
+## T2. Did the fix stay deployed?
+
+Run `node scripts/benchmark/fix-loop.mjs` after building the source. The [checkpoint exercise](outcomes.md#what-if-similar-pages-gained-more) includes five declining pages, two shared comparison pages, deployment checks, missing evidence, repeat runs and a regression. The scheduled job runs against fixtures at simulated dates. These results cannot establish real traffic lift.
+
+## T3. Can someone review an AI scorecard?
+
+Run `node scripts/benchmark/answer-review.mjs` for 120 planned attempts with four provider formats and scripted decisions. See the [independent worksheet procedure](answer-review.md) for the separate human review and evidence limits.
+
 ## T4. Does a bot have access?
 
 Twenty local HTTP configurations stand in for domains. Each uses its own

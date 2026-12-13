@@ -122,9 +122,16 @@ Fix first, then verify (saved project needed):
    their evidence, exact change, expected range and `why`; do not invent money.
 3. Use `gwg-seo issue ticket <id> --project <name>` for Markdown. With an accepted issue and explicit source path, preview `gwg-seo issue edit`. Never supply the approval digest until the user has reviewed and approved the exact local change. Use `snapshots gate` for new errors and check the scope independently.
 4. After the user ships, `issues.update` with `action: "ship"` and the date.
+   Ask whether the user identified unchanged pages before looking at results.
+   For a confirmed selection, supply 1 to 10 exact same-origin `controlUrls`
+   outside the affected paths. Omit queries and fragments. Never select
+   controls retroactively or substitute a new group on a repeat run.
    Dismiss only with the user's reason.
 5. `issues.outcomes` later: report only checkpoints it returns, quote the
    verdict, the year-over-year note and caveats, and flag `fix-not-deployed`.
+   Explain pooled comparison growth and `search.control.differencePts` separately
+   from the seasonal comparison. Report withheld controls with the reason.
+   Preview an authorized retry with `recheckControls: true` and `record: false`.
    For GA4, ask which completed action matters. Verify the exact saved property, event, single origin and distinct path scope. Ask permission for the reads. Preview with `record: false` and `outcomeGoal` set to those values. Only enable future reads using `project checkpoints` or a saved profile after explicit approval. Show the organic before and after counts independently of search clicks. Keep missing pages unknown and avoid adding overlapping checks.
 6. `reporting.progress` for the weekly summary. `gwg-seo schedule` prints a
    job; install it only when the user asks (`--install`).

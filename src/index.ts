@@ -77,6 +77,7 @@ export type {
   BingRelatedKeyword,
 } from './reports/bing-analysis.js'
 export { summarizeBingKeywords } from './reports/bing-analysis.js'
+export { comparePageGroups } from './reports/control-math.js'
 export { conversionEvents } from './reports/conversions.js'
 export type { CrmPipelineInput, CrmRecord } from './reports/crm-analysis.js'
 export {
@@ -109,6 +110,7 @@ export {
   sameUrl,
   topicOverlap,
 } from './reports/migration-analysis.js'
+export type { ControlComparison } from './reports/outcome-controls.js'
 export { postWebhook } from './reports/outcomes.js'
 export type {
   Calibration,

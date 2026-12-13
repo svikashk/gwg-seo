@@ -5,7 +5,12 @@
  */
 import { createHash } from 'node:crypto'
 import { type Finding, GwgError, type Report } from '../model.js'
+import { NOISE_GUARD } from './control-math.js'
 import type { ConversionCheck, OutcomeGoal } from './conversion-checkpoints.js'
+
+export { NOISE_GUARD, verdict } from './control-math.js'
+
+import type { ControlComparison } from './outcome-controls.js'
 
 /* ------------------------------ types ------------------------------ */
 
@@ -109,6 +114,7 @@ export type Checkpoint = {
     changePct: number | null
     verdict: Verdict
     yearOverYear: YearOverYear
+    control?: ControlComparison
     caveats: string[]
   }
   searchNote?: string
@@ -142,6 +148,9 @@ export type Issue = {
   status: IssueStatus
   reason?: string
   shippedAt?: string
+  shippedUrls?: string[]
+  controlUrls?: string[]
+  controlSite?: string
   shipNote?: string
   commitUrl?: string
   stillObserved?: boolean
@@ -152,6 +161,9 @@ export type Issue = {
   checkpoints: Checkpoint[]
   previousShipments?: {
     shippedAt: string
+    shippedUrls?: string[]
+    controlUrls?: string[]
+    controlSite?: string
     shipNote?: string
     commitUrl?: string
     checkpoints: Checkpoint[]
@@ -566,6 +578,8 @@ export type UpdateAction =
   | {
       action: 'ship'
       date: string
+      controlUrls?: string[]
+      controlSite?: string
       note?: string
       commitUrl?: string
     }
@@ -583,6 +597,38 @@ export function applyUpdate(issue: Issue, u: UpdateAction, at: string) {
     move(next, 'open', at, u.reason)
   } else {
     if (
+      next.shippedAt &&
+      u.date < next.shippedAt &&
+      (u.controlUrls ||
+        next.controlUrls ||
+        next.previousShipments?.some((s) => s.controlUrls))
+    )
+      throw new GwgError(
+        'INVALID_INPUT',
+        'A controlled shipment cannot be replaced by an earlier shipment. Keep the original dates.',
+      )
+    if (next.shippedAt === u.date) {
+      if (
+        u.controlUrls &&
+        JSON.stringify(next.controlUrls) !== JSON.stringify(u.controlUrls)
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Comparison pages are fixed on the shipment date. Keep the original set for this shipment.',
+        )
+      if (next.controlUrls) {
+        if (
+          (u.note !== undefined && next.shipNote !== u.note) ||
+          (u.commitUrl !== undefined && next.commitUrl !== u.commitUrl)
+        )
+          throw new GwgError(
+            'INVALID_INPUT',
+            'A controlled shipment already exists on this date. Keep its original note, commit and comparison pages.',
+          )
+        return next
+      }
+    }
+    if (
       next.shippedAt === u.date &&
       next.shipNote === u.note &&
       next.commitUrl === u.commitUrl &&
@@ -594,12 +640,18 @@ export function applyUpdate(issue: Issue, u: UpdateAction, at: string) {
         ...(next.previousShipments ?? []),
         {
           shippedAt: next.shippedAt,
+          shippedUrls: next.shippedUrls ?? next.urls,
+          controlUrls: next.controlUrls,
+          controlSite: next.controlSite,
           shipNote: next.shipNote,
           commitUrl: next.commitUrl,
           checkpoints: next.checkpoints,
         },
       ]
     next.shippedAt = u.date
+    next.shippedUrls = [...next.urls]
+    next.controlUrls = u.controlUrls
+    next.controlSite = u.controlSite
     next.shipNote = u.note
     next.commitUrl = u.commitUrl
     next.stillObserved = false
@@ -680,12 +732,15 @@ export function pastOutcomes(issues: Issue[]) {
           c.search.verdict !== 'not enough data',
       )
       .sort((a, b) => b.day - a.day)[0]?.search
+    if (i.controlUrls && last?.control?.status !== 'available') continue
     if (last)
       out.push({
         family: i.family,
-        verdict: last.yearOverYear.available
-          ? (last.yearOverYear.adjustedVerdict ?? last.verdict)
-          : last.verdict,
+        verdict: last.control
+          ? last.control.verdict
+          : last.yearOverYear.available
+            ? (last.yearOverYear.adjustedVerdict ?? last.verdict)
+            : last.verdict,
       })
   }
   return out
@@ -842,53 +897,10 @@ export function dueCheckpoints(shippedAt: string, today: string) {
   return CHECKPOINTS.filter((n) => addDays(shippedAt, n) <= latest)
 }
 
-export const NOISE_GUARD = {
-  minImpressions: 100,
-  minClicks: 20,
-  thresholdPct: 15,
-}
 export const NOISE_RULE =
   'Verdict rule: both windows must reach minImpressions. Use clicks when either reaches minClicks, otherwise impressions. A zero baseline cannot yield a percentage. A change of at least +thresholdPct% is "improved", at most -thresholdPct% is "worse", anything between is "no clear change". Defaults: 100 impressions, 20 clicks, 15%.'
 
 type T = { clicks: number; impressions: number }
-export function verdict(
-  before: T,
-  after: T,
-  guard: {
-    minImpressions: number
-    minClicks: number
-    thresholdPct: number
-  } = NOISE_GUARD,
-) {
-  if (
-    Math.min(before.impressions, after.impressions) < guard.minImpressions ||
-    [before.clicks, after.clicks, before.impressions, after.impressions].some(
-      (v) => !Number.isFinite(v) || v < 0,
-    )
-  )
-    return {
-      metric: 'impressions' as const,
-      changePct: null,
-      verdict: 'not enough data' as Verdict,
-    }
-  const metric: 'clicks' | 'impressions' =
-    Math.max(before.clicks, after.clicks) >= guard.minClicks
-      ? 'clicks'
-      : 'impressions'
-  const b = before[metric],
-    a = after[metric]
-  if (b === 0)
-    return { metric, changePct: null, verdict: 'not enough data' as Verdict }
-  const changePct = round(((a - b) / b) * 100, 1)
-  const v: Verdict =
-    changePct >= guard.thresholdPct
-      ? 'improved'
-      : changePct <= -guard.thresholdPct
-        ? 'worse'
-        : 'no clear change'
-  return { metric, changePct, verdict: v }
-}
-
 /** Equal before and after windows around a ship date, excluding the day. */
 export function outcomeWindows(shippedAt: string, days: number) {
   return {

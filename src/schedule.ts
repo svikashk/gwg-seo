@@ -274,6 +274,11 @@ export async function runScheduledJob(
         }
         alerts?: { id: string; type: string; code: string }[]
         activity?: { shipped: number; verified: number; regressed: number }
+        controlSummary?: {
+          available: number
+          unavailable: number
+          unmeasured?: number
+        }
         issues?: { newCheckpoints?: { retry?: boolean }[] }[]
       }
       const sources = d.sources?.flatMap((s) =>
@@ -319,6 +324,22 @@ export async function runScheduledJob(
           information.push(
             `Ledger activity included ${shipped} shipped, ${verified} verified and ${regressed} regressed.`,
           )
+      }
+      if (
+        status !== 'unavailable' &&
+        d.controlSummary &&
+        (id === 'issues.outcomes' || id === 'reporting.progress')
+      ) {
+        const { available, unavailable, unmeasured = 0 } = d.controlSummary
+        if (
+          [available, unavailable, unmeasured].every(
+            (n) => Number.isSafeInteger(n) && n >= 0,
+          )
+        ) {
+          information.push(
+            `Page comparisons: ${available} available, ${unavailable} withheld, ${unmeasured} without search measurements.`,
+          )
+        }
       }
       const messages: string[] = []
       if (d.webhook && !d.webhook.delivered)

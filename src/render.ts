@@ -21,6 +21,58 @@ function mainTable(r: Report): {
 } {
   const d = fields(r)
   if (
+    r.id === 'issues.outcomes' &&
+    record(d.controlSummary) &&
+    rows(d.issues)
+  ) {
+    const items: Row[] = []
+    for (const issue of d.issues) {
+      const current = rows(issue.newCheckpoints)
+      const points = current ? issue.newCheckpoints : issue.checkpoints
+      if (!rows(points)) continue
+      for (const cp of points) {
+        const search = record(cp.search) ? cp.search : {}
+        const control = record(search.control) ? search.control : {}
+        const metric =
+          search.metric === 'clicks' || search.metric === 'impressions'
+            ? search.metric
+            : ''
+        const value = (m: unknown) => (record(m) && metric ? m[metric] : null)
+        items.push({
+          id: issue.id,
+          day: cp.day,
+          metric,
+          changePct: search.changePct,
+          controlChangePct: control.changePct,
+          differencePts: control.differencePts,
+          controlVerdict: control.verdict,
+          shippedAt: issue.shippedAt,
+          computedAt: cp.computedAt,
+          checkpoint: current ? 'new' : 'stored',
+          pending: Boolean(cp.retry),
+          deployment: record(cp.deployment) ? cp.deployment.status : null,
+          before: value(search.beforeTotals),
+          after: value(search.afterTotals),
+          verdict: search.verdict,
+          yoyAdjustedPts: record(search.yearOverYear)
+            ? search.yearOverYear.adjustedChangePts
+            : null,
+          controlStatus: control.status,
+          controlBefore: value(control.beforeTotals),
+          controlAfter: value(control.afterTotals),
+          controlNote: control.note,
+          controlUrls: control.urls,
+          controlComputedAt: control.computedAt,
+          searchNote: cp.searchNote,
+          caveats: search.caveats,
+          conversion: cp.conversion,
+        })
+      }
+    }
+    if (items.length)
+      return { key: 'Search checkpoints and comparison pages', items }
+  }
+  if (
     r.id === 'ai.visibility-score' &&
     record(d.review) &&
     Array.isArray(d.review.rows)

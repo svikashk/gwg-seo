@@ -115,11 +115,48 @@ Both windows need at least 100 impressions by default. If either has at least 20
 
 The seasonal comparison uses the same weekdays 364 days earlier. It subtracts last year's percentage change from this year's. Older windows can fall outside Search Console retention. Read the availability note before interpreting a comparison. A simultaneous Google update, pricing campaign or tracking change can explain part of the result. Traffic gains alone never verify deployment.
 
-Calibration uses at most one eligible checkpoint per currently verified issue. It takes the latest deployed, measured checkpoint with sufficient data and no listed update conflict. It uses the adjusted verdict where available. For a family with N outcomes, the multiplier is 1 plus half the difference between improvements and declines divided by N plus 3, bounded between 0.75 and 1.25. One improvement gives 1.125. Four nested windows on one issue still contribute one observation.
+### What if similar pages gained more?
+
+For a release you have confirmed, choose comparison pages before reading the results. Look for pages with comparable traffic, similar trends and the same buyer intent. Exclude pages that use the edited navigation or template. The register cannot see changes that nobody recorded. Omit the option when you cannot justify an unchanged group.
+
+Use an issue ID from `issues.list`, the actual release date and URLs from the project's Search Console property. The command writes to the local issue ledger. Here the affected page was /plans/team. The URLs and date are fictional.
+
+```sh
+gwg-seo reports run issues.update --project example --params '{"id":"<issue-id>","action":"ship","date":"2026-11-05","controlUrls":["https://www.example.com/guides/compare","https://www.example.com/guides/costs"]}'
+gwg-seo reports run issues.outcomes --project example --params '{"record":false,"outcomeGoal":null}'
+```
+
+Supply one to ten distinct absolute URLs on the project origin without credentials, query strings or fragments. Use the exact address including its final slash. Matching ignores trailing slashes and equivalent encodings only for overlap checks. The ledger keeps the selection with that shipment. Repeating the same dated entry cannot add or swap pages. A later shipment archives the original group and results. Choose the next group separately.
+
+I used a fictional 28-day example to check the calculation. Each row had 2,000 impressions per period. I excluded release day and used October 8 to November 4 and November 6 to December 3.
+
+| Page | Earlier clicks | Later clicks | Change |
+| --- | ---: | ---: | ---: |
+| Team plan | 100 | 120 | +20% |
+| Comparison guide | 120 | 174 | +45% |
+| Cost guide | 80 | 106 | +32.5% |
+| Both guides | 200 | 280 | +40% |
+
+The plan gained 20 clicks. The two guides rose 40% together. I subtracted 40 from 20 and got **−20 percentage points**. This describes how the plan performed against the guides. I would look for differences in the queries that grew before proposing another change.
+
+Read `search.changePct` and `search.verdict` for the affected pages. Read `search.control.changePct` for pooled comparison growth and `search.control.differencePts` for the difference. The comparison uses the same metric, dates and thresholds as the affected pages. At the default threshold, +15 points or higher means improved, −15 or lower means worse and anything between means no clear change. Pool the counts before dividing. A simple mean of the two growth rates gives the wrong answer. The seasonal comparison remains separate.
+
+Use `comparePageGroups(before, after, controlBefore, controlAfter)` in Node for already matched groups. Each argument contains clicks and impressions. This low-level function returns `changePct` for the affected pages and `controlChangePct` for the comparison group. Verify complete rows, equal windows and group independence before calling it. The monthly browser exercise uses the same calculation.
+
+| If the comparison is unavailable | Next check |
+| --- | --- |
+| A page is missing or repeated, or the export hit a cap | Check the property and exact addresses. An explicit zero can be measured. Missing rows stay unknown. |
+| The baseline is zero or too small | Wait for the next checkpoint and inspect the counts. Never choose a new group to improve the result. |
+| Someone recorded a change to a comparison page | Check the deployment history. The ledger checks both windows and release day, including archived shipments and late entries. A recorded conflict invalidates that comparison for learning. |
+| The raw result survived but the control rows were incomplete | Inspect `search.control.retry`. For a retryable result preview with `record:false` and `recheckControls:true`. Look at `controlUpdates`. The saved thresholds, original target totals and first observation time stay fixed. If the affected totals differ on the new read the comparison stays unknown. |
+
+I replayed five declining pages with two unchanged comparison pages using `node scripts/benchmark/fix-loop.mjs` after building the checkout. It used a temporary store, an in-memory site and simulated Search Console reads. Across four weekly job dates I verified 20 checkpoints. Skipping a comparison row withheld five differences. Repeating each run added no duplicates. When one missing heading returned, the ledger raised an alert and removed that issue from learning. Shared controls and nested periods mean these measurements overlap. The replay tested the workflow and establishes no real search lift.
+
+Calibration uses at most one eligible checkpoint per currently verified issue. It takes the latest deployed, measured checkpoint with sufficient data and no listed update conflict. For a shipment with a comparison group it uses only the available control verdict. It excludes the issue if that comparison is unavailable. For other shipments it prefers the year-over-year verdict and falls back to the raw verdict. For a family with N outcomes, the multiplier is 1 plus half the difference between improvements and declines divided by N plus 3, bounded between 0.75 and 1.25. One improvement gives 1.125. Four nested windows on one issue still contribute one observation.
 
 **Copy this prompt**
 
-> Use @getwickedgrowth/seo to preview issues.outcomes with record false. Show each due day, coverage, deployment observation, affected URLs, before and after dates, metric, raw change, seasonal comparison and caveats. Separate missing evidence from a failed fix. Save the measurements for the authorized project, run reporting.progress and show whether the recommendation from issues.next changed. Avoid claiming causality.
+> Use @getwickedgrowth/seo to preview issues.outcomes with record false. Show each due day, coverage, deployment observation, affected URLs, before and after dates, metric, raw change, seasonal comparison and caveats. Explain the control pages, their coverage and any percentage-point difference. Ask before retrying missing controls. Separate missing evidence from a failed fix. Save the measurements for the authorized project, run reporting.progress and show whether the recommendation from issues.next changed. Avoid claiming causality.
 
 ## 05 / Review the schedule and notifications
 

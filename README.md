@@ -146,7 +146,10 @@ page values and severity, and a multiplier learned from your own past outcomes
 (bounded to 0.75 to 1.25). Use [the interactive daily review](docs/commercial-priority.md)
 to compare this base ranking with one confirmed GA4 event or one organic
 CRM measure. Missing evidence leaves the affected positions unchanged. `issues.outcomes` reports a checkpoint only once
-its after-window is complete in Search Console. The scheduled weekly job runs
+its after-window is complete in Search Console. At shipment, optionally record
+[unchanged comparison pages](docs/outcomes.md#what-if-similar-pages-gained-more)
+with `controlUrls`. Review the difference in percentage points alongside the raw
+movement and the seasonal comparison. The scheduled weekly job runs
 `issues.sync`, `issues.outcomes` and `reporting.progress`; the daily job runs
 URL Inspection on exact conversion and high-value pages. A different Google
 canonical across two dated passing inspections creates a [separate review](docs/scheduled-evidence.md).
@@ -335,9 +338,9 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `crm.organic-pipeline` | hubspot, salesforce, google-search-console | Compare CRM source and landing page cohorts from HubSpot, Salesforce or an offline export. Filter to organic search, define qualification and ICP, and review pipeline alongside optional Search Console ranking losses. |
 | `issues.list` | snapshots | List issues in a project ledger, optionally filtered by status, with their evidence, change and history. |
 | `issues.next` | snapshots | What to work on today for the most organic growth: the top issue and two alternates, each with evidence, affected URLs, the exact change, an expected click range, confidence, effort and a why that cites the data and past outcomes. Optionally prioritize comparable pages using a saved organic GA4 event or CRM cohort. |
-| `issues.outcomes` | snapshots, google-search-console, web | For shipped fixes at 7, 28, 56 and 90 days: confirms the fix is live by re-running the check that raised it, and compares equal Search Console windows before and after with a noise guard and a year-over-year adjustment. Optionally compare the confirmed GA4 event for organic landings. |
+| `issues.outcomes` | snapshots, google-search-console, web | For shipped fixes at 7, 28, 56 and 90 days: confirms the fix is live by re-running the check that raised it, and compares equal Search Console windows before and after with a noise guard and a year-over-year adjustment. Optionally compare unchanged control pages and the selected organic GA4 event. |
 | `issues.sync` | web, snapshots | Run the web audit (plus the search action list and conversion page index checks when Search Console is configured) and keep a local issue ledger: new findings open, repeated ones update, only explicitly rechecked findings close, and fixed ones that come back are flagged as regressions. |
-| `issues.update` | snapshots | Accept, dismiss (with a reason), reopen or mark an issue shipped (with date, note and optional commit URL). Dismissed issues stay dismissed across syncs. |
+| `issues.update` | snapshots | Accept, dismiss (with a reason), reopen or mark an issue shipped (with date, note, optional commit URL and unchanged comparison pages). Dismissed issues stay dismissed across syncs. |
 | `project.baseline` | snapshots, google-search-console, web | Capture a dated baseline for a saved project: Search Console totals and conversion page clicks when a property is configured, otherwise the scored web audit. Later progress reports compare against it. |
 | `project.profile` | snapshots | View or set what a saved project is for: goals, ideal customers, what it sells, competitors, conversion and high-value pages with your own values, brand terms, known update dates and an optional alert webhook. Stored locally. |
 | `reporting.action-list` | google-search-console | One ranked action list combining quick wins, CTR gaps, decaying pages, and cannibalization, with optional conversion weighting from supplied organic session counts, evidence and a verification step. Optional audience filter uses query wording alone. |

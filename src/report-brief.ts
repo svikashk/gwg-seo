@@ -12,7 +12,7 @@ const fields = `
   provider searchType dimensions eventName countScope rowCountKnown returnedRows
   totalRows observed remembered summaryOnly truncated thresholded sampled groupedOther
   basis currency attribution qualifiedStage confidence sample limits
-  status score points allowed actionable counts evidenceCoverage previousCoverage
+  status score points allowed actionable counts evidenceCoverage previousCoverage controlSummary
   oldCount newCount samples samplingStats providers models trafficScope
   contactsRead contactsAnalyzed evidence totals conversionGoal commercial today next
   summary triggerCheck nextCheck nextStep interpretation criteria requests attempted
@@ -170,6 +170,39 @@ export function briefReport(report: Report) {
       const value = selection[field]
       if (value !== undefined)
         append(brief.evidence, { ref: `/data/selection/${field}`, value }, 200)
+    }
+  }
+  if (
+    report.id === 'issues.outcomes' &&
+    data.controlSummary &&
+    Array.isArray(data.issues)
+  ) {
+    for (const [i, issue] of data.issues.slice(0, 3).entries()) {
+      const key = issue?.newCheckpoints?.length
+        ? 'newCheckpoints'
+        : 'checkpoints'
+      const points = issue?.[key]
+      if (!Array.isArray(points) || !points.length) continue
+      const j = points.length - 1
+      const point = points[j]
+      if (!point?.search?.control) continue
+      const ref = `/data/issues/${i}/${key}/${j}`
+      append(
+        brief.evidence,
+        { ref: `/data/issues/${i}/id`, value: issue.id },
+        140,
+      )
+      append(brief.evidence, { ref: `${ref}/day`, value: point.day }, 140)
+      append(
+        brief.evidence,
+        { ref: `${ref}/search/changePct`, value: point.search.changePct },
+        180,
+      )
+      append(
+        brief.evidence,
+        { ref: `${ref}/search/control`, value: point.search.control },
+        1300,
+      )
     }
   }
   if (report.id === 'reporting.share-of-voice' && Array.isArray(data.groups)) {

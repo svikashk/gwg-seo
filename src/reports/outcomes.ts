@@ -43,6 +43,13 @@ import {
 } from './conversion-checkpoints.js'
 import { conversions, pathOnly } from './conversions.js'
 import {
+  type ControlComparison,
+  checkSavedControls,
+  compareControls,
+  controlPlan,
+  shipmentLedger,
+} from './outcome-controls.js'
+import {
   addDays,
   applyUpdate,
   type Baseline,
@@ -142,6 +149,7 @@ async function loadIssues(store: LocalStore, project: string) {
     const i = await store.read<Issue>(id)
     if (i && i.project === project) out.push(i)
   }
+  checkSavedControls(out)
   return out
 }
 const saveIssue = (store: LocalStore, i: Issue) =>
@@ -1493,15 +1501,21 @@ async function updateReport(
     date?: string
     note?: string
     commitUrl?: string
+    controlUrls?: string[]
   },
   ctx: RunContext,
 ) {
   const store = storeOf(ctx)
-  await store.project(input.project)
+  const project = await store.project(input.project)
   const key = `issue-${input.project}-${input.id}`
   const issue = await store.read<Issue>(key)
   if (!issue)
     throw new GwgError('ISSUE_MISSING', 'Issue was not found. Use issues.list.')
+  if (input.controlUrls && input.action !== 'ship')
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Set controlUrls only when recording a shipment.',
+    )
   let u: UpdateAction
   if (input.action === 'dismiss') {
     if (!input.reason)
@@ -1515,7 +1529,17 @@ async function updateReport(
         'The ship date cannot be in the future.',
       )
     if (input.commitUrl) webUrl(input.commitUrl)
-    u = { action: 'ship', date, note: input.note, commitUrl: input.commitUrl }
+    const controlUrls = input.controlUrls
+      ? controlPlan(issue, project, input.controlUrls)
+      : undefined
+    u = {
+      action: 'ship',
+      date,
+      note: input.note,
+      commitUrl: input.commitUrl,
+      controlUrls,
+      controlSite: controlUrls ? project.searchConsoleSite : undefined,
+    }
   } else u = { action: input.action, reason: input.reason }
   if (u.action === 'ship' && issue.status === 'dismissed')
     throw new GwgError(
@@ -1613,6 +1637,10 @@ async function nextReport(
   const cal = calibrate(past)
   const { scoped, scope } = rankingScope(issues, todayOf(ctx))
   const { reasons, notes } = rankingCoverage(scope)
+  if (issues.some((i) => i.controlUrls?.length))
+    notes.push(
+      'For verified fixes with declared comparison pages, calibration uses the difference in percentage points at the latest eligible checkpoint. A missing or disputed comparison excludes that issue. Other fixes use seasonal or raw changes. No causal effect is assumed.',
+    )
   const base = rankIssues(scoped, profile, cal)
   const comparison = input.commercial
     ? await prioritize(
@@ -1725,6 +1753,14 @@ function checkpointRow(issue: Issue, cp: Checkpoint, conversionOnly: boolean) {
     changePct: cp.search?.changePct ?? '',
     yoyAdjustedPts: cp.search?.yearOverYear.adjustedChangePts ?? '',
     yoyNote: cp.search?.yearOverYear.note ?? cp.searchNote ?? '',
+    controlUrls: issue.controlUrls?.join(' ') ?? '',
+    controlStatus: cp.search?.control?.status ?? '',
+    controlBefore: cp.search?.control?.beforeTotals?.[cp.search.metric] ?? '',
+    controlAfter: cp.search?.control?.afterTotals?.[cp.search.metric] ?? '',
+    controlChangePct: cp.search?.control?.changePct ?? '',
+    differencePts: cp.search?.control?.differencePts ?? '',
+    controlVerdict: cp.search?.control?.verdict ?? '',
+    controlNote: cp.search?.control?.note ?? '',
 
     conversionOnly,
     eventName: c?.eventName ?? '',
@@ -1747,6 +1783,7 @@ async function outcomesReport(
     minImpressions?: number
     minClicks?: number
     recheckMissingEvents?: boolean
+    recheckControls?: boolean
     thresholdPct?: number
     outcomeGoal?: OutcomeGoal | null
     maxPages?: number
@@ -1800,6 +1837,17 @@ async function outcomesReport(
       (!want || want.has(i.id)) &&
       ['shipped', 'verified', 'regressed'].includes(i.status),
   )
+  const controlled = shipped.some((i) => i.controlUrls?.length)
+  const ledger = shipmentLedger(all)
+  const controlUpdates: {
+    id: string
+    day: number
+    control: ControlComparison
+  }[] = []
+  if (controlled)
+    reasons.push(
+      'Comparison pages were declared unchanged at shipment. Differences subtract pooled control growth from the affected percentage change. An incomplete comparison is excluded from learning. Check for unrecorded edits before interpreting any difference.',
+    )
   const site = project.searchConsoleSite
   if (!site)
     reasons.push('No Search Console property: search impact was not measured.')
@@ -1870,9 +1918,55 @@ async function outcomesReport(
           backfills.push(cp)
       }
     }
+    // Recheck only an incomplete comparison. Preserve the original target,
+    // seasonal and deployment results, including the original observation time.
+    const revised = new Set<Checkpoint>()
+    if (input.recheckControls && issue.controlUrls && pages && site) {
+      for (const cp of issue.checkpoints) {
+        const search = cp.search
+        if (
+          !search?.control?.retry ||
+          !dueCheckpoints(shippedAt, today).includes(cp.day)
+        )
+          continue
+        try {
+          const pair = await Promise.all([
+            pages(search.before),
+            pages(search.after),
+          ])
+          search.control = compareControls(
+            issue,
+            search,
+            cp.thresholds ?? guard,
+            ledger,
+            site,
+            pair,
+            at,
+          )
+          controlUpdates.push({
+            id: issue.id,
+            day: cp.day,
+            control: search.control,
+          })
+          if (!cp.retry) {
+            revised.add(cp)
+            if (!backfills.includes(cp)) backfills.push(cp)
+          }
+        } catch (e) {
+          reasons.push(
+            `Could not recheck comparison pages for ${issue.id} at day ${cp.day} (${failure(e).code}). The original evidence remains unchanged.`,
+          )
+        }
+      }
+    }
+    for (const cp of backfills) {
+      rows.push({
+        ...checkpointRow(issue, cp, !revised.has(cp)),
+        controlRecheck: revised.has(cp),
+      })
+    }
     if (!due.length) {
       if (record && backfills.length) await saveIssue(store, issue)
-      for (const cp of backfills) rows.push(checkpointRow(issue, cp, true))
       results.push({
         id: issue.id,
         status: issue.status,
@@ -2015,6 +2109,16 @@ async function outcomesReport(
             yearOverYear: yoy,
             caveats,
           }
+          if (issue.controlUrls && site)
+            cp.search.control = compareControls(
+              issue,
+              cp.search,
+              guard,
+              ledger,
+              site,
+              [b, a],
+              at,
+            )
         } catch (e) {
           cp.searchNote = `Search Console could not be read: ${failure(e).message}`
           cp.retry = true
@@ -2050,7 +2154,6 @@ async function outcomesReport(
         mv('verified', 'deployment re-check no longer reproduces the finding')
       await saveIssue(store, issue)
     }
-    for (const cp of backfills) rows.push(checkpointRow(issue, cp, true))
     for (const cp of fresh) {
       rows.push(checkpointRow(issue, cp, false))
       if (cp.search?.verdict === 'worse')
@@ -2091,7 +2194,19 @@ async function outcomesReport(
           : null,
     })
   }
-  const searchRows = rows.filter((r) => !r.conversionOnly)
+  const searchRows = rows.filter((r) => !r.conversionOnly && !r.controlRecheck)
+  const controlRows = rows.filter((r) => r.controlUrls && !r.conversionOnly)
+  const controlSummary = controlled
+    ? {
+        available: controlRows.filter((r) => r.controlStatus === 'available')
+          .length,
+        unavailable: controlRows.filter(
+          (r) => r.controlStatus === 'unavailable',
+        ).length,
+        unmeasured: controlRows.filter((r) => !r.controlStatus).length,
+        rechecked: controlUpdates.length,
+      }
+    : undefined
   const converted =
     tracker?.updates.filter((r) => r.conversion.delta !== null).length ?? 0
   const goalSummary = tracker
@@ -2109,7 +2224,10 @@ async function outcomesReport(
   )
   const summary = shipped.length
     ? `${shipped.length} shipped issues reviewed. ${searchRows.length - retryCount} completed checkpoints, ${retryCount} pending. Search observations including pending checks showed ${searchRows.filter((r) => r.verdict === 'improved').length} improved, ${searchRows.filter((r) => r.verdict === 'worse').length} worse, ${searchRows.filter((r) => r.verdict === 'no clear change').length} no clear change, ${findings.filter((f) => f.code === 'fix-not-deployed').length} not deployed.` +
-      goalSummary
+      goalSummary +
+      (controlSummary
+        ? ` Control comparisons this run: ${controlSummary.available} available, ${controlSummary.unavailable} withheld, ${controlSummary.unmeasured} without search measurements.`
+        : '')
     : 'No shipped issues to check. Mark a fix with issues.update action ship.'
   const r = report(
     'issues.outcomes',
@@ -2120,6 +2238,7 @@ async function outcomesReport(
         guard,
         recorded: record,
         issues: results,
+        ...(controlSummary ? { controlSummary, controlUpdates } : {}),
         ...(tracker
           ? {
               conversionUpdates: tracker.updates,
@@ -2142,6 +2261,19 @@ async function outcomesReport(
         'changePct',
         'yoyAdjustedPts',
         'yoyNote',
+        ...(controlled
+          ? [
+              'controlUrls',
+              'controlStatus',
+              'controlBefore',
+              'controlAfter',
+              'controlChangePct',
+              'differencePts',
+              'controlVerdict',
+              'controlNote',
+              'controlRecheck',
+            ]
+          : []),
         ...(tracker
           ? [
               'conversionOnly',
@@ -2235,9 +2367,26 @@ async function progressReport(
         code: i.code,
         day: c.day,
         verdict: c.search?.verdict ?? null,
+        ...(c.search?.control ? { control: c.search.control } : {}),
         deployment: c.deployment.status,
       })),
   )
+  const controls = outcomes.flatMap((o) => (o.control ? [o.control] : []))
+  const available = controls.filter((c) => c.status === 'available')
+  const controlSummary = controls.length
+    ? {
+        available: available.length,
+        unavailable: controls.length - available.length,
+        improved: available.filter((c) => c.verdict === 'improved').length,
+        worse: available.filter((c) => c.verdict === 'worse').length,
+        noClearChange: available.filter((c) => c.verdict === 'no clear change')
+          .length,
+      }
+    : undefined
+  if (controlSummary?.unavailable)
+    reasons.push(
+      'Some comparison pages lack usable evidence or had a recorded change. Inspect the control note on each checkpoint.',
+    )
   const eventChecks = issues.flatMap((issue) =>
     issue.checkpoints.flatMap((cp) => {
       const c = cp.conversion
@@ -2415,6 +2564,11 @@ async function progressReport(
     !issues.length
       ? `No ledger activity is available. Run issues.sync before drawing conclusions. Baseline review found ${cmpText}.`
       : `Last ${days} days for ${input.project}: ${staleLedger ? 'The scheduled sync failed. Historical ledger activity only. ' : reasons.length ? 'Partial coverage. ' : ''}${activity.opened} opened, ${activity.shipped} shipped, ${activity.verified} verified, ${activity.regressed} regressed, ${activity.resolvedObserved} no longer reported. ${outcomes.length} outcome checkpoints reached. ${open} actionable issues; ${cmpText}.`,
+    ...(controlSummary
+      ? [
+          `Compared with declared control pages, ${controlSummary.improved} checkpoints improved, ${controlSummary.worse} lagged and ${controlSummary.noClearChange} showed no clear difference. ${controlSummary.unavailable} withheld. Shared windows and pages can overlap. These differences cannot establish cause.`,
+        ]
+      : []),
     ...(goalText ? [goalText] : []),
     ...(eventChecks.length
       ? [
@@ -2477,6 +2631,7 @@ async function progressReport(
         days,
         activity,
         outcomes,
+        ...(controlSummary ? { controlSummary } : {}),
         open,
         next: top,
         trafficScope: scope,
@@ -2665,7 +2820,7 @@ export const reports = [
     category: 'reporting',
     requires: ['snapshots'],
     description:
-      'Accept, dismiss (with a reason), reopen or mark an issue shipped (with date, note and optional commit URL). Dismissed issues stay dismissed across syncs.',
+      'Accept, dismiss (with a reason), reopen or mark an issue shipped (with date, note, optional commit URL and unchanged comparison pages). Dismissed issues stay dismissed across syncs.',
     schema: z.strictObject({
       project: projectName,
       id: z.string().regex(/^[a-f0-9]{12}$/),
@@ -2674,6 +2829,14 @@ export const reports = [
       date: calendarDay.optional().describe('Ship date, default today'),
       note: z.string().min(1).max(500).optional(),
       commitUrl: z.string().url().max(2048).optional(),
+      controlUrls: z
+        .array(z.string().trim().min(1).max(2048))
+        .min(1)
+        .max(10)
+        .optional()
+        .describe(
+          'Only on ship. Freeze 1 to 10 distinct same-origin comparison pages expected to stay unchanged. Supply exact Search Console URLs without queries or fragments.',
+        ),
     }),
     run: updateReport,
   }),
@@ -2702,7 +2865,7 @@ export const reports = [
     category: 'reporting',
     requires: ['snapshots', 'google-search-console', 'web'],
     description:
-      'For shipped fixes at 7, 28, 56 and 90 days: confirms the fix is live by re-running the check that raised it, and compares equal Search Console windows before and after with a noise guard and a year-over-year adjustment. Optionally compare the confirmed GA4 event for organic landings.',
+      'For shipped fixes at 7, 28, 56 and 90 days: confirms the fix is live by re-running the check that raised it, and compares equal Search Console windows before and after with a noise guard and a year-over-year adjustment. Optionally compare unchanged control pages and the selected organic GA4 event.',
     schema: z.strictObject({
       project: projectName,
       ids: z
@@ -2711,6 +2874,12 @@ export const reports = [
         .max(200)
         .optional(),
       outcomeGoal: outcomeGoalSchema,
+      recheckControls: z
+        .boolean()
+        .optional()
+        .describe(
+          'Retry missing or incomplete comparison rows only. Keep saved target totals and deployment observations.',
+        ),
       recheckMissingEvents: z
         .boolean()
         .optional()
