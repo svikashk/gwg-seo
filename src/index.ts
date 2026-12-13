@@ -162,6 +162,7 @@ export {
   sentences,
   syllables,
 } from './reports/page-text.js'
+export { prepareQueryReview, scoreQueryReview } from './reports/query-review.js'
 export {
   buildBrief,
   clusterBySerp,

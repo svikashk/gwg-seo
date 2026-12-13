@@ -90,9 +90,14 @@ Pick reports by question:
   `site.render-compare` (needs Playwright), `site.cwv-history` (field Core Web
   Vitals trend from the Chrome UX Report, needs GOOGLE_API_KEY).
 - AI crawlers in logs: `site.access-logs` with `verify`, `site.ai-bot-fetches`.
-- Agent traffic: run `search.agent-queries` first on sites with heavy zero-click
-  impressions; pass `"audience": "human"` to other search reports to analyze
-  the subset classified as human. This heuristic cannot identify people.
+- Use `search.agent-queries` to inspect zero-click wording patterns. The
+  optional human filter includes uncertain wording. Keep the original totals.
+  For local offline review, ask the owner to remove sensitive queries before
+  using review.sourceCsv and prepare true. Only share the blank sheet with
+  authorized reviewers. Never fill in missing labels. Collect independent
+  firstCsv and secondCsv files, omit prepare and site, and report consensus,
+  agreement, coverage, both F1 scores and excluded records. Keep query text
+  out of chat and shared reports. No label establishes who searched.
 - For `ai.citations`, compare expected and eligible samples, then check
   `summary.trendsComparable`. Count annotations and successful URL checks
   separately. A missing GA4 row leaves the session count unknown.

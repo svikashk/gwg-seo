@@ -48,3 +48,54 @@ I checked wordingOnly alongside the diagnostic score. The default wording-only f
 - Check audienceFilter.byRead for the specific window and dimensions. Do not add overlapping reads. Regrouping by date or page requires query text and omits anonymous searches. When those inputs are incomplete, grouped totals are withheld.
 - Compare earlier saved snapshots only with matching audience rules, search surface and thresholds. Rebuild a baseline if a snapshot predates the wording-only filter.
 - In a branded split, the native classification and a brand-term fallback use different units. Check totalsBasis. A clipped query-pair fallback cannot support a change estimate.
+
+## How did two reviewers score the same searches?
+
+I tested the scoring rules with a fictional kiln shop. A customer might search for `site:kiln.example glazes` to find a specific guide. The operator scored three points, enough for the agent-like group. Two fictional reviewers called it human-like. That disagreement between the model and the reviewers mattered because excluding those searches could hide demand for the guide.
+
+### Build a private review sheet
+
+Choose one property, search surface, language and date range. Record how you selected the queries and any export caps. If you want to measure agreement across the whole export, draw the sample before inspecting the classifier output. Preserve that sample for both reviews. A top-click subset answers a narrower question. Remove names, emails and other sensitive text locally before sharing anything. The sheet hides metrics and model predictions. It still contains the query itself.
+
+Save your CSV or TSV as queries.csv. Use a query or Top queries column and at most 10,000 data rows. Keep each record on one line. Each input has a two million character limit. Keep CLI JSON under 10 MB and the prepared report under 2 MB. Split large exports into smaller, disjoint batches. Aggregate the matrix counts across them before computing rates.
+
+From a project with this build installed, run the following in a new private directory containing queries.csv.
+
+```sh
+node --input-type=module <<'JS'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { prepareQueryReview } from '@getwickedgrowth/seo'
+const sheet = prepareQueryReview(readFileSync('queries.csv', 'utf8'))
+writeFileSync('blind.csv', sheet.csv, {flag:'wx', mode:0o600})
+console.log(sheet.unique, 'distinct queries from', sheet.records, 'records')
+JS
+```
+
+Give separate copies of blind.csv to two authorized reviewers. Ask each to label the phrasing before seeing the other's work. Use agent for a request that reads like a task delegated to an assistant, human for an ordinary search phrase, and uncertain when either reading fits. Leave unreviewed labels empty. Keep the text column intact, including the protective `Text: ` prefix. The tool matches exact trimmed queries, preserving case and punctuation. It folds duplicates into the first source record. Reordering the sheet has no effect. Identical answers cannot prove two people worked independently.
+
+### Score both copies
+
+Save the completed sheets as first.csv and second.csv. The CLI reads one JSON object on standard input. Keep private files off shared chat services.
+
+```sh
+node --input-type=module <<'JS' | npx --no-install gwg-seo reports run search.agent-queries --params-stdin --format json
+import { readFileSync } from 'node:fs'
+const csv = name => readFileSync(name + '.csv','utf8')
+console.log(JSON.stringify({review:{sourceCsv:csv('queries'),firstCsv:csv('first'),secondCsv:csv('second')}}))
+JS
+```
+
+The local MCP tool seo_run accepts the same params. To prepare a private sheet through the CLI or local MCP, supply review with sourceCsv and prepare set to true, then read data.csv in the full JSON output. That mode deliberately returns raw query text. Avoid saving it to shared snapshots. For scoring, use all three strings and omit prepare. Leave site, thresholds and date flags out of both offline calls. Node's scoreQueryReview(sourceCsv, firstCsv, secondCsv) returns all scored records. The report returns the first 50 by default and accepts a limit up to 500. The limit affects only displayed rows.
+
+### Read the denominators
+
+In the seven-query browser sample, one record lacked a label, one included an uncertain review and one had two conflicting decisions. These exclusions apply in that order. Four matches among five decisive pairs gave 80% agreement. Only four of seven queries contributed to the scores, so coverage was 57.1%.
+
+| Agreed wording | Predicted agent | Predicted human | Predicted uncertain |
+| --- | ---: | ---: | ---: |
+| Agent-like | 1 | 0 | 1 |
+| Human-like | 1 | 1 | 0 |
+
+The classifier missed one agreed request by abstaining. It also called the operator query agent-like. Agent precision and recall both came to one half. F1 divides twice the correct calls by twice the correct calls plus false positives and misses. Agent F1 was 50% and human F1 was 66.7%. A zero denominator yields null. No agreed labels means no usable score.
+
+Inspect the original record numbers before filtering reports. If a high-value query fell into the other group, keep it in your business analysis and check the unfiltered page trend. The score describes this sample's wording. Searcher identity, crawler fetches, citations and conversions require separate evidence.

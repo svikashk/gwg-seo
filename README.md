@@ -295,7 +295,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `google.analytics` | google-analytics | Read GA4 organic-search landing pages with sessions, engaged sessions, and key events. |
 | `google.search` | google-search-console | Read bounded Search Console rows for explicit dates and dimensions. |
 | `google.sites` | google-search-console | List Search Console properties accessible to the configured Google identity. |
-| `search.agent-queries` | google-search-console | Classify Search Console query patterns as human-like, agent-like or uncertain using wording and click signals. Review example queries and page shares. These labels cannot identify who searched. |
+| `search.agent-queries` | google-search-console | Classify Search Console query patterns as human-like, agent-like or uncertain using wording and click signals. Review page shares or score wording offline against two reviewer files. Patterns cannot identify who searched. |
 | `search.ai-referrals` | google-analytics | GA4 sessions referred by AI assistants (ChatGPT, Perplexity, Claude, Gemini, Copilot and others), by assistant and landing page, versus the previous window, reconciled with GA4's own AI Assistant channel with an optional exact conversion event measured separately. |
 | `search.appearance` | google-search-console | Clicks, impressions and CTR by search appearance (rich result types, video and other result features) for a window versus the previous one, with the top pages for the leading appearances and the appearance types that lost most of their impressions. Data from Search Console. |
 | `search.before-after` | google-search-console | Before and after a change date for a list of URLs or a page regex, using equal windows that exclude the change day. |
@@ -560,6 +560,8 @@ and caps time, requests, and pages. Without Playwright the report returns
 `RENDERER_MISSING`.
 
 ## How query wording affects a comparison
+
+For an [offline wording review](docs/reporting-evidence.md#how-did-two-reviewers-score-the-same-searches), use `search.agent-queries` with a local CSV and two independent sets of labels. This mode needs no Google account. The Node exports `prepareQueryReview` and `scoreQueryReview` power the same workflow in the browser. Scores measure agreement with the reviewers on this sample.
 
 Use `search.agent-queries` to compare wording alone with a diagnostic that includes click behavior. A search operator can appear in a query from a person or a program. Neither label identifies the searcher. For filtered comparisons, `"audience": "agent"` keeps agent-like wording and `"audience": "human"` keeps the rest, including uncertain wording. The same words stay in the same group across periods. Read [the two-day example](docs/reporting-evidence.md) before using the filter to prioritize edits.
 

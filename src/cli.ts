@@ -294,7 +294,8 @@ async function main() {
       for (const [key, value] of Object.entries({
         url: p.url,
         site:
-          id.startsWith('crm.') && params.offline
+          (id.startsWith('crm.') && params.offline) ||
+          (id === 'search.agent-queries' && params.review)
             ? undefined
             : p.searchConsoleSite,
         property: p.analyticsProperty,

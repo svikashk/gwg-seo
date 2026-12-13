@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { type Finding, report } from '../model.js'
+import { type Finding, GwgError, report } from '../model.js'
 import {
   type Audience,
   CLASSIFIER_DEFAULTS,
@@ -7,6 +7,7 @@ import {
   SIGNALS,
 } from './deep-search-classify.js'
 import { buildTopics } from './deep-search-topics.js'
+import { queryReview, queryReviewReport } from './query-review-report.js'
 import { cmp, fetchRows, finding, pct, type Row, totals } from './search-lib.js'
 import {
   define,
@@ -66,9 +67,17 @@ const agentQueries = define({
   category: 'search',
   requires: ['google-search-console'],
   description:
-    'Classify Search Console query patterns as human-like, agent-like or uncertain using wording and click signals. Review example queries and page shares. These labels cannot identify who searched.',
+    'Classify Search Console query patterns as human-like, agent-like or uncertain using wording and click signals. Review page shares or score wording offline against two reviewer files. Patterns cannot identify who searched.',
   schema: z.strictObject({
     ...base,
+    site: site
+      .optional()
+      .describe(
+        'Search Console property for live reads. Omit for offline review.',
+      ),
+    review: queryReview
+      .optional()
+      .describe('Offline wording review. No Google access. Omit live options.'),
     limit,
     minImpressions: minImpressions.describe(
       'Minimum page impressions for the agent-share page table (default 50)',
@@ -77,6 +86,24 @@ const agentQueries = define({
     humanThreshold: z.number().min(-10).max(20).optional(),
   }),
   run: async (input, ctx) => {
+    if (input.review) {
+      if (
+        Object.entries(input).some(
+          ([key, value]) =>
+            key !== 'review' && key !== 'limit' && value !== undefined,
+        )
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'For offline review supply only review and an optional display limit.',
+        )
+      return queryReviewReport(input.review, input.limit ?? 50)
+    }
+    if (!input.site)
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Supply a Search Console site for a live read or review for offline scoring.',
+      )
     const w = resolveWindow(input, ctx)
     const top = input.limit ?? 50
     const minImpr = input.minImpressions ?? 50
