@@ -12,7 +12,7 @@
  *   answer (url_citation annotations, web_search_result_location citations,
  *   grounding supports).
  * - verifiedCitations: cited URLs this tool fetched and confirmed resolve to
- *   the brand domain (and, when a page is given, to that page).
+ *   the brand domain. The optional exact page check is separate.
  */
 import { createHash } from 'node:crypto'
 import {

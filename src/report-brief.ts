@@ -12,7 +12,7 @@ const fields = `
   provider searchType dimensions eventName countScope rowCountKnown returnedRows
   totalRows observed remembered summaryOnly truncated thresholded sampled groupedOther
   basis currency attribution qualifiedStage confidence sample limits
-  status score points allowed actionable counts evidenceCoverage previousCoverage controlSummary
+  status score points allowed actionable counts pageVerification evidenceCoverage previousCoverage controlSummary
   oldCount newCount samples samplingStats providers models trafficScope
   contactsRead contactsAnalyzed exposureReview evidence totals customerFit conversionGoal learning commercial today next
   summary triggerCheck nextCheck nextStep interpretation criteria requests attempted

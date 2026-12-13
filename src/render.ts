@@ -707,6 +707,7 @@ function highlights(value: Report) {
     'summary',
     'totals',
     'trafficScope',
+    'pageVerification',
     ...(value.id.startsWith('bing.') ? ['evidenceCoverage'] : []),
   ]) {
     const v = d[key]

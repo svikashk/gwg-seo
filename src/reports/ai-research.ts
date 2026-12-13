@@ -5,6 +5,7 @@ import { failure, GwgError, type Report, report, webUrl } from '../model.js'
 import { credential } from '../providers/http.js'
 import {
   askLlm,
+  citationAddress,
   configuredProviders,
   isRedirectCitation,
   LLM_PROVIDERS,
@@ -70,7 +71,7 @@ export const EVIDENCE_TIERS = {
   citedSources:
     'Sources the provider attached to specific spans of the answer (OpenAI url_citation, Anthropic web_search_result_location, Perplexity url_citation, Gemini groundingSupports).',
   verifiedCitations:
-    'Cited URLs that this tool fetched and confirmed resolve to your domain (and to your page when one is given). Only filled with verifyCitations: true and an attributable citation set in a complete search answer.',
+    'Cited URLs that resolved to this domain with a successful HTTP response. Check matchesPage separately for the requested address. This verifies neither claim support nor traffic.',
   queryFanOut:
     'Search queries the provider reported issuing. Empty or null when the provider does not report them; never inferred.',
 }
@@ -182,7 +183,9 @@ export const researchFields = {
     .url()
     .max(4096)
     .optional()
-    .describe('Your page to look for in citations and verification'),
+    .describe(
+      'Public HTTP(S) page to compare with final citation destinations. With verifyCitations enabled, match the full address including query parameters. Omit secrets.',
+    ),
   judge: judgeField.optional(),
   googleAi: z
     .strictObject({
@@ -273,6 +276,15 @@ export type Research = {
       providerReportedCostUsd: number | null
     }
   >
+  pageVerification?: {
+    rule: 'http-address-v1'
+    expected: number
+    matched: number
+    other: number
+    unresolved: number
+    rate: number | null
+    scope: string
+  }
   verification?: {
     checked: number
     confirmed: number
@@ -326,13 +338,87 @@ export function generatePrompts(category: string, competitors: Entity[]) {
     prompts.push(`What are the best alternatives to ${c.name}?`)
   return prompts
 }
-/** Comparable URL: host without www, path without trailing slash. */
-export function pageKey(value: string) {
-  try {
-    const u = new URL(value)
-    return `${u.hostname.toLowerCase().replace(/^www\./, '')}${u.pathname.replace(/\/+$/, '') || '/'}`
-  } catch {
-    return value.trim().toLowerCase()
+export const pageKey = citationAddress
+
+// Recompute from the attached citation and its resolved address. Older
+// snapshots may have compared only host and path, or lacked final URLs.
+function reviewPage(r: Research) {
+  delete r.pageVerification
+  for (const answer of r.answers) {
+    if (answer.evidence && Array.isArray(answer.evidence.verifiedCitations)) {
+      answer.evidence.verifiedCitations = answer.evidence.verifiedCitations.map(
+        (v) => ({ ...v, matchesPage: null }),
+      )
+    }
+  }
+  if (!r.page || !r.verification || r.capture || !r.mode || r.mode === 'manual')
+    return
+  const target = pageKey(r.page)
+  const domain = r.brand.domain
+  if (!target || !onDomain(hostOf(target), domain)) return
+  const mode = r.mode
+  const searching = r.providers.filter(
+    (p) => modeFor(mode, p as LlmProvider) === 'search',
+  )
+  const expected = searching.length * r.prompts.length * (r.samples ?? 1)
+  if (!expected) return
+  let matched = 0,
+    other = 0
+  for (const answer of r.answers) {
+    const evidence = answer.evidence
+    const verified = evidence?.verifiedCitations
+    if (
+      !evidence ||
+      !Array.isArray(verified) ||
+      !searching.includes(answer.provider)
+    )
+      continue
+    if (
+      !Array.isArray(evidence.citedSources) ||
+      evidence.citedSources.some((s) => !s || !pageKey(s.url))
+    )
+      continue
+    const eligible = citationEvidence(answer)
+    const candidates = new Set(
+      evidence.citedSources
+        .filter((s) => onDomain(sourceDomain(s), domain))
+        .map((s) => s.url),
+    )
+    const resolved = new Map<string, string>()
+    const conflict = new Set<string>()
+    for (const v of verified) {
+      const final = pageKey(v.finalUrl)
+      if (
+        !eligible ||
+        !candidates.has(v.url) ||
+        !pageKey(v.url) ||
+        !final ||
+        !onDomain(hostOf(final), domain) ||
+        !Number.isInteger(v.status) ||
+        v.status < 200 ||
+        v.status >= 300 ||
+        resolved.has(v.url)
+      ) {
+        conflict.add(v.url)
+        continue
+      }
+      resolved.set(v.url, final)
+    }
+    if (!eligible || conflict.size) continue
+    for (const v of verified) v.matchesPage = resolved.get(v.url) === target
+    if (verified.some((v) => v.matchesPage)) matched++
+    else if (resolved.size === candidates.size) other++
+  }
+  const unresolved = expected - matched - other
+  r.pageVerification = {
+    rule: 'http-address-v1',
+    expected,
+    matched,
+    other,
+    unresolved,
+    rate: unresolved ? null : Math.round((matched / expected) * 10000) / 10000,
+    scope:
+      'One vote per planned search-enabled model answer. Compare final HTTP addresses including scheme, host, port, path and query. Ignore fragments. Other counts answers with measurable citation evidence and no confirmed match after all brand candidates resolved. This checks destinations only. Separate Google SERP results are excluded.',
   }
 }
 
@@ -435,6 +521,10 @@ export function planResearch(
     )
   const mode = input.mode ?? 'provider-default'
   const reasons: string[] = []
+  if (input.page && !input.verifyCitations)
+    reasons.push(
+      'A page was supplied without citation verification. The page match is unknown.',
+    )
   if ([brand, ...competitors].some((e) => !e.domain))
     reasons.push(
       'Name-only entries measure text mentions. Add domains to track which sites are cited.',
@@ -576,7 +666,6 @@ export function planResearch(
 async function verifyCitations(
   answers: Answer[],
   brand: Entity,
-  page: string | undefined,
   ctx: RunContext,
 ) {
   const candidates: string[] = []
@@ -645,7 +734,7 @@ async function verifyCitations(
           url,
           finalUrl: r.url,
           status: r.status,
-          matchesPage: page ? pageKey(r.url) === pageKey(page) : null,
+          matchesPage: null,
         })
     } catch (error) {
       failed.push({ url, reason: failure(error).code })
@@ -718,9 +807,9 @@ async function googleSurfaces(
         const known = new Set(refs.map((x) => pageKey(x.url)))
         const generatedUrls = [
           ...new Set(
-            (r.text.match(/https?:\/\/[^\s<>()"'`\]]+/g) ?? []).filter(
-              (u) => !known.has(pageKey(u)),
-            ),
+            (r.text.match(/https?:\/\/[^\s<>()"'`\]]+/g) ?? [])
+              .map((u) => pageKey(u.replace(/[.,;:!?*_]+$/, '')))
+              .filter((u) => u && !known.has(u)),
           ),
         ].slice(0, 30)
         out.push({
@@ -881,7 +970,7 @@ export async function runResearch(input: ResearchInput, ctx: RunContext) {
   }
   let verification: Research['verification'] = null
   if (input.verifyCitations) {
-    const v = await verifyCitations(answers, brand, input.page, ctx)
+    const v = await verifyCitations(answers, brand, ctx)
     if (v.failed.length)
       reasons.push(
         'Some citation destinations could not be confirmed. Inspect verification.failed before treating a URL as verified.',
@@ -965,6 +1054,7 @@ export async function runResearch(input: ResearchInput, ctx: RunContext) {
     verification,
     ...(googleAi ? { googleAi } : {}),
   }
+  reviewPage(research)
   return { research, reasons }
 }
 
@@ -1123,6 +1213,7 @@ export async function loadSnapshot(
       'Snapshot was not found or is not an AI mention research result.',
     )
   validateSampleSlots(saved.data)
+  reviewPage(saved.data)
   for (const a of saved.data.answers)
     if (!a.evidence && !saved.data.capture) {
       a.citations = []

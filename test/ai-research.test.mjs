@@ -474,8 +474,9 @@ test('DataForSEO answers are separate, with one call per surface and explicit re
           ? [
               {
                 type: 'ai_overview',
-                markdown: 'Acme leads.',
-                references: [{ url: 'https://acme.example/guide' }],
+                markdown:
+                  'Acme leads. https://acme.example/guide?id=2 and https://acme.example/guide?id=1',
+                references: [{ url: 'https://acme.example/guide?id=1' }],
               },
             ]
           : [{ type: 'organic', rank_group: 3, domain: 'acme.example' }]
@@ -490,6 +491,9 @@ test('DataForSEO answers are separate, with one call per surface and explicit re
   assert.equal(r.data.googleAi[0].present, false)
   assert.equal(r.data.googleAi[0].organicPosition, 3)
   assert.equal(r.data.googleAi[1].brand.cited, true)
+  assert.deepEqual(r.data.googleAi[1].evidence.generatedUrls, [
+    'https://acme.example/guide?id=2',
+  ])
   assert.equal(r.data.googleAi[1].brand.mentioned, true)
   assert.equal(r.data.answers.length, 2)
   assert.equal(r.data.estimatedCost.paidCalls, 4)
@@ -538,4 +542,152 @@ test('legacy generated URLs cannot become attributed citations', async (t) => {
   const score = await runReport('ai.visibility-score', { snapshot }, { store })
   assert.equal(score.data.scorecard[0].entities[0].citationRate, null)
   assert.equal(score.data.scorecard[0].entities[0].mentions, 1)
+})
+
+test('exact page evidence keeps other products and unresolved redirects out of the measured match rate', async (t) => {
+  const store = await local(t)
+  const server = createServer((req, res) => {
+    if (req.url === '/robots.txt')
+      return res.end('User-agent: *\nDisallow: /blocked\n')
+    if (req.url === '/redirect')
+      return res.writeHead(301, { Location: '/item?id=1' }).end()
+    if (req.url === '/missing') return res.writeHead(404).end()
+    return res.end('fictional item')
+  })
+  await new Promise((resolve, reject) =>
+    server.once('error', reject).listen(0, '127.0.0.1', resolve),
+  )
+  t.after(() => server.close())
+  const host = `http://127.0.0.1:${server.address().port}`
+  const page = `${host}/item?id=1#details`
+  const answers = [
+    ['/item?id=2'],
+    ['/redirect', '/item?id=1'],
+    ['/missing', '/item?id=2'],
+    ['/blocked'],
+    [],
+  ]
+  let calls = 0
+  const context = {
+    env,
+    store,
+    network: { allowPrivate: true },
+    fetch: async () =>
+      Response.json(
+        response(
+          `Acme ${host}/item?id=3`,
+          answers[calls++].map((path) => host + path),
+        ),
+      ),
+  }
+  const r = await runReport(
+    'ai.prompt-run',
+    {
+      ...input,
+      page,
+      domain: '127.0.0.1',
+      verifyCitations: true,
+      samples: answers.length,
+    },
+    context,
+  )
+  assert.equal(calls, 5)
+  const { expected, matched, other, unresolved, rate } = r.data.pageVerification
+  assert.deepEqual(
+    [expected, matched, other, unresolved, rate],
+    [5, 1, 1, 3, null],
+  )
+  const first = r.data.answers[0]
+  assert.equal(first.brand.verified, true)
+  assert.equal(first.evidence.verifiedCitations[0].matchesPage, false)
+  assert.deepEqual(first.evidence.generatedUrls, [`${host}/item?id=3`])
+  assert.deepEqual(
+    r.data.answers[1].evidence.verifiedCitations.map((c) => c.matchesPage),
+    [true, true],
+  )
+  const { briefReport, renderReport } = await import('../dist/index.js')
+  assert.deepEqual(
+    briefReport(r).evidence.find((x) => x.ref === '/data/pageVerification')
+      .value,
+    r.data.pageVerification,
+  )
+  assert.match(renderReport(r, 'markdown'), /Page verification/i)
+  const saved = structuredClone(r)
+  const read = async () => {
+    const snapshot = await store.save(saved)
+    const before = await store.read(snapshot)
+    const offline = {
+      store,
+      env: {},
+      fetch: async () => assert.fail('No model requests'),
+    }
+    const score = await runReport('ai.visibility-score', { snapshot }, offline)
+    const changes = await runReport('ai.prompt-changes', { snapshot }, offline)
+    assert.deepEqual(await store.read(snapshot), before)
+    assert.deepEqual(changes.data.pageVerification, score.data.pageVerification)
+    return changes.data
+  }
+  // Older saved results compared only paths. The fresh view must rebuild the verdict.
+  saved.data.pageVerification.matched = 99
+  saved.data.answers[0].evidence.verifiedCitations[0].matchesPage = true
+  const corrected = await read()
+  assert.equal(
+    corrected.answers[0].evidence.verifiedCitations[0].matchesPage,
+    false,
+  )
+  assert.equal(corrected.pageVerification.matched, 1)
+  saved.data.samples = 2
+  saved.data.answers = saved.data.answers.slice(0, 2)
+  saved.data.verification.checked = 3
+  saved.data.verification.failed = []
+  assert.equal((await read()).pageVerification.rate, 0.5)
+  const citation = saved.data.answers[0].evidence.verifiedCitations[0]
+  for (const patch of [
+    { status: 404 },
+    { finalUrl: 'https://offsite.example/item?id=1' },
+    { url: `${host}/not-cited` },
+    { finalUrl: '' },
+  ]) {
+    const original = structuredClone(citation)
+    Object.assign(citation, patch)
+    const check = await read()
+    assert.equal(
+      check.answers[0].evidence.verifiedCitations[0].matchesPage,
+      null,
+    )
+    assert.equal(check.pageVerification.rate, null)
+    Object.assign(citation, original)
+  }
+  saved.data.answers.pop()
+  const partial = await read()
+  assert.equal(partial.pageVerification.unresolved, 1)
+  assert.equal(partial.pageVerification.rate, null)
+})
+
+test('generated URLs keep distinct origins, query values and slash paths separate from provider citations', async () => {
+  const { pageKey } = await import('../dist/reports/ai-research.js')
+  const cited = 'https://acme.example/item?id=1'
+  const generated = [
+    'https://www.acme.example/item?id=1',
+    'https://acme.example/item/?id=1',
+    'http://acme.example/item?id=1',
+    'https://acme.example:8443/item?id=1',
+    'https://acme.example/item?id=2',
+    'https://acme.example/Item?id=1',
+  ]
+  for (const url of generated) assert.notEqual(pageKey(url), pageKey(cited))
+  assert.equal(
+    pageKey('https://ACME.example:443/item?id=1#more'),
+    pageKey(cited),
+  )
+  const data = response(
+    `Acme ${[...generated, `${cited}#details`].join(' ')}`,
+    [cited],
+  )
+  const r = await runReport('ai.prompt-run', input, {
+    env,
+    fetch: async () => Response.json(data),
+  })
+  assert.deepEqual(r.data.answers[0].evidence.generatedUrls, generated)
+  assert.equal(r.data.pageVerification, undefined)
 })

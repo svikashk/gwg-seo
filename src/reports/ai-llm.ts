@@ -470,6 +470,9 @@ const scorecard = define({
         answers: research.answers.length,
         commercial,
         evidenceCoverage,
+        ...(raw.pageVerification
+          ? { pageVerification: raw.pageVerification }
+          : {}),
         scorecard: table,
         ...(checked ? { review: checked } : {}),
         spread: shareOfVoiceSpread(

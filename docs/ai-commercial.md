@@ -26,6 +26,32 @@ Check `evidenceCoverage` before treating a ranking as useful.
 
 A generated URL shows what the model wrote. A retrieval tells you what the provider fetched. A citation links a source to the answer. A verified citation additionally reached the tracked domain during verification. Verification alone cannot tell you whether a source supported a claim or a person visited the page. Inspect `matchesPage` for a requested URL. Use `search.ai-referrals` for analytics evidence and the CRM reports for qualified pipeline.
 
+## Did the citation reach the requested page?
+
+The address matters when two products live at the same path. I tested a fictional store where one answer cited `/item?id=2` and the target was `/item?id=1`. Both pages answered successfully on the same host. The brand had a verified domain citation. The first product received no credit for that answer.
+
+Use an existing saved run first. A fresh check needs explicit approval for paid searches and destination requests. Set `domain`, a public `page` on that domain, `mode` to `search` and `verifyCitations` to true. Preview costs with `estimateOnly` first. Keep sensitive values out of the URL. The original snapshot can contain full addresses. To review an existing run offline replace the sample ID.
+
+```sh
+gwg-seo reports run ai.visibility-score --params '{"snapshot":"snapshot-1797123456789-abcd1234"}'
+```
+
+The page check uses the final address after allowed redirects. Host case and default ports normalize. Fragments stay out of the HTTP request. Scheme, host including www, nondefault port, case-sensitive path, trailing slash and query string still matter. A tracking parameter can prevent a match unless a redirect removes it. A canonical declaration alone cannot establish the same destination.
+
+I tested five simulated search answers using a local server.
+
+| Answer | What the check observed | How I counted it |
+| --- | --- | --- |
+| 1 | The other product answered successfully. | One other. |
+| 2 | A direct citation and a redirect both reached the requested page. | One matched answer. |
+| 3 | The other product loaded, but a second citation returned 404. | Unresolved. |
+| 4 | The robots policy disallowed verification. | Unresolved. |
+| 5 | Citation metadata was missing. | Unresolved. |
+
+The report returned `expected` 5, `matched` 1, `other` 1 and `unresolved` 3. The rate stayed null. When I limited the same test to the first two complete answers the rate was 0.5. Each planned search-enabled model answer counts once. Separate Google results and model-only calls stay outside this denominator. One confirmed target is enough for a positive observation. An unmatched answer needs attributable citations and resolved brand candidates. Incomplete attempts and unsupported negatives stay unknown.
+
+When reusing compatible saved evidence the report recomputes the page comparison locally from citation annotations, HTTP statuses and final addresses. It leaves the original file in place. A missing `pageVerification` means the run lacks a usable target or verification context. Check the original settings and dates. The check cannot authenticate an edited snapshot, confirm a factual claim or count a referral.
+
 ## Read the scorecard
 
 ```sh

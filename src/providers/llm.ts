@@ -178,14 +178,10 @@ const rec = (v: unknown): Record<string, unknown> =>
 
 const DOMAIN =
   /^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
-/** Comparable URL key: host without www, path without trailing slash. */
-function urlKey(url: string) {
-  try {
-    const u = new URL(url)
-    return `${u.hostname.toLowerCase().replace(/^www\./, '')}${u.pathname.replace(/\/+$/, '')}${u.search}`
-  } catch {
-    return url
-  }
+/** Compare full HTTP request addresses. The URL parser resolves default
+ * ports and normalizes host case. Fragments do not reach the server. */
+export function citationAddress(url: string) {
+  return cleanUrl(url)
 }
 
 /** Collects sources and cited spans with de-duplication and caps. */
@@ -639,13 +635,12 @@ export async function askLlm(
   const text = parsed.text.slice(0, MAX_TEXT)
   const ev = mode === 'model-only' ? new Evidence() : parsed.evidence
   const known = new Set(
-    [...ev.retrieved, ...ev.cited].map((x) => urlKey(x.url)),
+    [...ev.retrieved, ...ev.cited].map((x) => citationAddress(x.url)),
   )
   const generatedUrls: string[] = []
   for (const u of urlsIn(text)) {
     const clean = cleanUrl(u)
-    if (!clean || known.has(urlKey(clean)) || generatedUrls.includes(clean))
-      continue
+    if (!clean || known.has(clean) || generatedUrls.includes(clean)) continue
     generatedUrls.push(clean)
     if (generatedUrls.length >= MAX_SOURCES) break
   }
