@@ -195,6 +195,68 @@ function mainTable(r: Report): {
       })),
     }
   }
+  if (r.id === 'ai.visibility-score' && rows(d.scorecard)) {
+    return {
+      key: 'Text mentions and provider annotations',
+      items: d.scorecard.flatMap((group) =>
+        rows(group.entities)
+          ? group.entities.map((entity) => ({
+              provider: group.provider,
+              name: entity.name,
+              answers: entity.answers,
+              nameMentions: entity.nameMentions,
+              domainOnlyMentions: entity.domainOnlyMentions,
+              mentions: entity.mentions,
+              shareOfVoice: entity.shareOfVoice,
+              ...entity,
+              mentionRule: d.mentionRule,
+            }))
+          : [],
+      ),
+    }
+  }
+  if (r.id === 'ai.prompt-run' && rows(d.answers) && d.mentionRule) {
+    return {
+      key: 'Brand evidence per attempt',
+      items: d.answers.map((answer) => {
+        const brand = record(answer.brand) ? answer.brand : {}
+        const included =
+          !answer.incomplete &&
+          (answer.mode !== 'search' || answer.searchObserved === true)
+        return {
+          provider: answer.provider,
+          sample: answer.sample,
+          prompt: answer.prompt,
+          included,
+          mentioned: brand.mentioned,
+          matchedBy: brand.matchedBy,
+          position: brand.position,
+          model: answer.model,
+          mode: answer.mode,
+          mentionRule: d.mentionRule,
+        }
+      }),
+    }
+  }
+  if (r.id === 'ai.prompt-changes' && rows(d.rates) && d.mentionRule) {
+    return {
+      key: 'Saved answer comparisons',
+      items: d.rates.map((row) => ({
+        provider: row.provider,
+        prompt: row.prompt,
+        comparable: row.comparable,
+        samplesBefore: row.samplesBefore,
+        samplesAfter: row.samplesAfter,
+        mentionChange: record(row.mentionRate) ? row.mentionRate.delta : null,
+        citationChange: record(row.citationRate)
+          ? row.citationRate.delta
+          : null,
+        previousMentionRule: d.previousMentionRule,
+        mentionRule: d.mentionRule,
+        ...row,
+      })),
+    }
+  }
   if (r.id === 'bing.backlinks' && record(d.evidenceCoverage)) {
     const e = d.evidenceCoverage
     const pages: Row[] = rows(d.topLinkedPages) ? d.topLinkedPages : [{}]
@@ -633,6 +695,13 @@ function highlights(value: Report) {
     const v = d[key]
     if ((typeof v === 'string' && v.trim()) || typeof v === 'number')
       items.push(`${title(key)}: ${v}`)
+  }
+  if (d.mentionRule) {
+    items.push(`Mention rule · ${text(d.mentionRule)}`)
+    if (d.mentionRule !== 'legacy')
+      items.push(
+        'A name in prose and a matching domain in one answer count once. Domain-only mentions indicate visible host text. Neither type proves a provider citation or visit.',
+      )
   }
   if (value.id === 'ai.citations') {
     const check = d.targetVerification

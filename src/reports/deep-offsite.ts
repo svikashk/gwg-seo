@@ -21,6 +21,7 @@ import {
   checkedDestinations,
   pageKey,
   researchFields,
+  reviewMentions,
   validDomain,
 } from './ai-research.js'
 import { assistant } from './ai-sources.js'
@@ -1174,11 +1175,12 @@ const shareOfVoice = define({
       rankByWeek.set(w, m)
     }
     const aiByWeek = new Map<string, Answer[]>()
+    const mentionRules = new Map<Answer, string>()
     const failedWeeks = new Set<string>()
     let shortRuns = 0
     let brandName: string | undefined
     for (const { report: r } of runs) {
-      const d = r.data
+      let d = r.data
       if (!domain || host(d.brand?.domain) !== domain) {
         ignored++
         continue
@@ -1191,6 +1193,13 @@ const shareOfVoice = define({
         )
       brandName = label
       const w = weekOf(r.generatedAt)
+      try {
+        d = reviewMentions(d)
+      } catch {
+        failedWeeks.add(w)
+        excluded += d.answers.length
+        continue
+      }
       const answers = aiByWeek.get(w) ?? []
       const { conflicts } = sampleCollisions(d)
       // Legacy weekly inputs can omit the schedule. When it exists, two
@@ -1223,6 +1232,7 @@ const shareOfVoice = define({
           failedWeeks.add(w)
           continue
         }
+        mentionRules.set(a, d.mentionRule ?? 'legacy')
         answers.push(a)
       }
       if (d.failures?.length || d.skippedCalls) failedWeeks.add(w)
@@ -1323,9 +1333,13 @@ const shareOfVoice = define({
             ) || matches(g, q)
           )
         })
-        const mentionRate = answers.length
-          ? answers.filter((a) => a.brand.mentioned).length / answers.length
-          : null
+        const rules = new Set(answers.map((a) => mentionRules.get(a)))
+        const mentionRule =
+          rules.size > 1 ? 'mixed' : (rules.values().next().value ?? null)
+        const mentionRate =
+          answers.length && rules.size === 1
+            ? answers.filter((a) => a.brand.mentioned).length / answers.length
+            : null
         const typed = answers.filter(
           (a) =>
             Array.isArray(a.evidence?.citedSources) &&
@@ -1350,6 +1364,7 @@ const shareOfVoice = define({
         const signature = JSON.stringify([
           tracked.map((k) => [k, ranks?.get(k)?.source]),
           aiScore !== null,
+          mentionRule,
           answers
             .map((a) => JSON.stringify([sampleKey(a), a.model, a.mode]))
             .sort(),
@@ -1370,6 +1385,7 @@ const shareOfVoice = define({
           )
         })
         const comparableToPrevious =
+          mentionRule !== 'mixed' &&
           !incompleteRanks &&
           !overlappingRanks &&
           !!i &&
@@ -1389,6 +1405,7 @@ const shareOfVoice = define({
           aiScore,
           aiAnswers: answers.length,
           citationSamples: typed.length,
+          mentionRule,
           mentionRate: mentionRate === null ? null : round(mentionRate, 3),
           citationRate: citationRate === null ? null : round(citationRate, 3),
           searchClicks: clicksByWeek.get(week)?.get(g.name) ?? null,
@@ -1430,6 +1447,13 @@ const shareOfVoice = define({
             'Compare the rank and AI components separately. Check sampling variation and overlapping date ranges before changing the page.',
         })
       }
+      if (
+        points.some((p) => p.mentionRule === 'mixed') ||
+        new Set(points.map((p) => p.mentionRule).filter(Boolean)).size > 1
+      )
+        reasons.push(
+          'Different mention rules in saved answers. Mixed weeks have no mention rate or AI score. Changes across rules are withheld.',
+        )
       if (points.some((p) => p.incompleteRanks))
         reasons.push(
           `Rank samples for ${g.name} include failed or incomplete observations. Affected changes are withheld.`,

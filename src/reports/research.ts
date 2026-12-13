@@ -37,6 +37,7 @@ import {
   provider,
   target,
 } from './deep-offsite-links.js'
+import { brandPattern } from './entity-mentions.js'
 import { normalizeDomain, serpItems } from './keywords.js'
 import { dedupe } from './keywords-saved.js'
 import {
@@ -955,20 +956,6 @@ const profiles = define({
     )
   },
 })
-
-// JS word boundaries treat many letters as punctuation and fail on names
-// ending in symbols (C++). Check the outside of the complete literal instead.
-// Guard a dot between letters to avoid counting a domain suffix as a brand.
-function brandPattern(input: string) {
-  const name = input.normalize('NFC').replace(/\s+/gu, ' ')
-  const literal = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const word = String.raw`[\p{L}\p{M}\p{N}\p{Pc}\p{Join_Control}]`
-  const suffix = /[+#]$/.test(name) ? '(?![+#])' : ''
-  return new RegExp(
-    String.raw`(?<!${word})(?<!${word}\.)${literal}(?!${word})(?!\.${word})${suffix}`,
-    'iu',
-  )
-}
 
 const mentions = define({
   id: 'links.unlinked-mentions',

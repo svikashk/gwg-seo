@@ -32,6 +32,7 @@ import {
   planResearch,
   type Research,
   researchFields,
+  reviewMentions,
   runResearch,
   SAMPLE_NOTE,
   snapshotField,
@@ -200,6 +201,12 @@ const promptObservations = define({
       missingPairs: 0,
     }
     // Older snapshots may have counted unobserved searches as misses.
+    if (previous) previous = reviewMentions(previous)
+    const sameRule = previous?.mentionRule === research.mentionRule
+    if (previous && !sameRule)
+      reasons.push(
+        'The saved runs used different mention rules. Mention, position and competitor changes are withheld. Citation metadata is compared separately. Start a new baseline using the current rule.',
+      )
     const before = previous
       ? samplingStats(previous.answers, previous.competitors, previous.brand)
       : []
@@ -222,28 +229,33 @@ const promptObservations = define({
       const matched = (answers: Answer[]) =>
         answers.length === expected &&
         new Set(answers.map((a) => a.sample ?? 1)).size === expected
-      const comparable =
+      const samplesComparable =
         matched(old) &&
         matched(current) &&
         new Set(
           [...old, ...current].map((a) => JSON.stringify([a.mode, a.model])),
         ).size === 1
+      const comparable = samplesComparable && sameRule
       if (!comparable) {
         for (const change of [
           row.mentionRate,
-          row.citationRate,
-          row.retrievedRate,
-          row.generatedLinkRate,
-          row.verifiedRate,
+          ...(samplesComparable
+            ? []
+            : [
+                row.citationRate,
+                row.retrievedRate,
+                row.generatedLinkRate,
+                row.verifiedRate,
+              ]),
           row.meanPosition,
           ...Object.values(row.competitorMentionRate),
         ])
           change.delta = null
         row.largeObservedMove = false
       }
-      return { ...row, comparable }
+      return { ...row, comparable, samplesComparable }
     })
-    if (rates.some((r) => !r.comparable))
+    if (rates.some((r) => !r.samplesComparable))
       reasons.push(
         'Deltas and gain/loss flags were withheld for incomplete or model-mismatched pairs. Inspect sample counts and the original runs.',
       )
@@ -252,14 +264,15 @@ const promptObservations = define({
       changes.missingPairs = before.length - rates.length
       for (const row of rates) {
         const ref = { prompt: row.prompt, provider: row.provider }
-        if (!row.comparable) continue
+        if (!row.samplesComparable) continue
         const gained = (r: typeof row.mentionRate) =>
           r.before === 0 && !!r.after
         const lost = (r: typeof row.mentionRate) => !!r.before && r.after === 0
-        if (gained(row.mentionRate)) changes.brandMentionGained.push(ref)
-        if (lost(row.mentionRate)) changes.brandMentionLost.push(ref)
         if (gained(row.citationRate)) changes.brandCitationGained.push(ref)
         if (lost(row.citationRate)) changes.brandCitationLost.push(ref)
+        if (!row.comparable) continue
+        if (gained(row.mentionRate)) changes.brandMentionGained.push(ref)
+        if (lost(row.mentionRate)) changes.brandMentionLost.push(ref)
         for (const [competitor, rate] of Object.entries(
           row.competitorMentionRate,
         )) {
@@ -292,6 +305,7 @@ const promptObservations = define({
         evidenceCoverage: coverageOf(research),
         previousCoverage: previous ? coverageOf(previous) : null,
         previousSnapshot: previousId,
+        previousMentionRule: previous?.mentionRule ?? null,
         previousAt: previous ? new Date(latest).toISOString() : null,
         changedAt: input.changedAt,
         changes,
@@ -327,6 +341,10 @@ function rates(
   )
   const ms = answers.map(pick).filter((m): m is Mention => !!m)
   const mentioned = ms.filter((m) => m.mentioned)
+  const splitKnown =
+    research.mentionRule !== 'legacy' &&
+    answers.length > 0 &&
+    mentioned.every((m) => !!m.matchedBy)
   const positions = mentioned.flatMap((m) =>
     m.position === null ? [] : [m.position],
   )
@@ -343,6 +361,14 @@ function rates(
     name: e.name,
     answers: answers.length,
     mentions: mentioned.length,
+    nameMentions: !splitKnown
+      ? null
+      : mentioned.filter(
+          (m) => m.matchedBy === 'name' || m.matchedBy === 'both',
+        ).length,
+    domainOnlyMentions: !splitKnown
+      ? null
+      : mentioned.filter((m) => m.matchedBy === 'domain').length,
     mentionRate: answers.length
       ? round(mentioned.length / answers.length, 3)
       : null,
@@ -461,6 +487,7 @@ const scorecard = define({
       {
         brand: research.brand,
         promptSetKey: research.promptSetKey,
+        mentionRule: research.mentionRule,
         ...(research.capture ? { capture: research.capture } : {}),
         savedSnapshot,
         failures: research.failures,
@@ -567,6 +594,7 @@ const geoGaps = define({
       {
         brand: research.brand,
         promptSetKey: research.promptSetKey,
+        mentionRule: research.mentionRule,
         ...(research.capture ? { capture: research.capture } : {}),
         savedSnapshot,
         failures: research.failures,
@@ -625,7 +653,7 @@ const factCheck = define({
       coverage,
     } = await loadSnapshot(input.snapshot, ctx)
     const reasons = [
-      ...(r.capture ? coverage.reasons : []),
+      ...(r.capture || r.mentionRule === 'legacy' ? coverage.reasons : []),
       'Checks compare your supplied values with up to ten captured brand sentences per complete answer. Keywords select candidate sentences. Review quoted context, currency, units, negation, time and plans. A mismatch is a lead for review. It does not prove a hallucination.',
     ]
     const answers = r.answers.filter((a) => !a.incomplete)
@@ -682,6 +710,7 @@ const factCheck = define({
         snapshot: input.snapshot,
         generatedAt,
         brand: r.brand,
+        mentionRule: r.mentionRule,
         ...(r.capture ? { capture: r.capture } : {}),
         answers: answers.length,
         rows,

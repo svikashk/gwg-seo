@@ -23,6 +23,7 @@ import {
   type Source,
 } from '../providers/llm.js'
 import { hostOf } from './ai-html.js'
+import { mentionIndex, mentionOrder } from './entity-mentions.js'
 import { round } from './shared.js'
 
 export type Entity = { name: string; domain: string }
@@ -32,6 +33,8 @@ export type Sentiment = {
   judge: string
 }
 export type Mention = {
+  /** Textual evidence only. Missing in older snapshots. */
+  matchedBy?: 'name' | 'domain' | 'both' | null
   mentioned: boolean
   /** Order of first mention among tracked entities in the answer text (1 = first). */
   position: number | null
@@ -116,18 +119,8 @@ export type AnswerInput = {
 function escapeRegex(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
-/** First character offset where the entity name or domain appears, or -1. */
-export function mentionIndex(textValue: string, e: Entity) {
-  const hits: number[] = []
-  for (const needle of [e.name, e.domain].filter(Boolean)) {
-    const m = new RegExp(
-      `(^|[^\\p{L}\\p{N}])${escapeRegex(needle)}(?=$|[^\\p{L}\\p{N}])`,
-      'iu',
-    ).exec(textValue)
-    if (m) hits.push(m.index + (m[1]?.length ?? 0))
-  }
-  return hits.length ? Math.min(...hits) : -1
-}
+
+export { mentionIndex } from './entity-mentions.js'
 /** Domain of a source: the provider-given domain for redirect URLs, else the host. */
 export function sourceDomain(s: { url: string; domain?: string }) {
   return isRedirectCitation(s.url)
@@ -164,16 +157,13 @@ export function analyzeAnswer(
   const citedDomains = answer.citedSources.map(sourceDomain)
   const retrievedDomains = answer.retrievedSources.map(sourceDomain)
   const generatedDomains = answer.generatedUrls.map((u) => hostOf(u))
-  const all = [brand, ...competitors].map((e) => ({
-    e,
-    i: mentionIndex(answer.text, e),
-  }))
-  const order = all.filter((x) => x.i >= 0).sort((a, b) => a.i - b.i)
+  const order = mentionOrder(answer.text, [brand, ...competitors])
   const mention = (e: Entity): Mention => {
     const idx = order.findIndex((x) => x.e === e)
     const cIdx = citedDomains.findIndex((d) => onDomain(d, e.domain))
     return {
       mentioned: idx >= 0,
+      matchedBy: order[idx]?.matchedBy ?? null,
       position: idx >= 0 ? idx + 1 : null,
       cited: cIdx >= 0,
       retrieved: retrievedDomains.some((d) => onDomain(d, e.domain)),

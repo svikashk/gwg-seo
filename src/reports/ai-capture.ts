@@ -15,6 +15,7 @@ import {
   type ResearchInput,
   validDomain,
 } from './ai-research.js'
+import { MENTION_RULE, nameKey } from './entity-mentions.js'
 
 export const captureField = z
   .strictObject({
@@ -97,7 +98,7 @@ export function analyzeCapture(
   }
   const competitors = (input.competitors ?? []).map(entity)
   if (
-    new Set([brand, ...competitors].map((e) => e.name.toLowerCase())).size !==
+    new Set([brand, ...competitors].map((e) => nameKey(e.name))).size !==
     competitors.length + 1
   )
     throw new GwgError(
@@ -130,6 +131,7 @@ export function analyzeCapture(
     JSON.stringify([prompt, sample])
   const textOnly = (m: Mention): Mention => ({
     mentioned: m.mentioned,
+    matchedBy: m.matchedBy,
     position: m.position,
     cited: null,
     verified: null,
@@ -194,6 +196,7 @@ export function analyzeCapture(
     .digest('hex')
     .slice(0, 16)
   const research: Research = {
+    mentionRule: MENTION_RULE,
     brand,
     competitors,
     providers: [provider],

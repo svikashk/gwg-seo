@@ -31,6 +31,10 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 
 ## 03 / Search, competitive and AI intelligence
 
+- [x] Compare text mentions and configured hosts separately from attached citations. Recheck complete saved model answers and keep older clipped counts separate across changes and weekly reports. See docs/manual-answers.md.
+- [x] Compare exact verified product addresses in the saved citation ledger. Withhold ambiguous or partial Analytics joins. See docs/citation-ledger.md.
+- [ ] Have independent reviewers label actual eligible answers and query wording. Keep synthetic exercises separate from field accuracy.
+
 - [x] Support an offline ai.prompt-run capture for seven surfaces. Reconcile the fictional two-sample exercise across Node, CLI and MCP, with no provider requests. Keep manual text separate from live observations and citation metadata. See docs/manual-answers.md.
 - [x] Check blocked redirect destinations, robots origin, sitemap root types, HTML and sitemap hreflang targets, missing Bing periods and incomplete Search Console groups with local fixtures.
 

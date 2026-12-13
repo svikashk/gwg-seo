@@ -12,7 +12,7 @@ const fields = `
   provider searchType dimensions eventName countScope rowCountKnown returnedRows
   totalRows observed remembered summaryOnly truncated thresholded sampled groupedOther
   basis currency attribution qualifiedStage confidence sample limits
-  status score points allowed actionable counts pageVerification evidenceCoverage previousCoverage controlSummary
+  mentionRule previousMentionRule status score points allowed actionable counts pageVerification evidenceCoverage previousCoverage controlSummary
   oldCount newCount samples samplingStats providers models trafficScope
   contactsRead contactsAnalyzed exposureReview evidence totals customerFit conversionGoal learning commercial today next
   summary triggerCheck nextCheck nextStep interpretation criteria requests attempted
@@ -300,6 +300,23 @@ export function briefReport(report: Report) {
         )
     }
   }
+  if (
+    report.id === 'ai.visibility-score' &&
+    !data.review &&
+    Array.isArray(data.scorecard)
+  ) {
+    const entities = data.scorecard[0]?.entities
+    if (Array.isArray(entities))
+      for (const [i, entity] of entities.slice(0, 3).entries())
+        append(
+          brief.evidence,
+          { ref: `/data/scorecard/0/entities/${i}`, value: entity },
+          900,
+        )
+  }
+  if (report.id === 'ai.prompt-changes' && Array.isArray(data.rates))
+    for (const [i, value] of data.rates.slice(0, 2).entries())
+      append(brief.evidence, { ref: `/data/rates/${i}`, value }, 1500)
   if (report.id === 'ai.citations') {
     const check = data.targetVerification as Record<string, unknown> | undefined
     if (check && Array.isArray(check.perRun)) {

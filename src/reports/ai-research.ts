@@ -33,11 +33,13 @@ import {
   onDomain,
   type SamplingRow,
   samplingStats,
+  sentencesMentioning,
   sourceDomain,
   type VerifiedCitation,
 } from './ai-evidence.js'
 import { hostOf } from './ai-html.js'
 import { googleAiMode, googleAiOverview } from './deep-offsite-links.js'
+import { MENTION_RULE, mentionOrder, nameKey } from './entity-mentions.js'
 import type { RunContext } from './shared.js'
 
 export const CAPTURE_SURFACES = [
@@ -240,6 +242,7 @@ export type GoogleAiResult = {
   costUsd: number | null
 }
 export type Research = {
+  mentionRule?: typeof MENTION_RULE | 'legacy'
   brand: Entity
   competitors: Entity[]
   providers: Answer['provider'][]
@@ -494,7 +497,7 @@ export function planResearch(
   }
   const competitors = (input.competitors ?? []).map(entity)
   if (
-    new Set([brand, ...competitors].map((e) => e.name.toLowerCase())).size !==
+    new Set([brand, ...competitors].map((e) => nameKey(e.name))).size !==
     competitors.length + 1
   )
     throw new GwgError(
@@ -1039,6 +1042,7 @@ export async function runResearch(input: ResearchInput, ctx: RunContext) {
     )
   reasons.push(COPILOT_NOTE, SEPARATE_SIGNALS)
   const research: Research = {
+    mentionRule: MENTION_RULE,
     brand,
     competitors,
     providers,
@@ -1077,6 +1081,9 @@ export function validateSampleSlots(r: Research) {
   const samples = r.samples === undefined ? 1 : r.samples
   const capture = r.capture
   if (
+    (r.mentionRule !== undefined &&
+      r.mentionRule !== MENTION_RULE &&
+      r.mentionRule !== 'legacy') ||
     !Array.isArray(r.prompts) ||
     !r.prompts.length ||
     r.prompts.length > MAX_PROMPTS ||
@@ -1104,7 +1111,7 @@ export function validateSampleSlots(r: Research) {
       typeof e.domain !== 'string'
     )
       invalid('missing entity')
-    return e.name.toLowerCase()
+    return nameKey(e.name)
   })
   if (
     prompts.size !== r.prompts.length ||
@@ -1202,13 +1209,66 @@ export function validateSampleSlots(r: Research) {
   }
 }
 
+// Never infer absence from the first 600 characters. A single clipped
+// answer keeps the original rule for the entire run. Keep SERP excerpts
+// separate: older Google surface observations have no full-text digest.
+export function reviewMentions(r: Research): Research {
+  if (r.mentionRule === MENTION_RULE) return r
+  if (
+    !r.answers.length ||
+    !r.answers.every(
+      (a) =>
+        a &&
+        typeof a.excerpt === 'string' &&
+        a.answerLength === a.excerpt.length &&
+        a.answerLength > 0 &&
+        a.answerLength <= 600 &&
+        createHash('sha256').update(a.excerpt).digest('hex') === a.answerDigest,
+    )
+  )
+    return { ...r, mentionRule: 'legacy' }
+  validateSampleSlots(r)
+  const entities = [r.brand, ...r.competitors]
+  const answers = r.answers.map((a) => {
+    const order = mentionOrder(a.excerpt, entities)
+    const revise = (e: Entity, m: Answer['brand']) => {
+      const i = order.findIndex((hit) => hit.e === e)
+      const next = {
+        ...m,
+        mentioned: i >= 0,
+        position: i < 0 ? null : i + 1,
+        matchedBy: order[i]?.matchedBy ?? null,
+      }
+      if (!next.mentioned || !m.mentioned) delete next.sentiment
+      return next
+    }
+    return {
+      ...a,
+      brand: revise(r.brand, a.brand),
+      competitors: Object.fromEntries(
+        r.competitors.map((c) => [
+          c.name,
+          revise(c, a.competitors[c.name] as Answer['brand']),
+        ]),
+      ),
+      brandSentences: sentencesMentioning(a.excerpt, r.brand),
+    }
+  })
+  return {
+    ...r,
+    answers,
+    mentionRule: MENTION_RULE,
+    samplingStats: samplingStats(answers, r.competitors, r.brand),
+  }
+}
+
 export async function loadSnapshot(
   id: string,
   ctx: RunContext,
 ): Promise<Report<Research>> {
   if (!ctx.store)
     throw new GwgError('STORE_UNAVAILABLE', 'Snapshots need local storage.')
-  const saved = await ctx.store.read<Report<Research>>(id)
+  const saved = structuredClone(await ctx.store.read<Report<Research>>(id))
   if (
     !saved ||
     !['ai.prompt-run', 'ai.prompt-changes'].includes(saved.id) ||
@@ -1219,6 +1279,14 @@ export async function loadSnapshot(
       'Snapshot was not found or is not an AI mention research result.',
     )
   validateSampleSlots(saved.data)
+  if (saved.data.mentionRule !== MENTION_RULE) {
+    saved.data = reviewMentions(saved.data)
+    saved.coverage.reasons.push(
+      saved.data.mentionRule === 'legacy'
+        ? 'Legacy mention counts retained because full answer text could not be verified for the whole run. Do not compare them with current counts. Establish a new baseline.'
+        : 'Recomputed text mentions and positions from complete digest-checked answer excerpts. Separate Google SERP rows retain their saved labels.',
+    )
+  }
   reviewPage(saved.data)
   for (const a of saved.data.answers)
     if (!a.evidence && !saved.data.capture) {

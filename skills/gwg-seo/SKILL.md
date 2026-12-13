@@ -258,6 +258,13 @@ before saving or sending any material to a model. Keep fictional exercises label
 No provider options belong in capture mode. Mentions can be counted. A pasted URL
 cannot establish a search, a retrieved source, a citation or a visit.
 
+Show `matchedBy` for disputed answers. A visible label can match a name.
+Ignore names inside email addresses and unrelated URL paths. Ask for
+each tracked domain. Split `nameMentions` and `domainOnlyMentions` on the
+scorecard. Count a name plus host once. Compare `mentionRule` with
+`previousMentionRule`. If `comparable` is false, withhold mention changes.
+A matched citation comparison requires its own provider evidence.
+
 For independent review use `ai.visibility-score` with one authorized local
 snapshot. Pick `review.seed` and `review.size` (1 to 50) before inspecting
 answers. Export CSV privately. Wait for independent decisions in
