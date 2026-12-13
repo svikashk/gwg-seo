@@ -213,6 +213,13 @@ gwg-seo reports run analytics.conversions --project example
 
 The setup shows recent GA4 event names and counts. Pick a number or enter the exact case-sensitive name. Review the occurrences and key events, give the action a business label and confirm before saving. Weekly progress reads the selected event. Press Enter at the selection step to keep your previous choice. No GA4 configuration changes are made.
 
+With a new project and an explicit `--event`, inspect the preview even when
+`projectCreated` is true. A result with `saved: false` leaves the event unset.
+Check `gwg-seo project status example` offline. Only after separate approval,
+use `gwg-seo project checkpoints example` for organic comparisons.
+I [replayed a fictional booking from setup through day 90](docs/conversions.md#follow-a-booking-from-setup-through-day-90).
+If the weekly job reports a change in settings, review the project and any completed issues before retrying.
+
 I verified discovery against an authorized GA4 property on December 13, 2026. The exact filter for `page_view` reconciled the observed total with the landing-page and source breakdown. I used it to test the filter only. I saved no conversion goal. The [conversion guide](docs/conversions.md) covers examples, testing and how to change your choice.
 
 Choose a CRM only for qualification, pipeline or closed-won amounts. Use one input per run. The two CRM reports accept a pseudonymized offline export, a read-only HubSpot connection or an explicit `provider: "salesforce"` with field mappings. Salesforce coverage is fixture-tested. See [Salesforce setup](docs/salesforce.md). A CRM contact and a GA4 occurrence use different units and dates. Avoid connecting them by page alone.

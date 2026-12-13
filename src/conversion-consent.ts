@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { GwgError } from './model.js'
 import type { OutcomeGoal } from './reports/conversion-checkpoints.js'
 import type { LocalStore, Project } from './store.js'
 
@@ -61,6 +62,46 @@ export function sameSelection(a: Selection, b: Selection) {
     a.project.conversionEvent === b.project.conversionEvent &&
     a.project.conversionLabel === b.project.conversionLabel
   )
+}
+
+// A weekly job can span a crawl, token refresh and multiple provider reads.
+// Re-read the saved scope between those operations. A return to an old event
+// name still has a different revision. Do not reject unrelated profile edits.
+export function measurementGuard(
+  store: LocalStore,
+  selection: Selection,
+  approval: Approval,
+) {
+  const name = selection.project.name
+  const expected = JSON.stringify({
+    outcomeGoal: approval.outcomeGoal,
+    outcomeRevision: approval.outcomeRevision,
+  })
+  let stopped = false
+  return async () => {
+    if (!stopped) {
+      try {
+        const [latest, current] = await Promise.all([
+          store.projectState(name),
+          readApproval(store, name),
+        ])
+        if (
+          !stopped &&
+          latest.project.name === name &&
+          sameSelection(selection, latest) &&
+          JSON.stringify(current) === expected
+        )
+          return
+      } catch {
+        // A missing or unreadable selection cannot authorize another read.
+      }
+    }
+    stopped = true
+    throw new GwgError(
+      'PROJECT_CHANGED',
+      'GA4 settings or organic approval changed or could not be verified. Check project status before retrying. Earlier completed issues may already be saved.',
+    )
+  }
 }
 
 type Row = Record<string, unknown>

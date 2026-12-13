@@ -47,3 +47,34 @@ test('offline fix loop tracks five declining URLs through four controlled window
   assert.equal(result.regression, 'audit-h1')
   assert.equal(result.learnedAfterRegression, 4)
 })
+
+test('fresh GA4 onboarding follows a chosen booking through four scheduled windows without counting repeated jobs', async () => {
+  const script = fileURLToPath(
+    new URL('../scripts/benchmark/onboarding.mjs', import.meta.url),
+  )
+  const { stdout } = await promisify(execFile)(process.execPath, [script], {
+    env: { GWG_SEO_TELEMETRY: '0', TMPDIR: tmpdir() },
+    timeout: 30000,
+  })
+  const result = JSON.parse(stdout)
+  assert.equal(result.unexpectedRequests, 0)
+  assert.equal(result.event, 'Booking_Completed')
+  assert.equal(result.organicReads, 8)
+  assert.equal(result.retainedCheckpoints, 4)
+  assert.equal(result.issue, 'audit-titles')
+  assert.deepEqual(
+    result.windows.map((w) => [
+      w.days,
+      w.before,
+      w.after,
+      w.delta,
+      w.weeklyAllChannels,
+    ]),
+    [
+      [7, 14, 21, 7, 84],
+      [28, 56, 84, 28, 84],
+      [56, 112, 168, 56, 84],
+      [90, 180, 270, 90, 84],
+    ],
+  )
+})

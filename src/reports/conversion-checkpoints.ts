@@ -204,6 +204,7 @@ export function conversionCheckpoints(
   ctx: RunContext,
   at: string,
   reasons: string[],
+  checkScope: () => Promise<void>,
   recheckMissing = false,
   revision?: string,
 ) {
@@ -277,10 +278,13 @@ export function conversionCheckpoints(
         }
       return { ...dates, count, observedAt: at }
     }
+    await checkScope()
     const [before, after] = await Promise.all([
       side(w.before, prior?.before),
       side(w.after, prior?.after),
     ])
+    // Requests already in flight may have completed under a revoked approval.
+    await checkScope()
     const delta =
       after.count !== null && before.count !== null
         ? after.count - before.count

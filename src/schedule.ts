@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, rename, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
+import { type Approval, measurementGuard } from './conversion-consent.js'
 import { coverageGaps, GwgError, type Report } from './model.js'
 import type { RunContext } from './reports/shared.js'
 import type { LocalStore } from './store.js'
@@ -239,18 +240,35 @@ export async function runScheduledJob(
   ctx: RunContext & { store: LocalStore },
   run: Runner,
 ) {
-  const p = await ctx.store.project(project)
-  const profile = await ctx.store.read<{
-    scheduledNotifications?: boolean
-    webhookUrl?: string
-  }>(`profile-${project}`)
+  const selection = await ctx.store.projectState(project)
+  const p = selection.project
+  const profile = await ctx.store.read<
+    Approval & {
+      scheduledNotifications?: boolean
+      webhookUrl?: string
+    }
+  >(`profile-${project}`)
   const notify =
     profile?.scheduledNotifications === true && !!profile.webhookUrl
+  const checkScope = measurementGuard(ctx.store, selection, profile ?? {})
+  let interrupted = false
+  const reviewScope =
+    'Run gwg-seo project status PROJECT privately. Review saved measurements and the current approval before retrying the weekly job.'
   const steps: Step[] = []
   const alerts: string[] = []
   const step = async (id: string, params: Record<string, unknown>) => {
     const nextStep = retry(id, job === 'daily')
+    if (interrupted) {
+      steps.push({
+        report: id,
+        status: 'skipped',
+        error: 'The project changed during this job.',
+        nextStep: reviewScope,
+      })
+      return
+    }
     try {
+      if (job === 'weekly' && id !== 'issues.sync') await checkScope()
       const context: JobContext = {
         ...ctx,
         [scheduling]: {
@@ -274,6 +292,11 @@ export async function runScheduledJob(
         }
         alerts?: { id: string; type: string; code: string }[]
         activity?: { shipped: number; verified: number; regressed: number }
+        checkpointStatus?: { state?: string }
+        conversionUpdates?: {
+          conversion?: { delta?: number | null; retry?: boolean }
+        }[]
+        conversionGoal?: { observed?: boolean; limited?: boolean }
         controlSummary?: {
           available: number
           unavailable: number
@@ -341,6 +364,44 @@ export async function runScheduledJob(
           )
         }
       }
+      // Avoid implying a completed deployment check also measured conversions.
+      // Only aggregate coverage goes into durable job logs.
+      if (status !== 'unavailable' && id === 'issues.outcomes') {
+        if (d.checkpointStatus?.state === 'paused')
+          information.push(
+            'Organic checks paused. Review project status and confirm the current scope before resuming.',
+          )
+        if (
+          d.checkpointStatus?.state === 'active' &&
+          Array.isArray(d.conversionUpdates)
+        ) {
+          const checks = d.conversionUpdates
+          const observed = checks.filter((c) =>
+            Number.isSafeInteger(c.conversion?.delta),
+          ).length
+          const pending = checks.filter(
+            (c) => c.conversion?.retry === true,
+          ).length
+          information.push(
+            checks.length
+              ? `Organic event comparisons this run: ${observed} measured, ${checks.length - observed} unknown, ${pending} pending retry.`
+              : 'No new organic event comparisons this run.',
+          )
+        }
+      }
+      if (
+        status !== 'unavailable' &&
+        id === 'reporting.progress' &&
+        d.conversionGoal
+      ) {
+        information.push(
+          d.conversionGoal.observed !== true
+            ? 'Weekly all-channel event count unavailable.'
+            : d.conversionGoal.limited === false
+              ? 'Weekly all-channel event count observed.'
+              : 'Weekly all-channel event count covers limited rows.',
+        )
+      }
       const messages: string[] = []
       if (d.webhook && !d.webhook.delivered)
         messages.push(`${id}: webhook delivery failed`)
@@ -374,13 +435,18 @@ export async function runScheduledJob(
         ...(status !== 'complete' ? { nextStep } : {}),
       })
       alerts.push(...messages)
-    } catch {
+    } catch (error) {
+      interrupted =
+        job === 'weekly' &&
+        error instanceof GwgError &&
+        error.code === 'PROJECT_CHANGED'
       steps.push({
         report: id,
         status: 'failed',
-        error:
-          'Run the report manually to inspect its coverage and configuration.',
-        nextStep,
+        error: interrupted
+          ? 'Project settings or approval changed or became unavailable.'
+          : 'Run the report manually to inspect its coverage and configuration.',
+        nextStep: interrupted ? reviewScope : nextStep,
       })
     }
   }

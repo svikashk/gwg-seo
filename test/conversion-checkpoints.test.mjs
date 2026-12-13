@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
+import https from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -627,5 +628,188 @@ test('weekly lesson retains two signup checks without subtracting them from twel
     parse(renderReport(history, 'csv'), { columns: true }).every(
       (row) => row.eventScope === 'historical',
     ),
+  )
+})
+
+test('revoking saved organic approval during a GA4 read stops later windows and discards in-flight measurements', async (t) => {
+  const { set, ctx, options, calls, get, run } = await setup(t)
+  options.day = 96
+  await set(goal)
+  const initial = await get()
+  const context = ctx()
+  const read = context.google.fetch
+  let started = 0
+  context.google.fetch = async (...args) => {
+    if (++started === 1) await set(null)
+    return read(...args)
+  }
+  await assert.rejects(
+    runReport('issues.outcomes', { project: name }, context),
+    { code: 'PROJECT_CHANGED' },
+  )
+  // The before/after requests may already have started as a pair.
+  assert.ok(started >= 1 && started <= 2)
+  assert.equal(calls.length, started)
+  assert.deepEqual(await get(), initial)
+  const fresh = await run({ record: false })
+  assert.equal(fresh.data.checkpointStatus.state, 'off')
+  assert.equal(fresh.data.checkpointMode, 'none')
+  assert.equal(fresh.data.conversionWindows, undefined)
+  assert.equal(calls.length, started)
+})
+
+for (const change of ['weekly event', 'organic approval']) {
+  test(`weekly progress rejects a change to ${change} during GA4 and skips its webhook`, async (t) => {
+    const { ctx, set, store, options, run, get, calls } = await setup(t)
+    bothViews(options)
+    await set(goal)
+    await run()
+    const initial = await get()
+    assert.equal(initial.checkpoints[0].conversion.delta, 3)
+    calls.length = 0
+    const context = { ...ctx(), network: { allowPrivate: true } }
+    const request = t.mock.method(https, 'request', () => {
+      throw Error('Webhook disabled in fixture')
+    })
+    await runReport(
+      'project.profile',
+      { project: name, action: 'set', webhookUrl: 'https://127.0.0.1/hook' },
+      context,
+    )
+    const read = context.google.fetch
+    context.google.fetch = async (...args) => {
+      if (change === 'weekly event') {
+        // A temporary switch also invalidates the previous revision.
+        await store.putProject({ ...project, conversionEvent: 'checkout' })
+        await store.putProject(project)
+      } else await set(null)
+      return read(...args)
+    }
+    await assert.rejects(
+      runReport('reporting.progress', { project: name, notify: true }, context),
+      { code: 'PROJECT_CHANGED' },
+    )
+    assert.equal(request.mock.callCount(), 0)
+    assert.equal(calls.length, 1)
+    assert.deepEqual(await get(), initial)
+    const fresh = await runReport(
+      'reporting.progress',
+      { project: name },
+      ctx(),
+    )
+    assert.equal(
+      fresh.data.checkpointStatus.state,
+      change === 'weekly event' ? 'paused' : 'off',
+    )
+    assert.equal(fresh.data.excludedConversionChecks, 1)
+    assert.equal(fresh.data.conversionChecks, undefined)
+    assert.equal(fresh.data.conversionGoal.count, 12)
+  })
+}
+
+test('a weekly job stops after a scope change during sync or outcomes and gives private recovery steps', async (t) => {
+  for (const phase of ['sync', 'outcomes']) {
+    const { ctx, set, get, options, calls } = await setup(t)
+    options.day = 96
+    await set(goal)
+    const initial = await get()
+    const context = ctx()
+    const read = context.google.fetch
+    let changed = false
+    context.google.fetch = async (...args) => {
+      if (!changed) {
+        changed = true
+        await set(null)
+      }
+      return read(...args)
+    }
+    const runs = []
+    const job = await runScheduledJob(
+      name,
+      'weekly',
+      context,
+      async (report, input, c) => {
+        runs.push(report)
+        if (report === 'issues.sync') {
+          if (phase === 'sync') await set(null)
+          return {
+            data: {},
+            coverage: { status: 'complete', reasons: [] },
+            findings: [],
+          }
+        }
+        return runReport(report, input, c)
+      },
+    )
+    assert.equal(job.status, 'partial')
+    assert.deepEqual(
+      job.steps.map((s) => s.status),
+      ['complete', 'failed', 'skipped'],
+    )
+    assert.match(job.steps[1].nextStep, /project status PROJECT/)
+    assert.doesNotMatch(
+      JSON.stringify(job),
+      /Demo_Completed|shop\.example|123456/,
+    )
+    assert.deepEqual(
+      runs,
+      phase === 'sync' ? ['issues.sync'] : ['issues.sync', 'issues.outcomes'],
+    )
+    assert.ok(
+      phase === 'sync'
+        ? calls.length === 0
+        : calls.length > 0 && calls.length <= 2,
+    )
+    assert.deepEqual(await get(), initial)
+  }
+})
+
+test('a weekly choice change blocks the rejected keyEvents metric retry', async (t) => {
+  const { ctx, store } = await setup(t)
+  const context = ctx()
+  let reads = 0
+  context.google.fetch = async () => {
+    reads++
+    await store.putProject({ ...project, conversionEvent: 'purchase' })
+    return Response.json({}, { status: 400 })
+  }
+  await assert.rejects(
+    runReport('reporting.progress', { project: name }, context),
+    { code: 'PROJECT_CHANGED' },
+  )
+  assert.equal(reads, 1)
+})
+
+test('weekly logs separate completed deployment checks from unknown organic counts and retries', async (t) => {
+  const { ctx, set, options } = await setup(t)
+  await set(goal)
+  options.reply = () => Response.json({}, { status: 403 })
+  const run = () =>
+    runScheduledJob(name, 'weekly', ctx(), (id, input, c) =>
+      id === 'issues.sync'
+        ? {
+            data: {},
+            coverage: { status: 'complete', reasons: [] },
+            findings: [],
+          }
+        : runReport(id, input, c),
+    )
+  const limited = await run()
+  assert.match(
+    limited.steps[1].summary,
+    /1 completed checkpoints.*0 measured, 1 unknown, 1 pending retry/,
+  )
+  assert.match(limited.steps[2].summary, /all-channel event count unavailable/)
+  options.reply = (w) => ({ rows: [row(path, w.startDate < ship ? 5 : 8)] })
+  bothViews(options)
+  const recovery = await run()
+  assert.match(
+    recovery.steps[1].summary,
+    /1 measured, 0 unknown, 0 pending retry/,
+  )
+  assert.match(recovery.steps[2].summary, /all-channel event count observed/)
+  assert.doesNotMatch(
+    JSON.stringify([limited, recovery]),
+    /Demo_Completed|shop\.example|123456/,
   )
 })

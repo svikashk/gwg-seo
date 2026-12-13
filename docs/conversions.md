@@ -220,3 +220,51 @@ The selected event adds two filtered reads with a maximum of 500 rows each. The 
 I counted seven eligible occurrences. The broad traffic table answers a different question and can include paid sessions. Dividing these occurrences by the broad session count would mix populations. I kept paths with no usable landing page in unassignedCount and the event total. I used summaryOnly on analytics.conversions when I needed to withhold page and source details. No change appears when event reads are incomplete or recent days could still be processing. Review preliminary before quoting any session difference.
 
 I verified the read on an authorized property with page_view as a control. The observed response established that the filter worked. A page view cannot confirm a qualified visitor or a sale.
+
+## Follow a booking from setup through day 90
+
+I ran this exercise with a temporary project, simulated GA4 responses and a
+fictional pottery workshop. I used the real report catalog, conversion prompts,
+issue ledger and weekly job runner. The test replaced the page and provider
+responses locally. No Google account or scheduler installation was involved.
+
+From a built source checkout, run the following command.
+
+```sh
+node scripts/benchmark/onboarding.mjs
+```
+
+The event list put `page_view` first. I picked `Booking_Completed`, declined
+the first save and checked that the project still had no event. On the second
+attempt I reviewed 308 occurrences across all channels over 28 days. Of those,
+168 came from Organic Search. I saved the choice for weekly reporting and
+separately approved organic checks for a single site. I accepted a title issue,
+changed the simulated HTML, recorded June 1 as the shipment date and checked
+the updated page.
+
+| Days on each side of June 1 | Organic before | Organic after | Difference | Latest seven days across all channels |
+| --- | ---: | ---: | ---: | ---: |
+| 7 | 14 | 21 | +7 | 84 |
+| 28 | 56 | 84 | +28 | 84 |
+| 56 | 112 | 168 | +56 | 84 |
+| 90 | 180 | 270 | +90 | 84 |
+
+I excluded June 1 from both sides. I checked the seven days after shipment on
+June 11, allowing three days for data to arrive. Each day had three organic
+events on the repaired page, four on another page and five paid events. That
+explains both 21 and 84. The longer windows overlapped, so adding their
+differences would count the same days several times. The title change and
+the higher counts coincided. These observations cannot establish cause.
+
+I repeated each job. The seven-day summary refreshed, and the same eight
+organic requests covered all four pairs. Clearing organic approval kept the
+four historical checks. Clearing the weekly event then stopped the summary
+read. See [recovery when settings change](scheduled-evidence.md#when-settings-change-during-a-job).
+
+**Copy this prompt**
+
+> Use @getwickedgrowth/seo in the local source checkout. Inspect scripts/benchmark/onboarding.mjs
+> and run it against the compiled fixture only. Explain the difference between
+> 21 organic occurrences and 84 weekly occurrences. Check whether the runner
+> counted any window twice. Keep the exercise separate from my account, ask
+> which completed business action matters, and wait before any real read or write.

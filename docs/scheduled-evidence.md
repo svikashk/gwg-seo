@@ -102,3 +102,26 @@ Run `npm run build` followed by `node --test test/canonical-daily.test.mjs test/
 ## Prompt to copy
 
 > Use @getwickedgrowth/seo locally to preview the schedule for my saved project. Read the latest saved job result if I supply it. Explain which checks were complete, partial, unavailable, failed or skipped. Separate provider limits from method notes, flag pending checkpoints and tell me which inspection or date range to check next. Use issues.list with canonicalReviews true to match review IDs. Check both crawl dates before treating a selection as changed. Keep addresses, webhook credentials and customer data private. Ask before making requests, updating the ledger, sending notifications or installing any job.
+
+## When settings change during a job
+
+If a weekly step fails with a project change, stop and run
+`gwg-seo project status example` locally. Check who changed the weekly
+event or its separate organic permission. Review the issue history before
+scheduling another attempt. An earlier issue may already have been saved.
+
+I withdrew approval while a simulated 90-day follow-up was reading the
+first before-and-after pair. Both requests could already be underway.
+The runner discarded their results, skipped subsequent windows and withheld
+the remaining weekly summary. Standalone outcome and progress calls report
+`PROJECT_CHANGED`. A job records the affected step as failed, skips later steps
+and includes a local recovery instruction. A notification already delivered
+by a previous step cannot be recalled.
+
+A completed deployment check can still have an unknown conversion result.
+I denied the simulated GA4 request and saw one completed checkpoint alongside
+one unknown organic comparison pending retry. The next authorized run recovered
+the count. A missing page, suppression or a capped response can need manual
+review. Pending retries are a subset of unknown comparisons. Never sum those
+two counts. Job logs describe coverage and omit the event name, page path and
+actual totals. Open the private project for the detailed review.

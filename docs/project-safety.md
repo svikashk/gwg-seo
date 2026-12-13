@@ -38,7 +38,7 @@ In an interactive terminal, inspect the event, property, dates, coverage warning
 | GA4 returned a 403 or no matching rows during an existing project's replacement. | Check property access, dates and spelling. Keep the previous choice until a positive preview and approval. |
 | Two projects shared a property, but the command selected one and its JSON named the other. | Correct the project before retrying. The CLI refused the conflicting request before reading Google or changing either record. |
 
-For an existing project, `project add` also stages a supplied event before replacing its settings. A property-only change to a different saved GA4 property stops with instructions to preview an event. A brand-new project can still be created when event setup fails. Check `project show` and retry `project conversions` before relying on weekly totals.
+For an existing project, `project add` also stages a supplied event before replacing its settings. A property-only change to a different saved GA4 property stops with instructions to preview an event. A brand-new project can still be created when event setup fails. When the first explicit event preview returns `projectCreated: true` with `saved: false`, the project exists but the weekly event remains unset. Inspect `observed`, `totals.count`, `organicOccurrences`, `countScope` and `nextStep`. An unavailable provider returns an error and a recovery command. A second attempt can use the same project. Check `project show` and retry `project conversions` before relying on weekly totals.
 
 ## Use a single source for each explicit choice
 

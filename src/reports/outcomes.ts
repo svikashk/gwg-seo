@@ -13,6 +13,7 @@ import { z } from 'zod'
 import {
   checkpointColumns,
   checkpointStatus,
+  measurementGuard,
   weeklyColumns,
 } from '../conversion-consent.js'
 import {
@@ -162,6 +163,24 @@ const todayOf = (ctx: RunContext) => isoDay(ctx.now ?? new Date())
 async function loadProfile(store: LocalStore, project: string) {
   const p = await store.read<Profile>(`profile-${project}`)
   return p ? { ...emptyProfile(project), ...p } : emptyProfile(project)
+}
+// Authentication may take time. Check again at the actual GA4 request
+// boundary. Search Console and the website use their original context.
+function scopedAnalytics(
+  ctx: RunContext,
+  checkScope: () => Promise<void>,
+): RunContext {
+  const request = ctx.google?.fetch ?? globalThis.fetch
+  return {
+    ...ctx,
+    google: {
+      ...ctx.google,
+      fetch: async (url, init) => {
+        await checkScope()
+        return request(url, init)
+      },
+    },
+  }
 }
 async function loadIssues(store: LocalStore, project: string) {
   const out: Issue[] = []
@@ -2051,13 +2070,15 @@ async function outcomesReport(
   const approval = checkpointStatus(selection, profile)
   const implicit = input.outcomeGoal === undefined
   const paused = implicit && approval.state === 'paused'
+  const checkScope = measurementGuard(store, selection, profile)
   const tracker =
     goal && !paused && matchesProject(goal, project)
       ? conversionCheckpoints(
           goal,
-          ctx,
+          scopedAnalytics(ctx, checkScope),
           at,
           reasons,
+          checkScope,
           input.recheckMissingEvents,
           selection.revision,
         )
@@ -2243,7 +2264,10 @@ async function outcomesReport(
       })
     }
     if (!due.length) {
-      if (record && backfills.length) await saveIssue(store, issue)
+      if (record && backfills.length) {
+        if (tracker) await checkScope()
+        await saveIssue(store, issue)
+      }
       results.push({
         id: issue.id,
         ...savedEvidence(issue),
@@ -2449,6 +2473,7 @@ async function outcomesReport(
         mv('regressed', 'deployment re-check reproduces the finding')
       else if (issue.status === 'shipped' && deployment.status === 'deployed')
         mv('verified', 'deployment re-check no longer reproduces the finding')
+      if (tracker) await checkScope()
       await saveIssue(store, issue)
     }
     for (const cp of fresh) {
@@ -2619,6 +2644,7 @@ async function outcomesReport(
     reasons,
     findings,
   )
+  if (tracker) await checkScope()
   if (!shipped.length) r.coverage.status = 'unavailable'
   return r
 }
@@ -2825,6 +2851,7 @@ async function progressReport(
       'No baseline captured. Run project.baseline once to compare against it.',
     )
   let goal: Record<string, unknown> | undefined
+  const checkScope = measurementGuard(store, selection, profile)
   let goalText = ''
   if (project.analyticsProperty && project.conversionEvent) {
     const endDate = addDays(todayOf(ctx), -3)
@@ -2841,6 +2868,7 @@ async function progressReport(
       count: null,
       keyEvents: null,
     }
+    await checkScope()
     try {
       const observed = await conversions.run(
         {
@@ -2850,7 +2878,7 @@ async function progressReport(
           startDate,
           endDate,
         },
-        ctx,
+        scopedAnalytics(ctx, checkScope),
       )
       const d = observed.data as {
         observed: boolean
@@ -2889,6 +2917,9 @@ async function progressReport(
       `Which GA4 event records a successful business action? Choose one with gwg-seo project conversions ${project.name}.`,
     )
   }
+  // Keep this outside the provider failure handler. An outdated weekly
+  // choice or approval invalidates the summary, including its notification.
+  await checkScope()
   const open = issues.filter((i) =>
     ['open', 'accepted', 'regressed'].includes(i.status),
   ).length
@@ -2940,7 +2971,8 @@ async function progressReport(
     reasons.push(
       'Notification settings changed during the run. No summary was sent.',
     )
-  else if (input.notify && profile.webhookUrl)
+  else if (input.notify && profile.webhookUrl) {
+    await checkScope()
     webhook = await postWebhook(
       profile.webhookUrl,
       {
@@ -2967,6 +2999,7 @@ async function progressReport(
       },
       ctx,
     )
+  }
   if (webhook && !webhook.delivered)
     reasons.push(webhook.error ?? 'Webhook delivery failed.')
   if (input.notify && !profile.webhookUrl)

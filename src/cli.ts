@@ -205,6 +205,16 @@ async function main() {
       'INVALID_INPUT',
       'Use --property, --event and --label for project setup. JSON parameters belong to reports run.',
     )
+  if (
+    command === 'project' &&
+    (action === 'add' || action === 'conversions') &&
+    flags.event !== undefined &&
+    !flags.event.trim()
+  )
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Use the exact GA4 event name or omit --event to review options.',
+    )
   const format = flags.format ?? 'json'
   if (!['json', 'html', 'markdown', 'csv', 'evidence-csv'].includes(format))
     throw new GwgError(
@@ -664,20 +674,32 @@ async function main() {
         analyticsProperty: flags.property ?? old?.analyticsProperty,
       })
       if (flags.property && (!created.conversionEvent || flags.event)) {
+        let result: Awaited<ReturnType<typeof setupGoal>>
         try {
-          const result = await setupGoal(projectName, !flags.event)
-          if (result?.saved) {
-            await emit({
-              ...(await store.project(projectName)),
-              checkpointStatus: result.checkpointStatus,
-            })
-            return
-          }
+          result = await setupGoal(projectName, !flags.event)
         } catch (error) {
-          process.stderr.write(
-            `Project saved. Conversion setup was unavailable. Retry with gwg-seo project conversions ${projectName}.\n`,
-          )
-          if (flags.event) throw error
+          const recovery = `Project saved. Conversion setup was unavailable. Retry with gwg-seo project conversions ${projectName}.`
+          if (flags.event) {
+            const detail = failure(error)
+            throw new GwgError(detail.code, `${detail.message} ${recovery}`)
+          }
+          process.stderr.write(`${recovery}\n`)
+          await emit(created)
+          return
+        }
+        if (result?.saved) {
+          await emit({
+            ...(await store.project(projectName)),
+            checkpointStatus: result.checkpointStatus,
+          })
+          return
+        }
+        // Keep the initial project fields for existing CLI consumers and
+        // return the same preview as a subsequent run. A missing or declined
+        // event must never be mistaken for a saved conversionEvent.
+        if (result && 'eventName' in result) {
+          await emit({ ...created, ...result, projectCreated: !old })
+          return
         }
         process.stderr.write(
           `Choose a GA4 conversion event with gwg-seo project conversions ${projectName}.\n`,

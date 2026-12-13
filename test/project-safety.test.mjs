@@ -419,3 +419,76 @@ test('library origin changes revoke scheduled delivery without exposing internal
     account,
   )
 })
+
+test('first project add returns the event preview and distinguishes project creation from a saved choice', async (t) => {
+  const { store, invoke, reads } = await lab(t)
+  const args = (name, event = 'Demo_Confirmed') => [
+    'project',
+    'add',
+    name,
+    '--url',
+    'https://demo.example/',
+    '--property',
+    '123',
+    '--event',
+    event,
+  ]
+  const empty = invoke(args('bad', ''))
+  assert.equal(JSON.parse(empty.stderr).error.code, 'INVALID_INPUT')
+  assert.equal(await reads(), '')
+  assert.equal(await store.read('project-bad'), undefined)
+  const first = invoke(args('new'))
+  assert.equal(first.status, 0, first.stderr)
+  assert.equal(first.stderr, '')
+  const result = JSON.parse(first.stdout)
+  assert.deepEqual(
+    [
+      result.name,
+      result.url,
+      result.analyticsProperty,
+      result.projectCreated,
+      result.saved,
+      result.eventName,
+      result.currentEvent,
+    ],
+    [
+      'new',
+      'https://demo.example/',
+      '123',
+      true,
+      false,
+      'Demo_Confirmed',
+      null,
+    ],
+  )
+  assert.equal(result.observed, true)
+  assert.equal(result.totals.count, 6)
+  assert.equal(result.organicOccurrences, 6)
+  assert.equal(result.checkpointStatus.state, 'off')
+  assert.match(result.nextStep, /confirm/)
+  assert.doesNotMatch(first.stdout, /pricing|fixture/)
+  assert.equal((await store.project('new')).conversionEvent, undefined)
+  const replay = JSON.parse(invoke(args('new')).stdout)
+  for (const key of Object.keys(replay))
+    assert.deepEqual(result[key], replay[key], key)
+  const saved = JSON.parse(invoke([...args('new'), '--confirm']).stdout)
+  assert.equal(saved.conversionEvent, 'Demo_Confirmed')
+  assert.equal(saved.checkpointStatus.state, 'off')
+  const missing = JSON.parse(
+    invoke([...args('missing'), '--confirm'], 'missing').stdout,
+  )
+  assert.equal(missing.saved, false)
+  assert.equal(missing.observed, false)
+  assert.equal(missing.totals.count, null)
+  assert.match(missing.nextStep, /No positive occurrences/)
+  const denied = invoke(args('restricted'), 'refuse')
+  assert.equal(denied.status, 1)
+  const { error } = JSON.parse(denied.stderr)
+  assert.equal(error.code, 'GOOGLE_API')
+  assert.match(
+    error.message,
+    /403.*Project saved.*project conversions restricted/,
+  )
+  assert.equal((await store.project('restricted')).conversionEvent, undefined)
+  assert.equal((await reads()).trim().split('\n').length, 5)
+})

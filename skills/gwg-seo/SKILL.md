@@ -29,7 +29,7 @@ Pick reports by question:
   match Google and Bing requests with `site.crawl-budget` only with an
   authorized single-origin log. Distinguish verified IPs from claimed agents.
 - For a forecast, use `search.forecast` and include the holdout error, assumptions and dates. Do not project unobserved dates as zero. Confirm the conversion definition and period before supplying conversion counts.
-- Ask what completed business action matters. With approved property access, run `analytics.conversions` with `discovery: true`. Show event names and counts. Ask which exact event records success, then wait for an answer. Preview the selected `eventName`. Confirm the business label and get explicit approval before setting `remember: true` with a matching project. Do not select by volume or change GA4. Treat counts, key events, CRM qualification and won amounts separately.
+- Ask what completed business action matters. On first setup, projectCreated true and saved false means the event is still unset. With approved property access, run `analytics.conversions` with `discovery: true`. Show event names and counts. Ask which exact event records success, then wait for an answer. Preview the selected `eventName`. Confirm the business label and get explicit approval before setting `remember: true` with a matching project. Do not select by volume or change GA4. Treat counts, key events, CRM qualification and won amounts separately.
 - For CRM evidence, ask whether to use an approved export, HubSpot or Salesforce. Check mappings for source, first visit, qualification, currency and associated deals. Select `provider: "salesforce"` explicitly for Salesforce. Never send CRM data to the hosted service.
 - For page citations, use a saved ai.visibility-score or ai.prompt-changes snapshot first. Check pageVerification expected, matched, other and unresolved. Withhold the rate when any search attempt is unresolved. Ask before any new provider calls or destination checks. Compare the full final address, including query parameters. A domain match alone cannot prove which page was cited. Never put a sensitive URL in the prompt.
 - For commercial outcomes, use `crm.organic-pipeline` and `crm.ai-referral-pipeline` with an authorized read-only account or local aggregate-safe export. Separate the first page, assistant referrer, qualified stage and unique associated deals. Report missing attribution. Keep keyword groups only when supplied with first-party evidence.
@@ -195,6 +195,11 @@ Fix first, then verify (saved project needed):
    Preview an authorized retry with `recheckControls: true` and `record: false`.
    For GA4, ask which completed action matters. Verify the exact saved property, event, single origin and distinct path scope. Ask permission for the reads. Preview with `record: false` and `outcomeGoal` set to those values. Only enable future reads using `project checkpoints` or a saved profile after explicit approval. Show the organic before and after counts independently of search clicks. Keep missing pages unknown and avoid adding overlapping checks.
    Check `checkpointStatus.state` before interpreting earlier measurements. A paused choice requires fresh approval even if the original event returns. Never reactivate it automatically. Check `checkpointMode` to distinguish a one-run request from a standing choice.
+   On `PROJECT_CHANGED`, stop. Check offline project status and prior saved
+   checkpoints privately before retrying. A failed step can leave later steps
+   skipped. Never reinstate approval automatically. Unknown organic comparisons
+   include pending retries. A completed deployment check alone says nothing
+   about conversion coverage.
 6. `reporting.progress` for the weekly summary. Check `excludedConversionChecks` and keep earlier comparisons separate from the current all-channel occurrences. `gwg-seo schedule` prints a
    job; install it only when the user asks (`--install`).
 
