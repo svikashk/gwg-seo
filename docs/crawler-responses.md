@@ -94,3 +94,7 @@ Look for `data.evidence` before reading `data.httpEvidence`. When verification i
 ## Copy into your agent
 
 > Use @getwickedgrowth/seo to compare my dated robots.txt copy with sanitized GET observations. Ask for the exact origin, paths and source type first. Keep the inputs local and use site.bot-access with robotsText and responseSample. Return the observed response counts, unknown policy rows, denied pairs on allowed paths and mixed pairs. Point to source rows without sharing raw URLs. Explain which request to investigate first and why. Treat crawler identities as claims. Ask before using a live policy, log file, vendor ranges or DNS. Do not change access settings.
+
+### Which name did the log actually contain?
+
+I tested eight fictional requests from one address in a fixture range. Only one supplied a single supported vendor product, GPTBot/1.0. A link ending in /GPTBot, a longer name such as notGPTBot and a line naming both GPTBot and Googlebot all failed the vendor check. Repeated mentions of the same product count once per request. The parser also declines vendor attribution for agent strings over 4,096 characters. A generic bot suffix can appear under Other bots without receiving vendor credit. Keep the full user agent and original client address when exporting logs. A missing product or an address belonging to a proxy limits what the report can verify.

@@ -363,3 +363,57 @@ test('verified log denials and mixed fetches join only exact sitemap GETs, retai
   assert.equal(missing.data.httpEvidence.unknownPolicy, 4)
   assert.ok(!missing.findings.some((f) => f.code === 'crawler-response-denied'))
 })
+
+test('common and edge logs grant no vendor credit to ambiguous products even inside a vendor range', async (t) => {
+  const ctx = await offline(t)
+  const file = join(ctx.store.root, 'claims.log')
+  const agents = [
+    'notGPTBot',
+    'Applebot-Extended',
+    'GPTBot Googlebot',
+    'https://example.com/GPTBot',
+    'ClaudeBot Claude-SearchBot',
+    'GPTBot/1.0 Google-Extended',
+    'GPTBot ' + 'x'.repeat(4100),
+    'Mozilla/5.0 (compatible; GPTBot/1.0; +https://example.com/GPTBot)',
+  ]
+  for (const edge of [false, true]) {
+    await writeFile(
+      file,
+      agents
+        .map((ua) =>
+          edge
+            ? JSON.stringify({
+                ClientIP: '192.0.2.1',
+                EdgeStartTimestamp: '2026-01-01T00:00:00Z',
+                ClientRequestURI: '/pricing',
+                EdgeResponseStatus: 200,
+                ClientRequestMethod: 'GET',
+                ClientRequestUserAgent: ua,
+              })
+            : log(ua),
+        )
+        .join('\n'),
+    )
+    const result = await runReport(
+      'site.access-logs',
+      { file, verify: true },
+      {
+        ...ctx,
+        allowFiles: true,
+        fetch: async (url) => {
+          assert.equal(String(url), 'https://openai.com/gptbot.json')
+          return Response.json({ prefixes: [{ ipv4Prefix: '192.0.2.0/24' }] })
+        },
+      },
+    )
+    assert.equal(result.data.parsed, agents.length)
+    const vendors = result.data.crawlers.filter(
+      (f) => f.family !== 'Other bots',
+    )
+    assert.deepEqual(
+      vendors.map((f) => [f.family, f.hits, f.verification.hits.verified]),
+      [['OpenAI GPTBot', 1, 1]],
+    )
+  }
+})

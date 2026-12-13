@@ -1,6 +1,7 @@
 import { CrawlSession, seedFromSitemaps } from '../crawl.js'
 import { type Finding, report, webUrl } from '../model.js'
-import { CRAWLERS, responseOutcome, responseUrl } from './crawler-responses.js'
+import { crawlerProduct } from './crawler-product.js'
+import { responseOutcome, responseUrl } from './crawler-responses.js'
 import {
   AI_FAMILIES,
   ClaimTracker,
@@ -21,22 +22,13 @@ export type CoverageInput = {
 
 type Hit = { hits: number; lastDay: string; statuses: Map<string, number> }
 
-const tokens = new Map(CRAWLERS.map(([name]) => [name.toLowerCase(), name]))
-// A URL in the comment field, a policy control or a look-alike label cannot
-// identify the requester. Never award one entry to two crawler products.
 function requestToken(ua: string, family: string) {
-  const matches = new Set<string>()
-  for (const part of ua.matchAll(
-    /(?:^|[\s(;,])([a-z][a-z\d_-]*)(?=\/|[\s);,]|$)/gi,
-  )) {
-    const name = tokens.get((part[1] ?? '').toLowerCase())
-    if (name) matches.add(name)
-  }
-  const [token] = matches
-  return matches.size === 1 && token && ROBOTS_TOKENS[family]?.includes(token)
-    ? token
-    : undefined
+  const product = crawlerProduct(ua)?.product
+  return ROBOTS_TOKENS[family]?.find((token) => token.toLowerCase() === product)
 }
+// Count rejected AI-like labels as unknown, never as attributable traffic.
+const possibleAI =
+  /gptbot|oai-searchbot|chatgpt-user|claudebot|claude-searchbot|claude-user|anthropic|perplexity|applebot|ccbot|bytespider|meta-external|facebookexternalhit|amazonbot/i
 
 export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
   const start = webUrl(input.url),
@@ -65,7 +57,14 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
     input.maxBytes,
     ctx,
     (e) => {
-      if (!e.family || !AI_FAMILIES.includes(e.family)) return
+      if (!e.family || !AI_FAMILIES.includes(e.family)) {
+        if (
+          (!e.family || e.family === 'Other bots') &&
+          possibleAI.test(e.agent)
+        )
+          unknownToken++
+        return
+      }
       if (e.host && e.host !== new URL(origin).host) {
         outsideHost++
         return

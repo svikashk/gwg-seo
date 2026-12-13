@@ -2,30 +2,10 @@ import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { type Finding, GwgError, report } from '../model.js'
+import { crawlerProduct } from './crawler-product.js'
 import { type Verdict, verifyCrawlers } from './deep-render-verify.js'
 import type { RunContext } from './shared.js'
 
-export const FAMILIES: [RegExp, string][] = [
-  [/adsbot-google/i, 'Google AdsBot'],
-  [/googlebot|google-inspectiontool|googleother/i, 'Google'],
-  [/google-extended/i, 'Google-Extended'],
-  [/bingbot|bingpreview/i, 'Bing'],
-  [/gptbot/i, 'OpenAI GPTBot'],
-  [/oai-searchbot/i, 'OpenAI SearchBot'],
-  [/chatgpt-user/i, 'OpenAI ChatGPT-User'],
-  [/claudebot|claude-searchbot|claude-user|anthropic/i, 'Anthropic'],
-  [/perplexity/i, 'Perplexity'],
-  [/applebot/i, 'Apple'],
-  [/ccbot/i, 'Common Crawl'],
-  [/bytespider/i, 'ByteDance'],
-  [/meta-externalagent|facebookexternalhit/i, 'Meta'],
-  [/amazonbot/i, 'Amazon'],
-  [/duckduckbot/i, 'DuckDuckGo'],
-  [/yandex/i, 'Yandex'],
-  [/baiduspider/i, 'Baidu'],
-  [/ahrefsbot|semrushbot|mj12bot|dotbot/i, 'SEO tools'],
-  [/bot|crawler|spider|slurp/i, 'Other bots'],
-]
 /** Crawler families that fetch content for AI assistants or model training. */
 export const AI_FAMILIES = [
   'OpenAI GPTBot',
@@ -127,7 +107,7 @@ function edgeRecord(
     truncated: path.length > 300 || query.length > 300,
     status: String(code),
     agent: ua.slice(0, 4096),
-    family: FAMILIES.find(([re]) => re.test(ua))?.[1],
+    family: crawlerProduct(ua)?.family,
   }
 }
 function edgeLine(line: string, fields: string[]) {
@@ -291,7 +271,7 @@ export async function readLog(
         truncated: path.length > 300 || query.length > 300,
         status: m[5] ?? '000',
         agent,
-        family: FAMILIES.find(([re]) => re.test(agent))?.[1],
+        family: crawlerProduct(agent)?.family,
       })
     }
   } finally {
@@ -382,6 +362,7 @@ export async function serverLogs(
     input.verify
       ? 'User agents were checked against vendors’ published IP ranges and documented reverse-DNS domains where available; families without either remain unverifiable.'
       : 'User-agent strings are self-declared. Run with verify: true to check published IP ranges and reverse DNS before acting.',
+    'A vendor claim requires one supported product name. Mixed products, policy controls, embedded names and names in URLs cannot establish a vendor claim.',
     ...read.reasons,
     ...(limitedPaths
       ? [
