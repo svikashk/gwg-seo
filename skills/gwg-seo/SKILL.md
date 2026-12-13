@@ -265,6 +265,13 @@ scorecard. Count a name plus host once. Compare `mentionRule` with
 `previousMentionRule`. If `comparable` is false, withhold mention changes.
 A matched citation comparison requires its own provider evidence.
 
+Check for shared domains before dispatch. Ask for distinct hosts or omit a
+shared host for a names-only comparison. Under `entity-text-v3`, Acme Pro
+alone gives Acme no separate vote when both are tracked. Confirm a second
+occurrence before assigning both. Attribute a host only to the most specific
+configured scope. Inspect ambiguous historic answers before comparing periods
+and withhold discovery rankings when overlapping labels cannot be rechecked.
+
 Check `promptScope` and `namedEntities` before collection and inspect
 `promptBreakdown.groups` for each provider. Report planned and eligible
 attempts. Neutral means no tracked name or domain matched. Withhold discovery

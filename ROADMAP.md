@@ -4,6 +4,8 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 
 ## 01 / Protect decisions from weak evidence
 
+- [x] Count a contained product name once, assign nested citations to the most specific supplied host, refuse duplicate owners and protect historic comparisons. Exercise price checks, provider simulations, saved weekly data, browser capture and CSV.
+
 - [x] Separate questions naming a tracked brand or domain from neutral discovery. Retain combined counts, suppress discovery alerts for named questions and test incomplete samples in simulated and captured runs.
 
 - [x] Test nested audit paths when the homepage allows crawlers and the supplied URL blocks one. Separate rules from observed fetches.

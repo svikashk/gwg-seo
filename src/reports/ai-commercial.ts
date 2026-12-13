@@ -13,6 +13,7 @@ import {
   planResearch,
   type Research,
   type ResearchInput,
+  unresolvedOverlap,
 } from './ai-research.js'
 import { promptGroups } from './entity-mentions.js'
 import { type RunContext, round } from './shared.js'
@@ -66,7 +67,9 @@ export async function commercialRun(
   const run = await obtain(input, ctx, true)
   const raw = run.research
   const weights = weightsFor(raw.prompts, values)
-  const answers = raw.answers.filter(countableAnswer)
+  const answers = unresolvedOverlap(raw)
+    ? []
+    : raw.answers.filter(countableAnswer)
   const research = { ...raw, answers }
   const evidenceCoverage = coverageOf(raw)
   const commercial = priorities(research, weights)
@@ -121,10 +124,13 @@ export const evidenceNotes = [
   'Incomplete answers and search-enabled answers without observed search stay out of rates. Complete model-only and legacy answers can support text mentions only. Provider citation rates need non-empty source annotations with attributable domains. Empty or missing source metadata means unknown.',
 ]
 export function coverageOf(r: Research) {
-  const included = r.answers.filter(countableAnswer)
+  const included = unresolvedOverlap(r) ? [] : r.answers.filter(countableAnswer)
   return {
     expected: r.providers.length * r.prompts.length * (r.samples ?? 1),
     received: r.answers.length,
+    ...(unresolvedOverlap(r)
+      ? { ambiguousAnswers: r.answers.filter(countableAnswer).length }
+      : {}),
     included: included.length,
     incomplete: r.answers.filter((a) => a.incomplete).length,
     searchUnobserved: r.answers.filter(

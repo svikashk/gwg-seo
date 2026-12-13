@@ -9,13 +9,20 @@ import {
 } from './ai-evidence.js'
 import {
   CAPTURE_SURFACES,
+  ensureDistinctHosts,
   entity,
   MAX_PROMPTS,
+  OVERLAP_NOTE,
   type Research,
   type ResearchInput,
   validDomain,
 } from './ai-research.js'
-import { labelPrompts, MENTION_RULE, nameKey } from './entity-mentions.js'
+import {
+  hasOverlap,
+  labelPrompts,
+  MENTION_RULE,
+  nameKey,
+} from './entity-mentions.js'
 
 export const captureField = z
   .strictObject({
@@ -105,6 +112,7 @@ export function analyzeCapture(
       'INVALID_INPUT',
       'Supply distinct brand and competitor names.',
     )
+  ensureDistinctHosts([brand, ...competitors])
   const texts = input.prompts?.length
     ? input.prompts
     : [...new Set(capture.answers.map((row) => row.prompt))]
@@ -220,6 +228,7 @@ export function analyzeCapture(
     'Only text mentions and their order can be assessed. Search activity, retrieval, generated links, attached citations, verified destinations and visits are unknown. No provider calls were made.',
     'Missing and incomplete answers stay out of mention rates. Check the planned sample size and inspect the original wording before acting.',
   ]
+  if (hasOverlap([brand, ...competitors])) reasons.push(OVERLAP_NOTE)
   if (!input.prompts?.length)
     reasons.push(
       'The prompt list was derived from the supplied answers. Entirely absent prompts cannot be counted unless you provide the planned list.',

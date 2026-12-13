@@ -1,5 +1,5 @@
 // Shared by the local reports and the paste-in browser tracker. No I/O.
-export const MENTION_RULE = 'entity-text-v2'
+export const MENTION_RULE = 'entity-text-v3'
 export function nameKey(value: string) {
   return value.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase()
 }
@@ -88,40 +88,128 @@ export function textHosts(text: string) {
   ]
 }
 
-function first({ prose, hosts }: ReturnType<typeof scan>, entity: Entity) {
-  const name = nameKey(entity.name)
-  const domain = entity.domain.toLowerCase().replace(/^www\./, '')
-  const match = name ? brandPattern(name).exec(prose) : null
-  const host = hosts.find(
-    (h) =>
-      h.value === name ||
-      (domain && (h.value === domain || h.value.endsWith(`.${domain}`))),
+function canonicalHost(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/^www\./, '')
+    .replace(/\.$/, '')
+}
+function within(h: string, scope: string) {
+  return !!scope && (h === scope || h.endsWith(`.${scope}`))
+}
+function literalHost(name: string) {
+  const label = canonicalHost(nameKey(name))
+  return /^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/.test(label) ? label : ''
+}
+
+// A host-shaped literal can match visible text. It never supplies missing
+// ownership for provider metadata, checks or attribution.
+export function conflictingDomain(entities: Entity[]) {
+  const claimed = new Set<string>()
+  for (const e of entities) {
+    for (const scope of new Set([
+      canonicalHost(e.domain),
+      literalHost(e.name),
+    ])) {
+      if (!scope) continue
+      if (claimed.has(scope)) return true
+      claimed.add(scope)
+    }
+  }
+  return false
+}
+
+export function ownsHost(
+  host: string,
+  domain: string,
+  competitors: Entity[] = [],
+) {
+  const h = canonicalHost(host),
+    scope = canonicalHost(domain)
+  return (
+    within(h, scope) &&
+    !competitors.some((c) => {
+      const other = canonicalHost(c.domain)
+      return other.length >= scope.length && within(h, other)
+    })
   )
-  const i = host
-    ? match
-      ? Math.min(match.index, host.index)
-      : host.index
-    : (match?.index ?? -1)
-  const matchedBy: 'name' | 'domain' | 'both' | null = match
-    ? host
-      ? 'both'
-      : 'name'
-    : host
-      ? 'domain'
-      : null
-  return { i, matchedBy }
+}
+
+export function hostOwner<T extends { domain: string }>(
+  host: string,
+  entities: T[],
+) {
+  const h = canonicalHost(host)
+  let winner: T | undefined
+  let best = 0
+  for (const e of entities) {
+    const scope = canonicalHost(e.domain)
+    if (scope.length < best || !within(h, scope)) continue
+    winner = scope.length === best ? undefined : e
+    best = scope.length
+  }
+  return winner
+}
+
+export function hasOverlap(entities: Entity[]) {
+  if (conflictingDomain(entities)) return true
+  return entities.some((e) => {
+    const domain = canonicalHost(e.domain)
+    const re = brandPattern(nameKey(e.name))
+    return entities.some(
+      (other) =>
+        other !== e &&
+        (within(canonicalHost(other.domain), domain) ||
+          within(literalHost(other.name), domain) ||
+          (!!e.name.trim() && re.test(nameKey(other.name)))),
+    )
+  })
 }
 
 /** Offset in the normalized text, sufficient for relative order only. */
 export function mentionIndex(text: string, entity: Entity) {
-  return first(scan(text), entity).i
+  return mentionOrder(text, [entity])[0]?.i ?? -1
 }
 
 export function mentionOrder<T extends Entity>(text: string, entities: T[]) {
-  const content = scan(text)
+  const { prose, hosts } = scan(text)
+  const names = new Map<T, number>()
+  const domains = new Map<T, number>()
+  const literals = new Map<string, T>()
+  // Sweep from the left, longest first at each offset. Suppress only a
+  // contained span. A later standalone occurrence still has its own rank.
+  const spans: { start: number; end: number; e: T }[] = []
+  for (const e of entities) {
+    const name = nameKey(e.name)
+    const literal = literalHost(e.name)
+    if (literal) literals.set(literal, e)
+    if (!name) continue
+    const re = brandPattern(name)
+    const all = new RegExp(re.source, 'giu')
+    for (const m of prose.matchAll(all)) {
+      spans.push({ start: m.index, end: m.index + m[0].length, e })
+    }
+  }
+  spans.sort((a, b) => a.start - b.start || b.end - a.end)
+  let end = 0
+  for (const span of spans) {
+    if (span.end <= end) continue
+    end = span.end
+    if (!names.has(span.e)) names.set(span.e, span.start)
+  }
+  for (const h of hosts) {
+    const winner = literals.get(h.value) ?? hostOwner(h.value, entities)
+    if (winner && !domains.has(winner)) domains.set(winner, h.index)
+  }
   return entities
-    .map((e) => ({ e, ...first(content, e) }))
-    .filter((x) => x.i >= 0)
+    .flatMap((e) => {
+      const n = names.get(e),
+        d = domains.get(e)
+      if (n === undefined && d === undefined) return []
+      const matchedBy: 'name' | 'domain' | 'both' =
+        n === undefined ? 'domain' : d === undefined ? 'name' : 'both'
+      return [{ e, i: Math.min(n ?? Infinity, d ?? Infinity), matchedBy }]
+    })
     .sort((a, b) => a.i - b.i)
 }
 

@@ -37,6 +37,7 @@ import {
   SAMPLE_NOTE,
   snapshotField,
   statsOf,
+  unresolvedOverlap,
   validateSampleSlots,
 } from './ai-research.js'
 import { answerReview, reviewField } from './ai-review.js'
@@ -123,6 +124,14 @@ const mentionResearch = define({
 })
 
 type Ref = { prompt: string; provider: string }
+// Imported snapshots can retain a stale promptSetKey after edits.
+function trackingIdentity(r: Research) {
+  return JSON.stringify([
+    r.brand.name,
+    r.brand.domain,
+    r.competitors.map((c) => JSON.stringify([c.name, c.domain])).sort(),
+  ])
+}
 const promptObservations = define({
   id: 'ai.prompt-changes',
   category: 'ai',
@@ -179,6 +188,10 @@ const promptObservations = define({
         continue
       try {
         validateSampleSlots(saved.data)
+        if (trackingIdentity(saved.data) !== trackingIdentity(research)) {
+          skipped++
+          continue
+        }
       } catch {
         skipped++
         continue
@@ -194,7 +207,10 @@ const promptObservations = define({
         latest = at
       }
     }
-    if (skipped) reasons.push(`${skipped} unreadable snapshots were skipped.`)
+    if (skipped)
+      reasons.push(
+        `${skipped} unreadable snapshots were skipped. Check saved schedules and tracked entity definitions.`,
+      )
     const changes = {
       brandMentionGained: [] as Ref[],
       brandMentionLost: [] as Ref[],
@@ -207,10 +223,13 @@ const promptObservations = define({
     }
     // Older snapshots may have counted unobserved searches as misses.
     if (previous) previous = reviewMentions(previous)
-    const sameRule = previous?.mentionRule === research.mentionRule
+    const sameRule =
+      previous?.mentionRule === research.mentionRule &&
+      !unresolvedOverlap(research) &&
+      (!previous || !unresolvedOverlap(previous))
     if (previous && !sameRule)
       reasons.push(
-        'The saved runs used different mention rules. Mention, position and competitor changes are withheld. Citation metadata is compared separately. Start a new baseline using the current rule.',
+        'The saved runs used different mention rules or have unresolved overlapping names. Mention, position and competitor changes are withheld. Citation metadata is compared separately. Start a new baseline using the current rule.',
       )
     const before = previous
       ? samplingStats(previous.answers, previous.competitors, previous.brand)
@@ -685,10 +704,14 @@ const factCheck = define({
       coverage,
     } = await loadSnapshot(input.snapshot, ctx)
     const reasons = [
-      ...(r.capture || r.mentionRule === 'legacy' ? coverage.reasons : []),
+      ...(r.capture || r.mentionRule === 'legacy' || unresolvedOverlap(r)
+        ? coverage.reasons
+        : []),
       'Checks compare your supplied values with up to ten captured brand sentences per complete answer. Keywords select candidate sentences. Review quoted context, currency, units, negation, time and plans. A mismatch is a lead for review. It does not prove a hallucination.',
     ]
-    const answers = r.answers.filter((a) => !a.incomplete)
+    const answers = unresolvedOverlap(r)
+      ? []
+      : r.answers.filter((a) => !a.incomplete)
     if (answers.some((a) => !a.brandSentences))
       reasons.push(
         'Older snapshots store excerpts only. Claims outside them cannot be checked.',
@@ -699,10 +722,12 @@ const factCheck = define({
       const evidence = []
       for (const a of answers) {
         const check = checkFact(
-          a.brandSentences ?? sentencesMentioning(a.excerpt, r.brand),
+          a.brandSentences ??
+            sentencesMentioning(a.excerpt, r.brand, 10, r.competitors),
           fact,
           r.brand,
           a.brand.mentioned,
+          r.competitors,
         )
         counts[check.verdict] = (counts[check.verdict] ?? 0) + 1
         if (check.verdict === 'contradicted' || check.verdict === 'mixed') {

@@ -12,7 +12,6 @@ import type { LocalStore } from '../store.js'
 import {
   citationEvidence,
   countableAnswer,
-  onDomain as matchesDomain,
   sourceDomain,
 } from './ai-evidence.js'
 import { hostOf } from './ai-html.js'
@@ -27,7 +26,15 @@ import {
 import { assistant } from './ai-sources.js'
 import { pathOnly } from './conversions.js'
 import { linkReports } from './deep-offsite-links.js'
-import { classifyPrompt } from './entity-mentions.js'
+import {
+  classifyPrompt,
+  conflictingDomain,
+  hasOverlap,
+  hostOwner,
+  MENTION_RULE,
+  nameKey,
+  ownsHost,
+} from './entity-mentions.js'
 import { cmp, fetchRows } from './search-lib.js'
 import {
   addDays,
@@ -180,7 +187,32 @@ function validSample(a: Answer, repeats = 1) {
   )
 }
 
-function citationScope(run: Research) {
+// Compare saved definitions, even when an imported promptSetKey is stale.
+// Treat competitor order and normalized spelling as immaterial.
+function trackingScope(run: Research, domain: string) {
+  const brand = { name: run.brand?.name ?? '', domain }
+  const competitors = (run.competitors ?? []).map((c) => ({
+    name: c?.name ?? '',
+    domain: c?.domain ? hostOf(c.domain) : '',
+  }))
+  const entities = [brand, ...competitors]
+  const signature = JSON.stringify([
+    nameKey(brand.name),
+    domain,
+    competitors.map((c) => JSON.stringify([nameKey(c.name), c.domain])).sort(),
+  ])
+  return {
+    brand,
+    competitors,
+    signature,
+    ambiguous: conflictingDomain(entities),
+    legacyOverlap: run.mentionRule !== MENTION_RULE && hasOverlap(entities),
+    owns: (host: string) => ownsHost(host, domain, competitors),
+  }
+}
+
+function citationScope(run: Research, domain: string) {
+  const tracking = trackingScope(run, domain)
   const searchProviders = run.providers.filter((provider) => {
     if (run.mode === 'search') return true
     if (run.mode === 'provider-default')
@@ -208,6 +240,7 @@ function citationScope(run: Research) {
       continue
     const key = sampleKey(a)
     if (
+      tracking.ambiguous ||
       !validSample(a, repeats) ||
       conflicts.has(key) ||
       !expected.has(key) ||
@@ -221,7 +254,15 @@ function citationScope(run: Research) {
   const signature = JSON.stringify(
     [...eligible].map((a) => [sampleKey(a), a.model]).sort(),
   )
-  return { eligible, signature, expected: expected.size, excluded, duplicates }
+  return {
+    eligible,
+    signature,
+    expected: expected.size,
+    excluded,
+    duplicates,
+    tracking,
+    rule: run.mentionRule ?? 'legacy',
+  }
 }
 function onDomain(url: string, domain: string) {
   const h = hostOf(url)
@@ -380,11 +421,12 @@ const citations = define({
         Array.isArray(r.report.data.answers) &&
         (!requested ||
           !r.report.data.brand?.domain ||
-          r.report.data.brand.domain === requested) &&
+          hostOf(r.report.data.brand.domain) === requested) &&
         (!input.promptSetKey ||
           r.report.data.promptSetKey === input.promptSetKey),
     )
-    const domain = requested || candidates.at(-1)?.report.data.brand?.domain
+    const domain =
+      requested || hostOf(candidates.at(-1)?.report.data.brand?.domain ?? '')
     if (!domain)
       throw new GwgError(
         'INVALID_INPUT',
@@ -401,6 +443,8 @@ const citations = define({
     const usable = candidates.filter((r) => {
       if (
         r.report.data.promptSetKey !== promptSetKey ||
+        (r.report.data.brand?.domain &&
+          hostOf(r.report.data.brand.domain) !== domain) ||
         observedAt.has(Date.parse(r.report.generatedAt))
       )
         return false
@@ -411,9 +455,47 @@ const citations = define({
       reasons.push(
         'Excluded unrelated prompt sets, duplicate observations and mismatched domains. Specify promptSetKey to select a different series.',
       )
-    const scopes = usable.map((run) => citationScope(run.report.data))
+    const scopes = usable.map((run) => citationScope(run.report.data, domain))
+    const ambiguousOwners = scopes.some((s) => s.tracking.ambiguous)
+    const changedOwners = scopes.some(
+      (s) => s.tracking.signature !== scopes[0]?.tracking.signature,
+    )
+    const changedRule = scopes.some((s) => s.rule !== scopes[0]?.rule)
+    if (ambiguousOwners)
+      reasons.push(
+        'A saved run assigns one domain to multiple tracked entities. Its answers were excluded. Use distinct hosts or track names alone.',
+      )
+    if (changedOwners || changedRule)
+      reasons.push(
+        'Saved runs use different tracked names, domains or mention rules. Compare runs with the same definitions before inferring a loss.',
+      )
+    if (
+      targetPage &&
+      scopes.some(
+        (s) => !s.tracking.ambiguous && !s.tracking.owns(hostOf(targetPage)),
+      )
+    )
+      throw new GwgError(
+        'INVALID_INPUT',
+        'The targetPage matches a more specific competitor domain. Use a page on the selected brand domain.',
+      )
+    // One GA4 window spans the whole ledger. Do not join any host that
+    // belongs to a tracked competitor in one of the selected observations.
+    const referralCompetitors = [
+      ...new Map(
+        scopes.flatMap((s) =>
+          s.tracking.competitors.map((c) => [c.domain, c] as const),
+        ),
+      ).values(),
+    ]
+    notes.push(
+      'The most specific configured domain receives each citation. A competitor subdomain is excluded from the parent brand and its referral join.',
+    )
     let incompleteSeries =
       !scopes.length ||
+      ambiguousOwners ||
+      changedOwners ||
+      changedRule ||
       (!!input.snapshots?.length && usable.length !== runs.length) ||
       candidates.filter((r) => r.report.data.promptSetKey === promptSetKey)
         .length !== usable.length ||
@@ -453,9 +535,9 @@ const citations = define({
     const promptBrandCited = new Map<string, boolean>()
     usable.forEach((run, index) => {
       const at = run.report.generatedAt
-      const competitorDomains = (run.report.data.competitors ?? [])
-        .map((c) => c.domain)
-        .filter(Boolean)
+      const scope = scopes[index]
+      if (!scope || scope.tracking.ambiguous) return
+      const { tracking } = scope
       const data = run.report.data
       if (
         data.skippedCalls ||
@@ -476,8 +558,8 @@ const citations = define({
           incompleteSeries = true
           continue
         }
-        if (!scopes[index]?.eligible.has(a)) continue
-        const checked = checkedDestinations(a, domain)
+        if (!scope.eligible.has(a)) continue
+        const checked = checkedDestinations(a, domain, tracking.competitors)
         if (!checked && a.evidence.verifiedCitations != null) {
           incompleteSeries = true
           reasons.push(
@@ -511,14 +593,24 @@ const citations = define({
           if (target) verifiedKeys.add(key)
         }
         const urls = [...byKey.values()]
-        let brandCited = a.brand.cited === true && data.brand.domain === domain
-        if (brandCited && !urls.some((u) => onDomain(u, domain))) {
+        // An older parent-domain flag may have counted a competitor's
+        // subdomain. Reconstruct ownership from the attached annotations.
+        const brandCited = a.evidence.citedSources.some((s) =>
+          tracking.owns(sourceDomain(s)),
+        )
+        if (
+          (brandCited && !urls.some((u) => tracking.owns(hostOf(u)))) ||
+          (a.brand.cited === true &&
+            data.brand.domain === domain &&
+            !a.evidence.citedSources.some((s) =>
+              onDomain(sourceDomain(s), domain),
+            ))
+        ) {
           unresolvedBrandCitations++
           incompleteSeries = true
         }
         for (const raw of urls) {
-          if (onDomain(raw, domain)) {
-            brandCited = true
+          if (tracking.owns(hostOf(raw))) {
             const key = urlKey(raw)
             const s = own.get(key) ?? {
               url: raw,
@@ -538,10 +630,7 @@ const citations = define({
             own.set(key, s)
             continue
           }
-          const host = hostOf(raw)
-          const match = competitorDomains.find(
-            (d) => host === d || host.endsWith(`.${d}`),
-          )
+          const match = hostOwner(hostOf(raw), tracking.competitors)?.domain
           if (!match) continue
           const key = urlKey(raw)
           const c = competitorUrls.get(key) ?? {
@@ -556,17 +645,8 @@ const citations = define({
         }
         if (
           !namedQuestions.has(a.prompt) &&
-          classifyPrompt(
-            a.prompt,
-            {
-              name: data.brand?.name ?? '',
-              domain: data.brand?.domain || domain,
-            },
-            (data.competitors ?? []).map((c) => ({
-              name: c.name ?? '',
-              domain: c.domain ?? '',
-            })),
-          ).promptScope !== 'neutral'
+          classifyPrompt(a.prompt, tracking.brand, tracking.competitors)
+            .promptScope !== 'neutral'
         )
           namedQuestions.add(a.prompt)
         promptBrandCited.set(
@@ -691,7 +771,11 @@ const citations = define({
       referredNotCited: { landingPage: string; sessions: number }[]
     }
     let referrals: ReferralJoin | null = null
-    if (input.property) {
+    if (input.property && ambiguousOwners)
+      reasons.push(
+        'GA4 referral join withheld because a tracked domain has conflicting owners.',
+      )
+    if (input.property && !ambiguousOwners) {
       try {
         const g = await ga4Rows(
           input.property,
@@ -742,7 +826,7 @@ const citations = define({
             excludedRows++
             continue
           }
-          if (!onDomain(host, domain)) continue
+          if (!ownsHost(host, domain, referralCompetitors)) continue
           const landing = String(r.landingPage ?? '')
           const path = pathOnly(landing)
           const value = Number(r.sessions)
@@ -799,7 +883,7 @@ const citations = define({
           p.aiReferralSessions = sessionsByPath.get(path) ?? null
         }
         const notReferred = pages.filter(
-          (p) => p.aiReferralSessions === 0 && !partial,
+          (p) => p.aiReferralSessions === 0 && !partial && !incompleteSeries,
         )
         const unmatched = pages.filter(
           (p) => p.aiReferralSessions === null && !withheldPaths.has(p.key),
@@ -1070,7 +1154,7 @@ const shareOfVoice = define({
       )
     const notes = [
       'Snapshot weeks begin on Monday UTC. Positions use the latest observation per keyword in each week. Scores are descriptive visibility indices, not percentages of a market or observed traffic.',
-      'Only adjacent snapshot weeks with matching samples can raise a drop finding. Overlapping, reversed or incomplete rank windows are excluded from alerts. Check provider and device changes separately.',
+      'Only adjacent snapshot weeks with matching samples and tracked names and domains can raise a drop finding. Attribution uses the most specific configured domain. Overlapping, reversed or incomplete rank windows are excluded from alerts. Check provider and device changes separately.',
       'Clicks are sums of returned matching query rows. A missing match is unknown. Groups can overlap. A citation is provider attribution, separate from verification or referrals.',
     ]
     if ((await store.ids('snapshot-')).length > SCAN_LIMIT)
@@ -1197,6 +1281,9 @@ const shareOfVoice = define({
     }
     const aiByWeek = new Map<string, Answer[]>()
     const mentionRules = new Map<Answer, string>()
+    const tracking = new Map<Answer, ReturnType<typeof trackingScope>>()
+    let ambiguousOwners = 0,
+      legacyOverlaps = 0
     const failedWeeks = new Set<string>()
     let shortRuns = 0
     let brandName: string | undefined
@@ -1206,7 +1293,7 @@ const shareOfVoice = define({
         ignored++
         continue
       }
-      const label = d.brand?.name?.trim().toLowerCase()
+      const label = nameKey(d.brand?.name ?? '')
       if (brandName && label !== brandName)
         throw new GwgError(
           'INVALID_INPUT',
@@ -1214,6 +1301,15 @@ const shareOfVoice = define({
         )
       brandName = label
       const w = weekOf(r.generatedAt)
+      const answers = aiByWeek.get(w) ?? []
+      // Keep failed weeks visible so an older fall does not look current.
+      aiByWeek.set(w, answers)
+      if (trackingScope(d, domain).ambiguous) {
+        ambiguousOwners++
+        failedWeeks.add(w)
+        excluded += d.answers.length
+        continue
+      }
       try {
         d = reviewMentions(d)
       } catch {
@@ -1221,7 +1317,11 @@ const shareOfVoice = define({
         excluded += d.answers.length
         continue
       }
-      const answers = aiByWeek.get(w) ?? []
+      const scope = trackingScope(d, domain)
+      if (scope.legacyOverlap) {
+        legacyOverlaps++
+        failedWeeks.add(w)
+      }
       const { conflicts } = sampleCollisions(d)
       // Legacy weekly inputs can omit the schedule. When it exists, two
       // identically clipped weeks still cannot support a comparison.
@@ -1253,13 +1353,21 @@ const shareOfVoice = define({
           failedWeeks.add(w)
           continue
         }
+        tracking.set(a, scope)
         mentionRules.set(a, d.mentionRule ?? 'legacy')
         answers.push(a)
       }
       if (d.failures?.length || d.skippedCalls) failedWeeks.add(w)
       excluded += (d.failures?.length ?? 0) + (d.skippedCalls ?? 0)
-      aiByWeek.set(w, answers)
     }
+    if (ambiguousOwners)
+      reasons.push(
+        `${ambiguousOwners} saved AI runs assign one domain to multiple tracked entities. Their answers were excluded. Use distinct hosts or track names alone.`,
+      )
+    if (legacyOverlaps)
+      reasons.push(
+        `${legacyOverlaps} older AI runs have overlapping labels or domains and lack complete text for rescoring. Affected mention rates and AI scores are withheld. Citation rates use the most specific configured domain.`,
+      )
     if (ignored)
       notes.push(
         String(ignored) +
@@ -1333,6 +1441,7 @@ const shareOfVoice = define({
     const findings: Finding[] = []
     const series = groups.map((g) => {
       let previousSignature = ''
+      const definitions = new Set<string>()
       const points = allWeeks.map((week, i) => {
         const ranks = rankByWeek.get(week)
         const tracked = g.keywords.filter((k) => ranks?.has(k))
@@ -1354,11 +1463,17 @@ const shareOfVoice = define({
             ) || matches(g, q)
           )
         })
+        const scopes = new Set(answers.map((a) => tracking.get(a)?.signature))
+        for (const scope of scopes) if (scope) definitions.add(scope)
+        const mixed = scopes.size > 1
         const rules = new Set(answers.map((a) => mentionRules.get(a)))
         const mentionRule =
           rules.size > 1 ? 'mixed' : (rules.values().next().value ?? null)
         const mentionRate =
-          answers.length && rules.size === 1
+          answers.length &&
+          rules.size === 1 &&
+          !mixed &&
+          !answers.some((a) => tracking.get(a)?.legacyOverlap)
             ? answers.filter((a) => a.brand.mentioned).length / answers.length
             : null
         const typed = answers.filter(
@@ -1368,10 +1483,10 @@ const shareOfVoice = define({
             citationEvidence(a),
         )
         const citationRate =
-          typed.length && typed.length === answers.length
+          typed.length && typed.length === answers.length && !mixed
             ? typed.filter((a) =>
                 a.evidence?.citedSources.some((s) =>
-                  matchesDomain(sourceDomain(s), domain ?? ''),
+                  tracking.get(a)?.owns(sourceDomain(s)),
                 ),
               ).length / typed.length
             : null
@@ -1386,6 +1501,7 @@ const shareOfVoice = define({
           tracked.map((k) => [k, ranks?.get(k)?.source]),
           aiScore !== null,
           mentionRule,
+          [...scopes].sort(),
           answers
             .map((a) => JSON.stringify([sampleKey(a), a.model, a.mode]))
             .sort(),
@@ -1406,6 +1522,7 @@ const shareOfVoice = define({
           )
         })
         const comparableToPrevious =
+          !mixed &&
           mentionRule !== 'mixed' &&
           !incompleteRanks &&
           !overlappingRanks &&
@@ -1474,6 +1591,10 @@ const shareOfVoice = define({
       )
         reasons.push(
           'Different mention rules in saved answers. Mixed weeks have no mention rate or AI score. Changes across rules are withheld.',
+        )
+      if (definitions.size > 1)
+        reasons.push(
+          `Tracked competitor definitions changed for ${g.name}. Mixed weeks have no AI rates. Compare adjacent weeks with matching names and domains.`,
         )
       if (points.some((p) => p.incompleteRanks))
         reasons.push(

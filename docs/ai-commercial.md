@@ -106,6 +106,12 @@ For each prompt and provider, the tool multiplies your value by the larger measu
 
 A pair requires all planned sample numbers. A citation gap rate also requires domains for every tracked entity and attributable citation evidence across the entire pair. When only the mention gap is measurable, the priority uses that rate alone. Within each section, rows without supplied weights follow scored rows, ordered by the strongest measurable gap rate. Read `mode`, `complete` and `citationAnswers` before comparing rows. A complete single sample can still be highly variable.
 
+### Compare a parent domain with a product subdomain
+
+I simulated a response that named Acme but cited only `docs.pro.acme.example`. I configured Acme on `acme.example` and Acme Pro on `pro.acme.example`. The citation went to Acme Pro. A 35-point question earned 35 discovery points from the citation gap even though the text mentioned Acme. Verification skipped the competitor address. If an Acme link redirects to the tracked product host, inspect the original annotation and leave the parent destination unverified.
+
+In `ai.citations`, a rival subdomain stays out of the parent page list and the GA4 referral join. Check the tracked definitions before comparing weeks. A different name, host or matching rule can change eligibility. A mixed week or uncertain older name match cannot establish a drop. Review [the four-reply example](manual-answers.md#separate-a-product-from-its-parent-brand) to see why.
+
 ### Investigate publishers without overstating the evidence
 
 The original `gaps` list focuses on individual answers that omitted the brand in text and had no observed brand citation. Read `citationEvidenceAvailable` before interpreting those omissions. The commercial table also detects cases where the brand appeared in text yet only competitors received domain citations.

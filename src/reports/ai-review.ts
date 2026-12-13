@@ -7,7 +7,7 @@ import {
   citationEvidence,
   countableAnswer,
 } from './ai-evidence.js'
-import type { Research } from './ai-research.js'
+import { type Research, unresolvedOverlap } from './ai-research.js'
 import { round } from './shared.js'
 
 const labelField = z.strictObject({
@@ -240,7 +240,7 @@ export function answerReview(
       selected,
       labels,
       'mentioned',
-      (a) => typeof a.brand.mentioned === 'boolean',
+      (a) => !unresolvedOverlap(r) && typeof a.brand.mentioned === 'boolean',
     ),
     citations: audit(selected, labels, 'cited', measurable),
     rows,

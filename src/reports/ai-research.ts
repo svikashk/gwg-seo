@@ -29,21 +29,24 @@ import {
   type CaptureSurface,
   citationEvidence,
   type Entity,
-  mentionIndex,
-  onDomain,
   type SamplingRow,
   samplingStats,
   sentencesMentioning,
   sourceDomain,
+  sourceMatches,
   type VerifiedCitation,
 } from './ai-evidence.js'
 import { hostOf } from './ai-html.js'
 import { googleAiMode, googleAiOverview } from './deep-offsite-links.js'
 import {
+  conflictingDomain,
+  hasOverlap,
+  hostOwner,
   labelPrompts,
   MENTION_RULE,
   mentionOrder,
   nameKey,
+  ownsHost,
 } from './entity-mentions.js'
 import type { RunContext } from './shared.js'
 
@@ -247,7 +250,7 @@ export type GoogleAiResult = {
   costUsd: number | null
 }
 export type Research = {
-  mentionRule?: typeof MENTION_RULE | 'legacy'
+  mentionRule?: typeof MENTION_RULE | 'entity-text-v2' | 'legacy'
   brand: Entity
   competitors: Entity[]
   providers: Answer['provider'][]
@@ -350,7 +353,11 @@ export const pageKey = citationAddress
 
 // Only provider annotations with unambiguous, successful brand checks can
 // establish a final address. Never rely on a stored matchesPage verdict.
-export function checkedDestinations(answer: Answer, domain: string) {
+export function checkedDestinations(
+  answer: Answer,
+  domain: string,
+  competitors: Entity[] = [],
+) {
   const evidence = answer.evidence
   if (
     !Array.isArray(evidence?.verifiedCitations) ||
@@ -361,7 +368,7 @@ export function checkedDestinations(answer: Answer, domain: string) {
     return
   const candidates = new Set(
     evidence.citedSources
-      .filter((s) => onDomain(sourceDomain(s), domain))
+      .filter((s) => ownsHost(sourceDomain(s), domain, competitors))
       .map((s) => s.url),
   )
   const resolved = new Map<string, string>()
@@ -371,7 +378,7 @@ export function checkedDestinations(answer: Answer, domain: string) {
       !v ||
       !candidates.has(v.url) ||
       !final ||
-      !onDomain(hostOf(final), domain) ||
+      !ownsHost(hostOf(final), domain, competitors) ||
       !Number.isInteger(v.status) ||
       v.status < 200 ||
       v.status >= 300 ||
@@ -398,7 +405,7 @@ function reviewPage(r: Research) {
     return
   const target = pageKey(r.page)
   const domain = r.brand.domain
-  if (!target || !onDomain(hostOf(target), domain)) return
+  if (!target || !ownsHost(hostOf(target), domain, r.competitors)) return
   const mode = r.mode
   const searching = r.providers.filter(
     (p) => modeFor(mode, p as LlmProvider) === 'search',
@@ -416,7 +423,7 @@ function reviewPage(r: Research) {
       !searching.includes(answer.provider)
     )
       continue
-    const checked = checkedDestinations(answer, domain)
+    const checked = checkedDestinations(answer, domain, r.competitors)
     if (!checked) continue
     const { resolved, complete } = checked
     for (const v of verified) v.matchesPage = resolved.get(v.url) === target
@@ -485,6 +492,15 @@ export function validDomain(value: string) {
     )
   return domain
 }
+export function ensureDistinctHosts(entities: Entity[]) {
+  if (conflictingDomain(entities))
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Two tracked entities claim the same domain. Supply distinct domains or omit the shared domain and use names alone. Recollect ambiguous saved comparisons using distinct scopes.',
+    )
+}
+export const OVERLAP_NOTE =
+  'Within a longer tracked name, a shorter name gets no separate vote. An independent occurrence still counts. Each host belongs to its most specific supplied domain for this comparison. These rules do not verify ownership.'
 /** Validate input and price the run before any paid call. */
 export function planResearch(
   input: ResearchInput,
@@ -509,7 +525,11 @@ export function planResearch(
       'INVALID_INPUT',
       'Supply distinct names for the brand and competitors.',
     )
-  if (input.page && !onDomain(hostOf(webUrl(input.page)), brand.domain))
+  ensureDistinctHosts([brand, ...competitors])
+  if (
+    input.page &&
+    !ownsHost(hostOf(webUrl(input.page)), brand.domain, competitors)
+  )
     throw new GwgError(
       'INVALID_INPUT',
       'The requested page must belong to the brand domain.',
@@ -535,6 +555,7 @@ export function planResearch(
     )
   const mode = input.mode ?? 'provider-default'
   const reasons: string[] = []
+  if (hasOverlap([brand, ...competitors])) reasons.push(OVERLAP_NOTE)
   if (input.page && !input.verifyCitations)
     reasons.push(
       'A page was supplied without citation verification. The page match is unknown.',
@@ -680,6 +701,7 @@ export function planResearch(
 async function verifyCitations(
   answers: Answer[],
   brand: Entity,
+  competitors: Entity[],
   ctx: RunContext,
 ) {
   const candidates: string[] = []
@@ -687,10 +709,10 @@ async function verifyCitations(
     for (const s of a.evidence?.citedSources ?? []) {
       const d = sourceDomain(s)
       const claimed =
-        onDomain(d, brand.domain) ||
+        ownsHost(d, brand.domain, competitors) ||
         (isRedirectCitation(s.url) &&
           !!s.domain &&
-          onDomain(hostOf(s.domain), brand.domain))
+          ownsHost(hostOf(s.domain), brand.domain, competitors))
       if (claimed && !candidates.includes(s.url)) candidates.push(s.url)
     }
   const checkList = candidates.slice(0, MAX_VERIFY)
@@ -709,7 +731,7 @@ async function verifyCitations(
       let r: Awaited<ReturnType<typeof session.network.hop>> | undefined
       for (let hop = 0; hop <= 5; hop++) {
         if (
-          !onDomain(hostOf(target), brand.domain) &&
+          !ownsHost(hostOf(target), brand.domain, competitors) &&
           !(hop === 0 && isRedirectCitation(target))
         )
           throw new GwgError(
@@ -741,7 +763,7 @@ async function verifyCitations(
       const finalHost = hostOf(r.url)
       if (r.status < 200 || r.status >= 300)
         failed.push({ url, reason: `HTTP ${r.status}` })
-      else if (!onDomain(finalHost, brand.domain))
+      else if (!ownsHost(finalHost, brand.domain, competitors))
         failed.push({ url, reason: `Resolves to ${finalHost}` })
       else
         confirmed.set(url, {
@@ -760,6 +782,7 @@ async function verifyCitations(
       continue
     }
     a.evidence.verifiedCitations = a.evidence.citedSources
+      .filter((s) => ownsHost(sourceDomain(s), brand.domain, competitors))
       .map((s) => confirmed.get(s.url))
       .filter((v): v is VerifiedCitation => !!v)
     a.brand.verified = a.evidence.verifiedCitations.length
@@ -805,6 +828,8 @@ async function googleSurfaces(
                 plan.brand.domain,
                 market,
                 ctx,
+                10,
+                plan.competitors,
               )
             : await googleAiMode(prompt.text, market, ctx)
         const refs = r.references
@@ -816,8 +841,12 @@ async function googleSurfaces(
             domain: x.domain,
             spans: 1,
           }))
+        const entities = [plan.brand, ...plan.competitors]
+        const named = new Set(
+          mentionOrder(r.text, entities).map((hit) => hit.e),
+        )
         const cIdx = (e: Entity) =>
-          refs.findIndex((x) => onDomain(x.domain, e.domain))
+          refs.findIndex((x) => hostOwner(x.domain, entities) === e)
         const known = new Set(refs.map((x) => pageKey(x.url)))
         const generatedUrls = [
           ...new Set(
@@ -832,7 +861,7 @@ async function googleSurfaces(
           present: r.present,
           excerpt: r.text.slice(0, 600),
           brand: {
-            mentioned: mentionIndex(r.text, plan.brand) >= 0,
+            mentioned: named.has(plan.brand),
             cited: cIdx(plan.brand) >= 0,
             citationPosition:
               cIdx(plan.brand) >= 0 ? cIdx(plan.brand) + 1 : null,
@@ -840,7 +869,7 @@ async function googleSurfaces(
           competitors: Object.fromEntries(
             plan.competitors.map((c) => [
               c.name,
-              { mentioned: mentionIndex(r.text, c) >= 0, cited: cIdx(c) >= 0 },
+              { mentioned: named.has(c), cited: cIdx(c) >= 0 },
             ]),
           ),
           evidence: {
@@ -984,7 +1013,7 @@ export async function runResearch(input: ResearchInput, ctx: RunContext) {
   }
   let verification: Research['verification'] = null
   if (input.verifyCitations) {
-    const v = await verifyCitations(answers, brand, ctx)
+    const v = await verifyCitations(answers, brand, competitors, ctx)
     if (v.failed.length)
       reasons.push(
         'Some citation destinations could not be confirmed. Inspect verification.failed before treating a URL as verified.',
@@ -1088,6 +1117,7 @@ export function validateSampleSlots(r: Research) {
   if (
     (r.mentionRule !== undefined &&
       r.mentionRule !== MENTION_RULE &&
+      r.mentionRule !== 'entity-text-v2' &&
       r.mentionRule !== 'legacy') ||
     !Array.isArray(r.prompts) ||
     !r.prompts.length ||
@@ -1127,6 +1157,7 @@ export function validateSampleSlots(r: Research) {
     new Set(names).size !== names.length
   )
     invalid('ambiguous prompt, provider or entity')
+  ensureDistinctHosts([r.brand, ...r.competitors])
   if (capture) {
     if (
       r.mode !== 'manual' ||
@@ -1214,11 +1245,73 @@ export function validateSampleSlots(r: Research) {
   }
 }
 
+export function unresolvedOverlap(r: Research) {
+  return (
+    r.mentionRule !== MENTION_RULE && hasOverlap([r.brand, ...r.competitors])
+  )
+}
+
+// Reassign typed annotation evidence independently of the text digest.
+// An earlier brand-domain check may have followed a more specific rival.
+// Never let that result verify a brand URL on replay.
+function reviewScopes(r: Research): Research {
+  const entities = [r.brand, ...r.competitors]
+  if (!hasOverlap(entities) || r.capture) return r
+  const answers = r.answers.map((a) => {
+    const evidence = a.evidence
+    if (!evidence) return a
+    const cited = (evidence.citedSources ?? []).map(sourceDomain)
+    const retrieved = (evidence.retrievedSources ?? []).map(sourceDomain)
+    const generated = (evidence.generatedUrls ?? []).map(hostOf)
+    const revise = (e: Entity, m: Answer['brand']) => ({
+      ...m,
+      ...sourceMatches(e, entities, cited, retrieved, generated),
+      verified: null as boolean | null,
+    })
+    const brand = revise(r.brand, a.brand)
+    const verifiedCitations =
+      evidence.verifiedCitations?.filter(
+        (v) =>
+          v &&
+          !!pageKey(v.finalUrl) &&
+          ownsHost(hostOf(v.finalUrl), r.brand.domain, r.competitors) &&
+          evidence.citedSources.some(
+            (s) =>
+              s.url === v.url &&
+              ownsHost(sourceDomain(s), r.brand.domain, r.competitors),
+          ),
+      ) ?? null
+    const next = {
+      ...a,
+      brand,
+      evidence: { ...evidence, verifiedCitations },
+      competitors: Object.fromEntries(
+        r.competitors.map((c) => [
+          c.name,
+          revise(c, a.competitors[c.name] as Answer['brand']),
+        ]),
+      ),
+    }
+    const checks = checkedDestinations(next, r.brand.domain, r.competitors)
+    if (checks)
+      brand.verified =
+        checks.resolved.size > 0 ? true : brand.cited ? null : false
+    return next
+  })
+  // Keep the historic request totals. Only checked, in-scope URLs count for current verification.
+  return {
+    ...r,
+    answers,
+    samplingStats: samplingStats(answers, r.competitors, r.brand),
+  }
+}
+
 // Never infer absence from the first 600 characters. A single clipped
 // answer keeps the original rule for the entire run. Keep SERP excerpts
 // separate: older Google surface observations have no full-text digest.
 export function reviewMentions(r: Research): Research {
   if (r.mentionRule === MENTION_RULE) return r
+  if (r.brand && Array.isArray(r.competitors)) r = reviewScopes(r)
   if (
     !r.answers.length ||
     !r.answers.every(
@@ -1231,9 +1324,10 @@ export function reviewMentions(r: Research): Research {
         createHash('sha256').update(a.excerpt).digest('hex') === a.answerDigest,
     )
   )
-    return { ...r, mentionRule: 'legacy' }
+    return { ...r, mentionRule: r.mentionRule ?? 'legacy' }
   validateSampleSlots(r)
   const entities = [r.brand, ...r.competitors]
+  const overlap = hasOverlap(entities)
   const answers = r.answers.map((a) => {
     const order = mentionOrder(a.excerpt, entities)
     const revise = (e: Entity, m: Answer['brand']) => {
@@ -1244,7 +1338,7 @@ export function reviewMentions(r: Research): Research {
         position: i < 0 ? null : i + 1,
         matchedBy: order[i]?.matchedBy ?? null,
       }
-      if (!next.mentioned || !m.mentioned) delete next.sentiment
+      if (!next.mentioned || !m.mentioned || overlap) delete next.sentiment
       return next
     }
     return {
@@ -1256,7 +1350,12 @@ export function reviewMentions(r: Research): Research {
           revise(c, a.competitors[c.name] as Answer['brand']),
         ]),
       ),
-      brandSentences: sentencesMentioning(a.excerpt, r.brand),
+      brandSentences: sentencesMentioning(
+        a.excerpt,
+        r.brand,
+        10,
+        r.competitors,
+      ),
     }
   })
   return {
@@ -1294,11 +1393,20 @@ export async function loadSnapshot(
   if (saved.data.mentionRule !== MENTION_RULE) {
     saved.data = reviewMentions(saved.data)
     saved.coverage.reasons.push(
-      saved.data.mentionRule === 'legacy'
+      saved.data.mentionRule !== MENTION_RULE
         ? 'Legacy mention counts retained because full answer text could not be verified for the whole run. Do not compare them with current counts. Establish a new baseline.'
         : 'Recomputed text mentions and positions from complete digest-checked answer excerpts. Separate Google SERP rows retain their saved labels.',
     )
   }
+  if (unresolvedOverlap(saved.data))
+    saved.coverage.reasons.push(
+      'Overlapping tracked names or domains with incomplete historic text. The original labels cannot support discovery rankings, fact checks or mention changes. Recollect the full answers. Typed citations remain separate.',
+    )
+  else if (
+    hasOverlap([saved.data.brand, ...saved.data.competitors]) &&
+    !saved.coverage.reasons.includes(OVERLAP_NOTE)
+  )
+    saved.coverage.reasons.push(OVERLAP_NOTE)
   reviewPage(saved.data)
   for (const a of saved.data.answers)
     if (!a.evidence && !saved.data.capture) {

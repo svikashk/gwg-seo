@@ -23,7 +23,7 @@ import {
   type Source,
 } from '../providers/llm.js'
 import { hostOf } from './ai-html.js'
-import { mentionIndex, mentionOrder } from './entity-mentions.js'
+import { hostOwner, mentionIndex, mentionOrder } from './entity-mentions.js'
 import { round } from './shared.js'
 
 export type Entity = { name: string; domain: string }
@@ -138,15 +138,39 @@ export function onDomain(domain: string, entityDomain: string) {
 }
 
 /** Sentences of an answer that mention the entity, trimmed and capped. */
-export function sentencesMentioning(text: string, e: Entity, max = 10) {
+export function sentencesMentioning(
+  text: string,
+  e: Entity,
+  max = 10,
+  competitors: Entity[] = [],
+) {
   return text
     .split(/(?<=[.!?])\s+|\n+/)
     .map((s) => s.replace(/\s+/g, ' ').trim())
-    .filter((s) => s && mentionIndex(s, e) >= 0)
+    .filter(
+      (s) =>
+        s && mentionOrder(s, [e, ...competitors]).some((hit) => hit.e === e),
+    )
     .slice(0, max)
     .map((s) => s.slice(0, 400))
 }
 
+// Reuse the same ownership rule for fresh responses and saved annotations.
+export function sourceMatches(
+  e: Entity,
+  entities: Entity[],
+  citedDomains: string[],
+  retrievedDomains: string[],
+  generatedDomains: string[],
+) {
+  const cIdx = citedDomains.findIndex((d) => hostOwner(d, entities) === e)
+  return {
+    cited: cIdx >= 0,
+    retrieved: retrievedDomains.some((d) => hostOwner(d, entities) === e),
+    generated: generatedDomains.some((d) => hostOwner(d, entities) === e),
+    citationPosition: cIdx >= 0 ? cIdx + 1 : null,
+  }
+}
 export function analyzeAnswer(
   prompt: string,
   answer: AnswerInput,
@@ -157,19 +181,22 @@ export function analyzeAnswer(
   const citedDomains = answer.citedSources.map(sourceDomain)
   const retrievedDomains = answer.retrievedSources.map(sourceDomain)
   const generatedDomains = answer.generatedUrls.map((u) => hostOf(u))
-  const order = mentionOrder(answer.text, [brand, ...competitors])
+  const entities = [brand, ...competitors]
+  const order = mentionOrder(answer.text, entities)
   const mention = (e: Entity): Mention => {
     const idx = order.findIndex((x) => x.e === e)
-    const cIdx = citedDomains.findIndex((d) => onDomain(d, e.domain))
     return {
       mentioned: idx >= 0,
       matchedBy: order[idx]?.matchedBy ?? null,
       position: idx >= 0 ? idx + 1 : null,
-      cited: cIdx >= 0,
-      retrieved: retrievedDomains.some((d) => onDomain(d, e.domain)),
-      generated: generatedDomains.some((d) => onDomain(d, e.domain)),
+      ...sourceMatches(
+        e,
+        entities,
+        citedDomains,
+        retrievedDomains,
+        generatedDomains,
+      ),
       verified: null,
-      citationPosition: cIdx >= 0 ? cIdx + 1 : null,
     }
   }
   return {
@@ -187,7 +214,7 @@ export function analyzeAnswer(
     excerpt: answer.text.slice(0, 600),
     answerDigest: createHash('sha256').update(answer.text).digest('hex'),
     answerLength: answer.text.length,
-    brandSentences: sentencesMentioning(answer.text, brand),
+    brandSentences: sentencesMentioning(answer.text, brand, 10, competitors),
     evidence: {
       generatedUrls: answer.generatedUrls,
       retrievedSources: answer.retrievedSources,
@@ -706,6 +733,7 @@ export function checkFact(
   fact: Fact,
   brand: Entity,
   brandMentioned: boolean,
+  competitors: Entity[] = [],
 ): { verdict: FactVerdict; kind: FactKind; sentences: SentenceCheck[] } {
   const kind = factKind(fact.correct)
   if (!brandMentioned)
@@ -718,6 +746,9 @@ export function checkFact(
     if (!relevant(sentence, keywords)) continue
     if (
       mentionIndex(sentence, brand) < 0 ||
+      mentionOrder(sentence, [brand, ...competitors]).some(
+        (hit) => hit.e !== brand,
+      ) ||
       ambiguousAssertion(sentence) ||
       incomparable(sentence, fact, kind)
     ) {

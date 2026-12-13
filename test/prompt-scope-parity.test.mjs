@@ -328,3 +328,59 @@ test('simulated search providers get the original questions once each and no sco
     ])
   }
 })
+
+test('nested brand names and hosts agree across CLI, Node and local MCP when the shorter label also appears independently', async (t) => {
+  const ctx = await offline(t)
+  const run = await acrossSurfaces(t, ctx)
+  const texts = [
+    'Acme Pro.',
+    'Acme Pro followed by Acme.',
+    'See https://docs.pro.acme.example/',
+    'Acme also offers calendars.',
+  ]
+  const result = await run('ai.prompt-run', {
+    ...plan,
+    competitors: [{ name: 'Acme Pro', domain: 'pro.acme.example' }],
+    prompts: [neutral],
+    samples: texts.length,
+    capture: {
+      kind: 'fixture',
+      surface: 'copilot',
+      context: 'Fictional scheduling test',
+      observedAt: '2026-01-18T00:00:00Z',
+      answers: texts.map((text, i) => ({
+        prompt: neutral,
+        sample: i + 1,
+        text,
+        complete: true,
+      })),
+    },
+  })
+  assert.deepEqual(
+    result.data.answers.map((a) => [
+      a.brand.position,
+      a.competitors['Acme Pro'].position,
+    ]),
+    [
+      [null, 1],
+      [2, 1],
+      [null, 1],
+      [1, null],
+    ],
+  )
+  const params = {
+    snapshot: await ctx.store.save(result),
+    promptValues: [{ prompt: neutral, value: 60 }],
+  }
+  const score = await run('ai.visibility-score', params)
+  assert.deepEqual(shares(score.data.scorecard[0]), [
+    ['Acme', 2, 0.4],
+    ['Acme Pro', 3, 0.6],
+  ])
+  const gaps = await run('ai.competitor-gaps', params)
+  assert.equal(gaps.data.commercial.opportunities[0].priorityPoints, 30)
+  assert.deepEqual(
+    gaps.data.gaps.map((g) => g.sample),
+    [1, 3],
+  )
+})

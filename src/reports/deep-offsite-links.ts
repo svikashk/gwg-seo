@@ -20,6 +20,7 @@ import {
   requirePaid,
   str,
 } from '../providers/dataforseo.js'
+import { ownsHost } from './entity-mentions.js'
 import { normalizeDomain } from './keywords.js'
 import { dedupe } from './keywords-saved.js'
 import {
@@ -218,6 +219,7 @@ export async function googleAiOverview(
   market: Market,
   ctx: RunContext,
   depth = 10,
+  competitors: { name: string; domain: string }[] = [],
 ) {
   const r = await dataForSeo(
     'serp/google/organic/live/advanced',
@@ -256,7 +258,7 @@ export async function googleAiOverview(
       }
     })
     .sort((a, b) => a.position - b.position)
-  const hit = organic.find((o) => hostMatches(o.host, domain))
+  const hit = organic.find((o) => ownsHost(o.host, domain, competitors))
   const observed =
     !!overview ||
     organic.length > 0 ||
@@ -274,7 +276,7 @@ export async function googleAiOverview(
     citedUrls: [
       ...new Set(
         refs
-          .filter((x) => x.url && hostMatches(x.domain, domain))
+          .filter((x) => x.url && ownsHost(x.domain, domain, competitors))
           .map((x) => x.url),
       ),
     ].sort(),

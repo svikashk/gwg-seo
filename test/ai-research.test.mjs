@@ -691,3 +691,47 @@ test('generated URLs keep distinct origins, query values and slash paths separat
   assert.deepEqual(r.data.answers[0].evidence.generatedUrls, generated)
   assert.equal(r.data.pageVerification, undefined)
 })
+
+test('simulated Google answers give nested references and organic positions to the specific configured host', async () => {
+  const rival = { name: 'Acme Pro', domain: 'pro.acme.example' }
+  const r = await runReport(
+    'ai.prompt-run',
+    {
+      ...input,
+      competitors: [rival],
+      googleAi: { aiMode: true, aiOverview: true },
+    },
+    {
+      env,
+      fetch: async (url) => {
+        if (!url.includes('dataforseo'))
+          return Response.json(response('Acme Pro.'))
+        const items = [
+          {
+            type: 'ai_overview',
+            markdown: 'Try Acme Pro.',
+            references: [{ url: 'https://docs.pro.acme.example/trial' }],
+          },
+          { type: 'organic', rank_group: 1, domain: 'pro.acme.example' },
+          { type: 'organic', rank_group: 4, domain: 'acme.example' },
+        ]
+        return Response.json({
+          status_code: 20000,
+          tasks: [{ status_code: 20000, result: [{ items }], cost: 0.004 }],
+        })
+      },
+    },
+  )
+  assert.equal(r.data.googleAi.length, 2)
+  assert.equal(r.data.googleAi[0].organicPosition, 4)
+  for (const row of r.data.googleAi) {
+    assert.deepEqual(
+      [row.brand.mentioned, row.brand.cited, row.brand.citationPosition],
+      [false, false, null],
+    )
+    assert.deepEqual(row.competitors[rival.name], {
+      mentioned: true,
+      cited: true,
+    })
+  }
+})

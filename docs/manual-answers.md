@@ -24,7 +24,7 @@ This fixture names the Copilot surface for illustration. Neither answer came fro
 
 ## When a URL changed the count
 
-I replayed four fictional answers in `test/mention-history.test.mjs` for the brand Acme and its configured domain acme.example. The prompts and search queries stayed outside the answer text.
+I replayed four fictional answers in `test/mention-history.test.mjs test/overlap-evidence.test.mjs test/overlap-history.test.mjs` for the brand Acme and its configured domain acme.example. The prompts and search queries stayed outside the answer text.
 
 | Supplied text | `brand.matchedBy` | What counted |
 | --- | --- | --- |
@@ -37,13 +37,32 @@ The scorecard recorded three mentions in four answers. Its `nameMentions` includ
 
 The engine matches literal names without regard to case and treats a run of spaces as one space. Canonically equivalent accents match. In the tests, AI inside studio.ai and C++ inside C+++ stayed out. An email address, a path, a query value and a fragment cannot supply a name match inside an address. A visible link label can. Provide the actual domain for each company if a URL alone should count. Ambiguous names, aliases, unusual formatting and languages without word separators still need manual review.
 
+## Separate a product from its parent brand
+
+I tracked Acme on `acme.example` and Acme Pro on `pro.acme.example` in a fictional test. The question asked which scheduler handled shared calendars.
+
+| Reply | Acme position | Acme Pro position |
+| --- | ---: | ---: |
+| Acme Pro. | absent | 1 |
+| Acme Pro followed by Acme. | 2 | 1 |
+| See https://docs.pro.acme.example/ | absent | 1 |
+| Acme also offers calendars. | 1 | absent |
+
+Acme won two of five votes across four answers. In the first answer its name appeared only inside the product name. In the second it appeared independently, after the product. The host in the third reply belonged to the most specific configured scope. That rule says nothing about legal ownership. If you want to measure the product as part of its parent, run a separate exercise with the parent alone. Keep the tracking definitions fixed between periods.
+
+I set the question value to 60. Two of four answers mentioned only the rival, so that provider earned 30 discovery points. A URL inside pasted text gave no evidence of a provider citation. I would inspect whether the same buyer might actually consider both products before using the points.
+
+For the browser tracker, enter `Acme Pro (pro.acme.example)` in the competitor field. In the CLI pass `"competitors":[{"name":"Acme Pro","domain":"pro.acme.example"}]` in your input object. If two companies use the same domain, omit it from both and track names alone or supply distinct hosts. Assigning the same normalized domain twice stops a run before dispatch. The tracker needs a brand host, so use the local capture command for a fully names-only comparison.
+
+> Use @getwickedgrowth/seo on my saved answers. Show how you assigned a nested name, an independent name and a nested host. List shared domains or ambiguous labels before ranking anything. Separate votes from eligible answers and attached citations. Leave price claims about a different product out of the parent brand check. Use only local evidence.
+
 ## Compare old and new counts
 
-Check `mentionRule` in the report. Under `entity-text-v2` each complete answer contributes at most one mention for each tracked entity. In a saved batch from before this rule, the engine checks the original length and digest of every answer. It recalculates mention positions in memory only if each excerpt holds its entire answer. A clipped or unverified excerpt keeps the batch on `legacy`. Name and domain splits remain unknown for those older counts. Separately saved Google result excerpts retain their original labels.
+Check `mentionRule` in the report. Under `entity-text-v3` each complete answer contributes at most one mention for each tracked entity. In a saved batch from before this rule, the engine checks the original length and digest of every answer. It recalculates mention positions in memory only if each excerpt holds its entire answer. A clipped or unverified excerpt keeps the previous label, `entity-text-v2` or `legacy`. Older unversioned rows lack a reliable name and domain split. If tracked entities overlap, an unresolved batch cannot support a new ranking or a fact mismatch. Original snapshots remain intact. Separately saved Google result excerpts retain their original labels.
 
 In `ai.prompt-changes` look at `previousMentionRule`, `samplesComparable` and `comparable`. A changed rule with identical samples can still support a separate provider citation comparison. It cannot support a mention loss, gain or position change. In a weekly visibility report a mixed week has no AI score. Start a new baseline or reimport complete approved text under one rule. The browser also keeps older counts out of new history.
 
-Reproduce the local cases with `npm run build` and `node --test test/mention-integrity.test.mjs test/mention-history.test.mjs`. These checks use invented answers and simulated provider payloads. They measure counting behavior only.
+Reproduce the local cases with `npm run build` and `node --test test/mention-integrity.test.mjs test/mention-history.test.mjs test/overlap-evidence.test.mjs test/overlap-history.test.mjs`. These checks use invented answers and simulated provider payloads. They measure counting behavior only.
 
 ## Save only when needed
 
