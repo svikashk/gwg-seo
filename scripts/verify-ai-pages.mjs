@@ -35,12 +35,40 @@ export async function verifyAiPages(site, ctx) {
   }
   const r = await runReport(
     'search.ai-features',
-    { site, startDate, endDate: day(5), maxRows: 500, limit: 5 },
+    {
+      site,
+      startDate,
+      endDate: day(5),
+      maxRows: 500,
+      limit: 5,
+      exportPages: true,
+    },
     { ...ctx, google: { ...ctx.google, fetch: capture } },
   )
   const { aiPages, previousPages, webPages, missingWeb, missingDays, capped } =
     r.data.coverageDetails
+  const urls = new Set([...sets[0].keys(), ...sets[1].keys()])
+  const exported = r.data.pageEvidence
+  const exactExport =
+    !r.data.pageExport.nextCursor &&
+    exported.length === urls.size &&
+    exported.every((row) => {
+      if (!urls.delete(row.page)) return false
+      const prior = sets[0].get(row.page)
+      const current = sets[1].get(row.page)
+      return (
+        row.aiClicks === (current?.[0] ?? null) &&
+        row.aiImpressions === (current?.[1] ?? null) &&
+        row.previousAiClicks === (prior?.[0] ?? null) &&
+        row.previousAiImpressions === (prior?.[1] ?? null) &&
+        row.periodStatus ===
+          (prior ? (current ? 'matched' : 'previous-only') : 'current-only')
+      )
+    })
   const result = {
+    exportedPages: exported.length,
+    exportComplete: !r.data.pageExport.nextCursor,
+    exactExport,
     aiPages,
     previousPages,
     webPages,
@@ -53,6 +81,7 @@ export async function verifyAiPages(site, ctx) {
     aggregateChange: r.data.totals.aiClicksChangePct != null,
   }
   if (
+    !result.exportComplete ||
     position ||
     ambiguous ||
     Object.values(capped).some(Boolean) ||
@@ -77,7 +106,10 @@ export async function verifyAiPages(site, ctx) {
   return {
     ...result,
     matched: paths.length,
-    status: exact && !(different && result.aggregateChange) ? 'ok' : 'failed',
+    status:
+      exact && exactExport && !(different && result.aggregateChange)
+        ? 'ok'
+        : 'failed',
   }
 }
 if (import.meta.main) {

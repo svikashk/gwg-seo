@@ -134,6 +134,25 @@ The daily series groups by property and can differ from summed page counts.
 The 2 MB output safeguard can shorten displayed tables and findings while
 preserving totals. Review `coverage.reasons` for the actual limits.
 
+## Download every observed AI page
+
+I tested a fictional list with 70 current pages. Each received 100 impressions. Half had 30 clicks and half had zero. In the previous file every one of those pages had 60 clicks on 200 impressions. One extra page had four clicks on 55 impressions in the previous file alone. Three 25-row tables showed only 50 distinct pages. The complete download contained 71 rows, 70 declines and 35 pages below the CTR threshold. A single URL can satisfy both rules.
+
+The browser reads at most 25,000 data rows per file. It exports every distinct AI page it read, including previous-only pages, and marks whether the parser reached its limit. The Web file supplies denominators. A Web-only URL has no AI observation to export. Check the exact URLs for personal data and sensitive query parameters before sharing. A rank here means a place in a sorted list of supplied pages. It says nothing about a position in Google.
+
+For a connected report, choose the property and two settled dates. Request the full page list explicitly to keep routine responses compact.
+
+```sh
+gwg-seo reports run search.ai-features --format csv --params '{"site":"sc-domain:shop.example","startDate":"2026-11-11","endDate":"2026-12-08","exportPages":true}' > pages-1.csv
+```
+
+1. Check the first row for `totalRows`, `returned`, `offset`, `nextCursor` and `digest`. The same fields are in `pageExport` in JSON, with `total` in place of `totalRows`. Each batch holds up to 1,000 URLs. Long addresses reduce that number. No observed page rows gives a coverage record with a blank page and zero returned.
+2. If `nextCursor` has a value, pass it unchanged as `pageCursor` alongside the original parameters. Save the next result separately. Each continuation repeats Search Console reads and consumes API quota. Use a local file instead when available.
+3. Combine batches only if the digests agree, offsets are consecutive, the final cursor is empty and the distinct page count matches the total. A changed scope or changed page evidence stops the comparison. Restart from the first batch. A finished export cannot recover data missing from the underlying Search Console response.
+4. Check source caps and failures. A URL marked `previous-only` has no current row. Its blank current click count cannot support a loss. A measured zero is numeric. If the earlier source is unavailable or incompatible, the status is `current` and no decline is inferred. Review `flag` before summing different lists.
+
+With local MCP use `seo_run` and the same parameters. In a small context ask for the brief view first and inspect `pageExport` and `coverageDetails.capped`. Avoid posting a batch of private URLs into chat. On a local checkout, `scripts/verify-ai-pages.mjs` compares the exported counts for every available URL in memory. It prints only counts and check results.
+
 ## Compare local exports in Node.js
 
 ```js
@@ -148,6 +167,7 @@ const current = {
 }
 const page = 'https://shop.example/guide'
 const result = analyzeAiFeatures({
+  exportPages: true,
   ai: [{ page, clicks: 5, impressions: 100 }],
   previousAi: [{ page, clicks: 10, impressions: 200 }],
   overall: [{ page, clicks: 25, impressions: 400 }],
@@ -158,7 +178,7 @@ const result = analyzeAiFeatures({
   },
   capped: { ai: false, previousAi: false, overall: false },
 })
-console.log(result.warnings, result.totals, result.declining)
+console.log(result.warnings, result.totals, result.pageEvidence)
 ```
 
 Use the same `filters` label only for identical filters. Dates are inclusive.

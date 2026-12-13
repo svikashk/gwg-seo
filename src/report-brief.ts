@@ -152,6 +152,23 @@ export function briefReport(report: Report) {
       omitted.findings--
     }
   }
+  if (report.id === 'search.ai-features' && data.pageExport) {
+    for (const key of ['pageExport', 'failedSources']) {
+      if (
+        data[key] !== undefined &&
+        append(brief.evidence, { ref: '/data/' + key, value: data[key] }, 580)
+      )
+        omitted.dataFields--
+    }
+    const details = data.coverageDetails as Record<string, unknown>
+    if (details)
+      for (const key of ['capped', 'listed', 'missingDays', 'missingWeb'])
+        append(
+          brief.evidence,
+          { ref: '/data/coverageDetails/' + key, value: details[key] },
+          260,
+        )
+  }
   if (
     report.id === 'search.update-impact' ||
     report.id === 'search.update-winners-losers'

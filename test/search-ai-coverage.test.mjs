@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { analyzeAiFeatures, runReport } from '../dist/index.js'
+import { parse } from 'csv-parse/sync'
+import {
+  analyzeAiFeatures,
+  briefReport,
+  renderReport,
+  runReport,
+} from '../dist/index.js'
 
 const site = 'sc-domain:shop.example'
 const current = {
@@ -397,6 +403,162 @@ test('the live verifier reproduces matched sums without retaining page names', a
   })
   assert.equal(r.status, 'ok')
   assert.equal(r.matched, 1)
+  assert.equal(r.exportedPages, 3)
+  assert.equal(r.exactExport, true)
   assert.equal(r.aggregateChange, false)
   assert.doesNotMatch(JSON.stringify(r), /hidden|fixture|example.org/)
+})
+
+test('AI page evidence preserves all 71 observed addresses and full ranks independently of the display slice', () => {
+  const ai = Array.from({ length: 70 }, (_, i) =>
+    page(i < 35 ? 30 : 0, 100, 'p' + String(i).padStart(2, '0')),
+  )
+  const previousAi = [
+    ...ai.map((r) => ({ ...r, clicks: 60, impressions: 200 })),
+    page(4, 55, 'retired'),
+  ]
+  const a = analyze({ ai, previousAi, overall: ai, exportPages: true })
+  assert.equal(a.topPages.length, 25)
+  assert.equal(a.declining.length, 25)
+  assert.deepEqual(a.coverageDetails.listed, {
+    topPages: 70,
+    shownNotClicked: 35,
+    declining: 70,
+  })
+  assert.equal(a.pageEvidence.length, 71)
+  assert.equal(a.pageEvidence.filter((r) => r.declineRank).length, 70)
+  assert.equal(
+    a.pageEvidence.filter((r) => r.flag === 'shown-not-clicked|declining')
+      .length,
+    35,
+  )
+  assert.deepEqual(
+    a.pageEvidence.map((r) => r.page),
+    [...ai.map((r) => r.page), previousAi.at(-1).page],
+  )
+  const tail = a.pageEvidence[69],
+    old = a.pageEvidence[70]
+  assert.deepEqual(
+    [tail.aiClicks, tail.clickRank, tail.shownRank, tail.aiShareOfImpressions],
+    [0, 70, 35, 1],
+  )
+  assert.deepEqual(
+    [
+      old.aiClicks,
+      old.previousAiClicks,
+      old.flag,
+      old.clickRank,
+      old.periodStatus,
+    ],
+    [null, 4, '', null, 'previous-only'],
+  )
+  const short = analyze({
+    ai,
+    previousAi,
+    overall: ai,
+    exportPages: true,
+    limit: 1,
+  })
+  assert.deepEqual(short.pageEvidence, a.pageEvidence)
+  assert.equal(analyze({ ai, previousAi }).pageEvidence, undefined)
+})
+test('AI export cannot join a different property, infer missing clicks or turn a failed comparison into a loss', async () => {
+  const mismatch = analyze({
+    periods: { ...periods, previous: { ...previous, site: 'other' } },
+    exportPages: true,
+  })
+  assert.deepEqual(
+    [
+      mismatch.pageEvidence[0].periodStatus,
+      mismatch.pageEvidence[0].previousAiClicks,
+    ],
+    ['current', null],
+  )
+  const r = await fixture({ previous: 503, overall: 503 }, [], {
+    exportPages: true,
+  })
+  const [first] = parse(renderReport(r, 'csv'), { columns: true })
+  assert.equal(first.periodStatus, 'current')
+  assert.equal(first.aiShareOfImpressions, '')
+  assert.equal(first.previousAiClicks, '')
+  assert.match(first.failedSources, /Previous AI pages/)
+  assert.equal(first.declineRank, '')
+  const cents = analyze({ ai: [page(0, 0, 'fresh')], exportPages: true })
+  assert.equal(cents.pageEvidence[0].periodStatus, 'current-only')
+  assert.equal(cents.pageEvidence[0].aiCtr, null)
+  const capped = await fixture({}, [], { maxRows: 1, exportPages: true })
+  assert.ok(
+    parse(renderReport(capped, 'csv'), { columns: true }).every(
+      (x) => x.aiCapped === 'true' && x.previousCapped === 'true',
+    ),
+  )
+  const log = []
+  await assert.rejects(
+    fixture({}, log, { pageCursor: '1.' + 'a'.repeat(64) }),
+    /exportPages/,
+  )
+  assert.equal(log.length, 0)
+})
+test('AI report export batches respect two megabytes, reproduce every page and reject changed evidence', async () => {
+  const long = Array.from({ length: 501 }, (_, i) =>
+    raw(page(0, 0, i + 'x'.repeat(3880)).page),
+  )
+  const input = { current: long, previous: [], overall: [] }
+  const options = { exportPages: true, limit: 1000 }
+  let pageCursor, firstCursor
+  const urls = []
+  do {
+    const r = await fixture(input, [], { ...options, pageCursor })
+    const e = r.data.pageExport
+    assert.ok(Buffer.byteLength(renderReport(r, 'json')) < 2000000)
+    assert.equal(e.offset, urls.length)
+    assert.equal(e.total, long.length)
+    const csv = parse(renderReport(r, 'csv'), { columns: true })
+    assert.equal(csv.length, e.returned)
+    assert.ok(csv.every((x) => x.nextCursor === (e.nextCursor ?? '')))
+    urls.push(...csv.map((x) => x.page))
+    assert.ok(
+      briefReport(r).evidence.some(
+        (x) => x.ref === '/data/pageExport' && x.value.total === 501,
+      ),
+    )
+    assert.match(renderReport(r, 'markdown'), /AI page export/)
+    pageCursor = e.nextCursor
+    firstCursor ??= pageCursor
+    assert.ok(urls.length <= 501)
+  } while (pageCursor)
+  assert.ok(firstCursor)
+  assert.deepEqual(urls, long.map((r) => r.keys[0]).sort())
+  const changed = {
+    ...input,
+    current: long.with(500, { ...long[500], clicks: 9 }),
+  }
+  await assert.rejects(
+    fixture(changed, [], { ...options, pageCursor: firstCursor }),
+    { code: 'SCOPE_MISMATCH' },
+  )
+  await assert.rejects(
+    fixture(input, [], {
+      ...options,
+      minImpressions: 51,
+      pageCursor: firstCursor,
+    }),
+    { code: 'SCOPE_MISMATCH' },
+  )
+})
+
+test('a repeated primary Google AI page halts an export and repeated prior rows invalidate only the comparison', async () => {
+  const duplicates = [
+    raw('https://example.org/one'),
+    raw('https://example.org/one', 20),
+  ]
+  await assert.rejects(
+    fixture({ current: duplicates }, [], { exportPages: true }),
+    /duplicate AI page keys/,
+  )
+  const r = await fixture({ previous: duplicates }, [], { exportPages: true })
+  assert.equal(r.data.pageEvidence.length, 1)
+  assert.equal(r.data.pageEvidence[0].previousAiClicks, null)
+  assert.deepEqual(r.data.failedSources, ['Previous AI pages'])
+  assert.equal(r.data.totals.aiClicksChangePct, null)
 })

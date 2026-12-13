@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import {
   dateRange,
@@ -39,6 +40,19 @@ export const reports = [
     schema: z.strictObject({
       site,
       ...window,
+      exportPages: z
+        .boolean()
+        .optional()
+        .describe(
+          'Include a bounded pageEvidence batch across the observed AI periods. Reuse pageExport.nextCursor with identical inputs for more.',
+        ),
+      pageCursor: z
+        .string()
+        .regex(/^[1-9]\d{0,4}\.[a-f0-9]{64}$/)
+        .optional()
+        .describe(
+          'Continuation from this report. Requires exportPages. Re-reads Google and refuses changed evidence.',
+        ),
       maxRows: z
         .number()
         .int()
@@ -66,6 +80,11 @@ export const reports = [
         ),
     }),
     run: async (input, ctx) => {
+      if (input.pageCursor && !input.exportPages)
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Use pageCursor only with exportPages enabled.',
+        )
       const reasons = [
         'AI Overviews and AI Mode are reported together for Web Search. Google provides no query-level breakdown and no average position for AI features.',
         'Search Console records clicks and impressions in Pacific Time. Measure sessions, events and assistant referral traffic separately in GA4.',
@@ -113,6 +132,15 @@ export const reports = [
         { ...base, ...current, dimensions: ['page'] },
         g,
       )
+      // A provider page query has exactly one dimension. Repeated keys
+      // cannot be combined as if they represented disjoint observations.
+      const distinctPages = (items: { keys: string[] }[]) =>
+        new Set(items.map((item) => item.keys[0])).size === items.length
+      if (!distinctPages(aiNow.rows))
+        throw new GwgError(
+          'GOOGLE_RESPONSE',
+          'Search Console returned duplicate AI page keys. Retry a narrower range before exporting.',
+        )
       const failedSources: string[] = []
       const optional = async <T>(label: string, call: () => Promise<T>) => {
         try {
@@ -155,6 +183,7 @@ export const reports = [
           impressions: x.impressions,
         }))
       const options = {
+        exportPages: input.exportPages,
         ai: toPages(aiNow.rows),
         periods: {
           current: { ...current, ...scope },
@@ -177,6 +206,13 @@ export const reports = [
         },
         minImpressions: input.minImpressions,
         limit: input.limit,
+      }
+      if (aiBefore && !distinctPages(aiBefore.rows)) {
+        options.previousAi = null
+        failedSources.push('Previous AI pages')
+        reasons.push(
+          'Previous AI pages omitted because the response repeated a page key. No prior counts or declines inferred.',
+        )
       }
       if (overall?.data.excludedRows) {
         options.overall = null
@@ -229,7 +265,41 @@ export const reports = [
         reasons.push(
           'No page met the impression floor. The median AI CTR is unavailable.',
         )
-      const { findings, medianIsZero: _z, warnings: _w, ...result } = a
+      const {
+        findings,
+        medianIsZero: _z,
+        warnings: _w,
+        pageEvidence,
+        ...result
+      } = a
+      // Bound the page evidence separately. Never shorten a batch silently when
+      // display tables compete for space. No account data is stored in a cursor.
+      const exported = pageEvidence
+        ? exportBatch(
+            pageEvidence,
+            {
+              site: input.site,
+              window: current,
+              previous,
+              maxRows,
+              minImpressions: a.minImpressions,
+              capped: a.coverageDetails.capped,
+              failedSources,
+              daily: a.daily,
+              totals: a.totals,
+            },
+            input.pageCursor,
+          )
+        : null
+      if (exported?.pageExport.nextCursor)
+        reasons.push(
+          'This export has another batch. Supply pageExport.nextCursor as pageCursor with unchanged parameters. Each continuation repeats Search Console reads and consumes quota. Restart on changed evidence.',
+        )
+      if (exported)
+        reasons.push(
+          'Page ranks refer to the observed lists. One-sided URLs have no inferred gain or loss. A completed export covers available rows only.',
+        )
+
       const r = report(
         'search.ai-features',
         {
@@ -237,6 +307,7 @@ export const reports = [
           window: w,
           previousWindow: previous,
           ...result,
+          ...exported,
           failedSources,
           requests:
             aiNow.requests +
@@ -283,3 +354,48 @@ export const reports = [
     },
   }),
 ]
+
+type EvidenceRows = NonNullable<
+  ReturnType<typeof analyzeAiFeatures>['pageEvidence']
+>
+function exportBatch(
+  pages: EvidenceRows,
+  scope: Record<string, unknown>,
+  cursor?: string,
+) {
+  const hash = createHash('sha256').update(JSON.stringify(scope))
+  for (const page of pages) hash.update(JSON.stringify(page)).update('\n')
+  const digest = hash.digest('hex')
+  const offset = cursor ? Number(cursor.split('.')[0]) : 0
+  if (cursor && (cursor.split('.')[1] !== digest || offset >= pages.length)) {
+    throw new GwgError(
+      'SCOPE_MISMATCH',
+      'AI page evidence or scope changed, or the cursor is outside this export. Restart without pageCursor. Do not combine these files.',
+    )
+  }
+  let size = 0
+  const batch: EvidenceRows = []
+  for (let i = offset; i < pages.length && batch.length < 1000; i++) {
+    const page = pages[i]
+    if (!page) break
+    size += Buffer.byteLength(JSON.stringify(page, null, 2)) + 220
+    if (size > 1000000) break
+    batch.push(page)
+  }
+  if (pages.length && !batch.length)
+    throw new GwgError(
+      'OUTPUT_LIMIT',
+      'A single page exceeded the export limit.',
+    )
+  const next = offset + batch.length
+  return {
+    pageEvidence: batch,
+    pageExport: {
+      digest,
+      offset,
+      total: pages.length,
+      returned: batch.length,
+      nextCursor: next < pages.length ? String(next) + '.' + digest : null,
+    },
+  }
+}

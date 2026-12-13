@@ -10,6 +10,7 @@ For command examples and output formats, see the [CLI guide](https://www.getwick
 To check a site in your browser, open the [SEO tools directory](https://www.getwickedgrowth.com/seo/tools/).
 For HTTP status, log coverage and performance examples, read [how to verify technical findings](docs/technical-evidence.md).
 For ranking updates, [replay a daily export without credentials](docs/search-analysis.md#repeat-the-comparison-with-a-file) or compare a connected property across Pacific dates.
+For AI traffic, [download all observed page rows](docs/search-ai.md#download-every-observed-ai-page) with `exportPages: true` and check earlier-only URLs before diagnosing losses.
 For weekly visibility checks and calendar comparisons, see [how to compare the same samples](docs/reporting-evidence.md).
 For a monthly review, compare two Search Console Pages exports in the
 [monthly SEO report generator](https://www.getwickedgrowth.com/seo/tools/monthly-seo-report/).

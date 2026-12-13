@@ -60,6 +60,39 @@ function mainTable(r: Report): {
 } {
   const d = fields(r)
   if (
+    r.id === 'search.ai-features' &&
+    record(d.pageExport) &&
+    Array.isArray(d.pageEvidence)
+  ) {
+    const e = d.pageExport
+    const coverage = record(d.coverageDetails) ? d.coverageDetails : {}
+    const caps = record(coverage.capped) ? coverage.capped : {}
+    const info = {
+      totalRows: e.total,
+      offset: e.offset,
+      returned: e.returned,
+      nextCursor: e.nextCursor,
+      digest: e.digest,
+      currentStart: record(d.window) ? d.window.startDate : null,
+      currentEnd: record(d.window) ? d.window.endDate : null,
+      previousStart: record(d.previousWindow)
+        ? d.previousWindow.startDate
+        : null,
+      previousEnd: record(d.previousWindow) ? d.previousWindow.endDate : null,
+      aiCapped: caps.ai,
+      previousCapped: caps.previousAi,
+      webCapped: caps.overall,
+      failedSources: d.failedSources,
+      missingDays: coverage.missingDays,
+    }
+    return {
+      key: 'pageEvidence',
+      items: rows(d.pageEvidence)
+        ? d.pageEvidence.map((row) => ({ ...row, ...info }))
+        : [{ page: null, ...info }],
+    }
+  }
+  if (
     r.id === 'search.update-impact' &&
     record(d.windowComparison) &&
     rows(d.windowComparison.daily) &&
@@ -909,6 +942,20 @@ const title = (key: string) =>
 function highlights(value: Report) {
   const d = fields(value)
   const items: string[] = []
+  if (value.id === 'search.ai-features' && record(d.pageExport)) {
+    const e = d.pageExport
+    items.push(
+      'AI page export · ' +
+        text(e.returned) +
+        ' of ' +
+        text(e.total) +
+        ' rows · offset ' +
+        text(e.offset) +
+        (e.nextCursor
+          ? ' · more rows, use pageExport.nextCursor'
+          : ' · end of available rows'),
+    )
+  }
   if (
     (value.id === 'search.update-impact' ||
       value.id === 'search.update-winners-losers') &&

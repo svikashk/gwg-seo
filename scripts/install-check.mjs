@@ -276,7 +276,7 @@ try {
   )
   await writeFile(
     join(consumer, 'consumer.ts'),
-    "import { runReport, type Report, type ExportFormat, renderReport, briefReport, discoverReports } from '@getwickedgrowth/seo'; import { createMcpServer } from '@getwickedgrowth/seo/mcp'; const result: Promise<Report> = runReport('page.audit', {url:'https://example.com/'}); const format: ExportFormat = 'evidence-csv'; result.then(r => [renderReport(r,format),briefReport(r),discoverReports({query:'audit'})]); void createMcpServer;\n",
+    "import { analyzeAiFeatures, runReport, type Report, type ExportFormat, renderReport, briefReport, discoverReports } from '@getwickedgrowth/seo'; import { createMcpServer } from '@getwickedgrowth/seo/mcp'; const result: Promise<Report> = runReport('page.audit', {url:'https://example.com/'}); const format: ExportFormat = 'evidence-csv'; result.then(r => [renderReport(r,format),briefReport(r),discoverReports({query:'audit'})]); void createMcpServer; const pages = analyzeAiFeatures({ai:[],exportPages:true}).pageEvidence; void pages;\n",
   )
   await run(
     process.execPath,

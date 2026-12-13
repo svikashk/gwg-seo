@@ -20,6 +20,8 @@ export type AiFeaturesInput = {
   daily?: DayMetrics[] | null
   minImpressions?: number
   limit?: number
+  /** Include all observed AI page rows, independent of ranked table limits. */
+  exportPages?: boolean
   /** Supplying metadata requires matching comparison windows. Legacy CSV callers can explicitly inspect warnings when no ranges are available. */
   periods?: {
     current: Period
@@ -370,7 +372,55 @@ export function analyzeAiFeatures(input: AiFeaturesInput) {
         ),
       ),
   ]
+  const ranked = pages.sort(
+    (a, b) =>
+      b.ai.clicks - a.ai.clicks ||
+      b.ai.impressions - a.ai.impressions ||
+      a.page.localeCompare(b.page),
+  )
+  const exportRows = () => {
+    const current = new Map(
+      ranked.map((row, i) => [row.page, { row, rank: i + 1 }]),
+    )
+    const shown = new Map(rare.map((row, i) => [row.page, i + 1]))
+    const decliningPages = new Map(falling.map((row, i) => [row.page, i + 1]))
+    const urls = new Set(current.keys())
+    if (compare) for (const page of before.keys()) urls.add(page)
+    return [...urls].sort().map((page) => {
+      const entry = current.get(page)
+      const ai = entry?.row.ai
+      const prior = compare ? before.get(page) : undefined
+      const shownRank = shown.get(page) ?? null
+      const declineRank = decliningPages.get(page) ?? null
+      return {
+        page,
+        aiClicks: ai?.clicks ?? null,
+        aiImpressions: ai?.impressions ?? null,
+        aiCtr: ai?.impressions ? ai.ctr : null,
+        aiShareOfImpressions: entry?.row.aiShareOfImpressions ?? null,
+        previousAiClicks: prior?.clicks ?? null,
+        previousAiImpressions: prior?.impressions ?? null,
+        flag: [
+          shownRank ? 'shown-not-clicked' : '',
+          declineRank ? 'declining' : '',
+        ]
+          .filter(Boolean)
+          .join('|'),
+        periodStatus: !compare
+          ? 'current'
+          : !ai
+            ? 'previous-only'
+            : prior
+              ? 'matched'
+              : 'current-only',
+        clickRank: entry?.rank ?? null,
+        shownRank,
+        declineRank,
+      }
+    })
+  }
   return {
+    ...(input.exportPages ? { pageEvidence: exportRows() } : {}),
     warnings,
     coverageDetails: {
       aiPages: now.size,
@@ -417,14 +467,7 @@ export function analyzeAiFeatures(input: AiFeaturesInput) {
     },
     medianPageAiCtr: judged.length ? rate(medianCtr) : null,
     minImpressions: min,
-    topPages: pages
-      .sort(
-        (a, b) =>
-          b.ai.clicks - a.ai.clicks ||
-          b.ai.impressions - a.ai.impressions ||
-          a.page.localeCompare(b.page),
-      )
-      .slice(0, limit),
+    topPages: ranked.slice(0, limit),
     shownNotClicked,
     declining,
     daily,
