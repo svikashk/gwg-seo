@@ -176,6 +176,8 @@ node dist/cli.js reports run site.crawl-large --params '{"url":"https://www.exam
 node dist/cli.js reports run site.link-equity --params '{"url":"https://www.example.com/","importantUrls":["https://www.example.com/pricing/"]}'
 ```
 
+Run `site.hreflang` with a completed `crawlId` to inspect saved HTML, HTTP Link and sitemap declarations without new requests. Filter by `channel`, `language` or `returnStatus`. Compare `missing` with `unknown` before recommending a change.
+
 Run `site.canonicals` with the completed `crawlId` and `problemsOnly:true` to trace preferred URLs without another fetch. Check `inCycle` before counting loop members. Inspect `reason` on unknown destinations and follow `nextOffset` for more rows.
 
 The disk-backed crawl writes page CSV and JSONL files plus summary JSON, Markdown and CSV in the local store. The [large crawl guide](docs/large-crawl.md) covers limits, crawler log verification, snapshot comparisons, an agent prompt and the reproducible 100,804-record local crash and recovery test.
@@ -256,7 +258,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `site.finding-guide` | none | Explain a finding code: what it means, why it matters, how to verify it, and common false positives. Omit code to list all. |
 | `site.finding-urls` | web, snapshots | List the exact URLs behind one finding code, from a saved crawl snapshot or a fresh crawl. |
 | `site.freshness` | web | Compare declared publication and update dates with sitemap lastmod and HTTP Last-Modified. Flags stale pages, conflicting or future dates, generated sitemap lastmod, outdated title years, and old pages with time-sensitive wording. |
-| `site.hreflang` | web | Validate hreflang in HTML, HTTP Link headers on HTML pages and sitemaps: language/region codes, self references, return links, x-default, conflicts, and targets that redirect, error, are noindex, or canonicalize elsewhere. |
+| `site.hreflang` | web | Validate hreflang codes, self references, return links, conflicts, x-default and target health across HTML, HTTP Link headers and sitemaps. Supply a completed crawlId for offline analysis by language and return status. |
 | `site.http-headers` | web | Redirect chain, status and response headers for a URL: security headers, HSTS, caching, content type and charset, compression, X-Robots-Tag, canonical Link headers and Server-Timing. Optionally a status check for up to 50 URLs. |
 | `site.indexnow` | web | Prepare an IndexNow notification for changed URLs (a list, or sitemap URLs with lastmod since a date) and verify the key file. Dry run by default; only submit: true sends it. Use expectedBatch to detect changes to the approved URL list. |
 | `site.internal-links` | web | Map the internal link graph: inlinks per page, click depth, orphan sitemap URLs, dead ends, and anchor text summary. |

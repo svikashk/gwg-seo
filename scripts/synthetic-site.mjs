@@ -107,7 +107,41 @@ export function createSite(target = 100_000) {
     return `/p/${cat * perCat + (p - 1) * perPage + offset}/`
   }
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-  function html(path, targets = []) {
+  // In the recovery benchmark, adjacent products represent a pair of
+  // translations. The English variant uses HTML, the French variant HTTP.
+  // Reserve the first 80 IDs for deliberate pathologies and leave noindex
+  // products and their partners out of the known-good sample.
+  function alternateSet(path, fixtures, origin) {
+    const match = /^\/p\/(\d+)\/$/.exec(path)
+    if (!match) return
+    const id = Number(match[1])
+    let labels = fixtures.get(path)
+    if (id >= 80) {
+      const en = id - (id % 2)
+      if (
+        en + 1 >= products + orphans ||
+        productKind(en) === 'noindex' ||
+        productKind(en + 1) === 'noindex'
+      )
+        return
+      labels = {
+        en: `/p/${en}/`,
+        fr: `/p/${en + 1}/`,
+        'x-default': `/p/${en}/`,
+      }
+    }
+    if (!labels) return
+    const http = id % 2 === 1
+    const links = Object.entries(labels).map(([language, target]) => {
+      const href = new URL(target, origin).href
+      return http
+        ? `<${href}>; rel="alternate"; hreflang="${language}"`
+        : `<link rel="alternate" hreflang="${language}" href="${esc(href).replace(/"/g, '&quot;')}">`
+    })
+    return http ? { header: links.join(', ') } : { html: links.join('') }
+  }
+
+  function html(path, targets = [], alternates = '') {
     const pg = page(path)
     if (!pg) return { status: 404, body: notFound }
     if (pg.status !== 200)
@@ -128,7 +162,7 @@ export function createSite(target = 100_000) {
       .join('')
     return {
       status: 200,
-      body: `<!doctype html><html lang="en"><head><title>${esc(pg.title)}</title><meta name="description" content="${esc(pg.description)}">${pg.noindex ? '<meta name="robots" content="noindex">' : ''}${canonicals}</head><body><h1>${esc(heading(body))}</h1><p>${esc(paragraph(body))}</p><ul>${items}</ul></body></html>`,
+      body: `<!doctype html><html lang="en"><head><title>${esc(pg.title)}</title><meta name="description" content="${esc(pg.description)}">${pg.noindex ? '<meta name="robots" content="noindex">' : ''}${canonicals}${alternates}</head><body><h1>${esc(heading(body))}</h1><p>${esc(paragraph(body))}</p><ul>${items}</ul></body></html>`,
     }
   }
   const notFound =
@@ -234,7 +268,7 @@ export function createSite(target = 100_000) {
   }
 
   /** Request handler; `hits` counts requests per path. */
-  function handler(base, hits, canonicalTargets) {
+  function handler(base, hits, canonicalTargets, languageFixtures) {
     const urls = sitemapUrls()
     return (req, res) => {
       const path = new URL(req.url, 'http://x').pathname
@@ -266,9 +300,12 @@ export function createSite(target = 100_000) {
           `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${body}</urlset>`,
         )
       }
-      const out = html(path, canonicalTargets?.get(path))
+      const alternates =
+        languageFixtures && alternateSet(path, languageFixtures, base())
+      const out = html(path, canonicalTargets?.get(path), alternates?.html)
       const headers = { 'Content-Type': 'text/html; charset=utf-8' }
       if (out.location) headers.Location = out.location
+      if (alternates?.header) headers.Link = alternates.header
       res.writeHead(out.status, headers)
       res.end(out.body)
     }

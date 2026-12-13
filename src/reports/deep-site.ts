@@ -8,6 +8,7 @@ import {
 } from './deep-site-content.js'
 import { hreflangReport } from './deep-site-hreflang.js'
 import { indexNowReport } from './deep-site-indexnow.js'
+import { returnStates, savedHreflang } from './saved-hreflang.js'
 import { day, define, site, url } from './shared.js'
 
 const scope = {
@@ -45,15 +46,76 @@ export const reports = [
     category: 'site',
     requires: ['web'],
     description:
-      'Validate hreflang in HTML, HTTP Link headers on HTML pages and sitemaps: language/region codes, self references, return links, x-default, conflicts, and targets that redirect, error, are noindex, or canonicalize elsewhere.',
+      'Validate hreflang codes, self references, return links, conflicts, x-default and target health across HTML, HTTP Link headers and sitemaps. Supply a completed crawlId for offline analysis by language and return status.',
     schema: z
       .strictObject({
         ...scope,
         sitemap: url.optional().describe('Sitemap with xhtml:link alternates'),
         maxTargets,
+        crawlId: largeId.optional(),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe('Saved alternate rows per page, default 25'),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .max(300000000)
+          .optional()
+          .describe('Matching saved rows to skip'),
+        problemsOnly: z
+          .boolean()
+          .optional()
+          .describe('Saved rows with findings only'),
+        language: z
+          .string()
+          .trim()
+          .min(1)
+          .max(40)
+          .optional()
+          .describe('Exact alternate label, ignoring case, in saved results'),
+        channel: z
+          .enum(['page', 'sitemap'])
+          .optional()
+          .describe('Saved page or sitemap declarations'),
+        returnStatus: z
+          .enum(returnStates)
+          .optional()
+          .describe('Saved return-link verdict'),
       })
-      .refine(needsScope, scopeMessage),
-    run: (input, ctx) => hreflangReport(input, ctx),
+      .refine(
+        (v) =>
+          v.crawlId
+            ? [
+                v.sitemap,
+                v.urls,
+                v.maxDepth,
+                v.maxPages,
+                v.seedSitemaps,
+                v.maxTargets,
+              ].every((x) => x === undefined)
+            : needsScope(v) &&
+              [
+                v.limit,
+                v.offset,
+                v.problemsOnly,
+                v.channel,
+                v.language,
+                v.returnStatus,
+              ].every((x) => x === undefined),
+        {
+          message:
+            'Provide url or urls for a live check. Use crawlId with an optional exact start url and saved filters for offline analysis.',
+        },
+      ),
+    run: (input, ctx) =>
+      input.crawlId
+        ? savedHreflang(input.crawlId, input, ctx)
+        : hreflangReport(input, ctx),
   }),
   define({
     id: 'site.canonicals',

@@ -14,6 +14,7 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { CrawlSession, parseSitemap } from './crawl.js'
 import { httpCanonicals } from './hreflang-links.js'
 import { inspectHtml } from './html.js'
+import { saveSitemapAlternates } from './large-alternates.js'
 import {
   Buckets,
   csvCell,
@@ -78,6 +79,8 @@ export type LargeState = {
   sitemapQueued: boolean
   sitemapUrls: number
   sitemapDocuments: string[]
+  /** Absent on legacy crawls and when sitemap seeding is disabled. */
+  sitemapAlternateRecords?: number
   frontierRemaining: boolean
   notes: string[]
   updatedAt: string
@@ -96,6 +99,9 @@ export type LargePage = {
   canonicalCount?: number
   canonicalHttp?: number
   canonicalInvalid?: boolean
+  /** An empty array is observed. Missing fields mean the evidence is unavailable. */
+  hreflang?: { language: string; url: string; source?: 'http' }[]
+  hreflangIncomplete?: boolean
   robots: string
   ix: Indexability
   words: number
@@ -146,6 +152,7 @@ export const largeFiles = (dir: string) => ({
   records: join(dir, 'records.jsonl'),
   edges: join(dir, 'edges.bin'),
   sitemap: join(dir, 'sitemap.txt'),
+  alternates: join(dir, 'sitemap-hreflang.jsonl'),
   summary: join(dir, 'summary.json'),
   summaryMd: join(dir, 'summary.md'),
   summaryCsv: join(dir, 'summary.csv'),
@@ -630,24 +637,33 @@ async function runCrawl(
     if (!state.sitemapSeeded) {
       if (params.seedSitemaps) {
         const lines: string[] = []
-        const seeded = await seedSitemaps(
-          session,
-          policy.getSitemaps(),
-          meta.origin,
-          allowed,
-          Math.min(2_000_000, params.maxPages * 2),
-          notes,
-          pace,
-        )
-        for (const u of seeded.urls) {
-          const s = table.insertUrl(u)
-          if ((table.flags[s] as number) & SITEMAP) continue
-          table.flags[s] = (table.flags[s] as number) | SITEMAP
-          lines.push(`${u}\n`)
-          state.sitemapUrls++
+        // No seed data is committed until the checkpoint below. A crash
+        // during seeding starts both sitemap files over on the next run.
+        const fdAlternates = openSync(files.alternates, 'w', 0o600)
+        try {
+          const seeded = await seedSitemaps(
+            session,
+            policy.getSitemaps(),
+            meta.origin,
+            allowed,
+            Math.min(2_000_000, params.maxPages * 2),
+            notes,
+            pace,
+            fdAlternates,
+          )
+          for (const u of seeded.urls) {
+            const s = table.insertUrl(u)
+            if ((table.flags[s] as number) & SITEMAP) continue
+            table.flags[s] = (table.flags[s] as number) | SITEMAP
+            lines.push(`${u}\n`)
+          }
+          writeFileSync(files.sitemap, lines.join(''), { mode: 0o600 })
+          state.sitemapDocuments = seeded.documents
+          state.sitemapUrls = lines.length
+          state.sitemapAlternateRecords = seeded.alternateRecords
+        } finally {
+          closeSync(fdAlternates)
         }
-        writeFileSync(files.sitemap, lines.join(''), { mode: 0o600 })
-        state.sitemapDocuments = seeded.documents
       }
       state.sitemapSeeded = true
     }
@@ -860,6 +876,14 @@ async function runCrawl(
             canonicalCount,
             canonicalInvalid,
             canonicalHttp: http.count,
+            ...(status === 200
+              ? {
+                  hreflang: page.hreflang,
+                  hreflangIncomplete: page.truncated.some((t) =>
+                    t.includes('hreflang'),
+                  ),
+                }
+              : {}),
             robots,
             ix: classify({
               status,
@@ -1052,6 +1076,7 @@ async function seedSitemaps(
   cap: number,
   notes: Set<string>,
   pace: () => Promise<void>,
+  fdAlternates: number,
 ) {
   const queue = (declared.length ? declared : [`${origin}/sitemap.xml`])
     .slice(0, 50)
@@ -1059,7 +1084,8 @@ async function seedSitemaps(
   const documents: string[] = [],
     urls: string[] = [],
     seen = new Set<string>()
-  let urlBytes = 0
+  let urlBytes = 0,
+    alternateRecords = 0
   const maxUrlBytes = 32_000_000
   if (declared.length > 50)
     notes.add('Only the first 50 declared sitemaps were considered.')
@@ -1098,6 +1124,10 @@ async function seedSitemaps(
       }
       const parsed = parseSitemap(response.body, 50_000)
       for (const reason of parsed.reasons) notes.add(reason)
+      const admitted =
+        parsed.root === 'urlset' && /hreflang/i.test(response.body)
+          ? new Map<string, number>()
+          : undefined
       for (const entry of parsed.entries) {
         if (entry.kind === 'sitemap') {
           if (item.level < 2) {
@@ -1115,14 +1145,24 @@ async function seedSitemaps(
           urlBytes < maxUrlBytes
         ) {
           urls.push(entry.url)
+          if (admitted)
+            admitted.set(entry.url, (admitted.get(entry.url) ?? 0) + 1)
           urlBytes += Buffer.byteLength(entry.url)
         }
       }
+      if (admitted)
+        alternateRecords += saveSitemapAlternates(
+          response.body,
+          admitted,
+          fdAlternates,
+          notes,
+        )
       if (parsed.total > 50_000)
         notes.add(
           `Sitemap ${target} listed more than 50000 entries; extra entries were skipped.`,
         )
     } catch (error) {
+      if (error instanceof GwgError && error.code === 'CRAWL_IO') throw error
       notes.add(`Sitemap ${target} could not be read (${failure(error).code}).`)
     }
   }
@@ -1130,7 +1170,7 @@ async function seedSitemaps(
     notes.add('Sitemap seeding stopped at 200 documents.')
   if (urlBytes >= maxUrlBytes) notes.add('Sitemap URL list limited to 32 MB.')
   if (urls.length >= cap) notes.add(`Sitemap seeding stopped at ${cap} URLs.`)
-  return { documents, urls }
+  return { documents, urls, alternateRecords }
 }
 
 export type LargeSummary = {
@@ -1377,7 +1417,11 @@ export function summarizeLarge(
   const orphanExamples: string[] = []
   let jsonBuf: string[] = [],
     csvBuf: string[] = []
+  // Multilingual pages can carry up to 100 long URLs. Bound the export
+  // buffers by size as well as count before joining them into strings.
+  let jsonChars = 0
   const flush = () => {
+    jsonChars = 0
     if (jsonBuf.length) writeSync(fdJson, jsonBuf.join(''))
     if (csvBuf.length) writeSync(fdCsv, csvBuf.join(''))
     jsonBuf = []
@@ -1407,7 +1451,9 @@ export function summarizeLarge(
           }
         : {}),
     }
-    jsonBuf.push(`${JSON.stringify(out)}\n`)
+    const recordLine = `${JSON.stringify(out)}\n`
+    jsonBuf.push(recordLine)
+    jsonChars += recordLine.length
     csvBuf.push(
       `${[
         r.url,
@@ -1434,7 +1480,7 @@ export function summarizeLarge(
         .map(csvCell)
         .join(',')}\n`,
     )
-    if (jsonBuf.length >= 2000) flush()
+    if (jsonBuf.length >= 2000 || jsonChars >= 2_000_000) flush()
   }
   flush()
   closeSync(fdJson)

@@ -18,9 +18,9 @@ import { createSite } from './synthetic-site.mjs'
 
 if (process.send) {
   process.once('message', async ({ root, options, job }) => {
-    if (job === 'canonicals') {
+    if (job === 'canonicals' || job === 'hreflang') {
       const start = Date.now()
-      const { data } = await runReport('site.canonicals', options, {
+      const { data } = await runReport(`site.${job}`, options, {
         store: new LocalStore(root),
       })
       process.send({
@@ -74,8 +74,34 @@ if (process.send) {
   ])
   for (let i = 22; i < 44; i++)
     canonicalTargets.set(`/p/${i}/`, [`/p/${i + 1}/`])
+  // The six isolated language fixtures have ten self links and eight
+  // non-self links. Only /p/73/ -> /p/72/ receives the correct return label.
+  const languageFixtures = new Map([
+    ['/p/70/', { en: '/p/70/', fr: '/p/71/', 'x-default': '/p/70/' }],
+    ['/p/71/', { fr: '/p/71/' }],
+    ['/p/72/', { en: '/p/72/', fr: '/p/73/', 'x-default': '/p/72/' }],
+    ['/p/73/', { fr: '/p/73/', de: '/p/72/', 'x-default': '/p/73/' }],
+    [
+      '/p/74/',
+      {
+        en: '/p/74/',
+        'x-default': '/p/74/',
+        fr: 'https://external.example/fr/',
+        de: '/old/5/',
+        it: '/private/a/',
+        pt: '/unobserved/',
+        es: '/gone/3/',
+      },
+    ],
+    ['/p/75/', { 'en-UK': '/p/75/' }],
+  ])
   const server = createServer(
-    site.handler(() => url.slice(0, -1), hits, canonicalTargets),
+    site.handler(
+      () => url.slice(0, -1),
+      hits,
+      canonicalTargets,
+      languageFixtures,
+    ),
   )
   server.on('request', () => {
     if (++requests === killAt) worker.kill('SIGKILL')
@@ -216,6 +242,119 @@ if (process.send) {
       counts: saved.counts,
       examples,
     }
+    const beforeLanguages = requests
+    const languageRun = await run(
+      { crawlId: data.crawlId, limit: 50, problemsOnly: true },
+      'hreflang',
+    )
+    assert.equal(languageRun.code, 0)
+    assert.equal(requests, beforeLanguages)
+    const { data: languages } = languageRun.message
+    // No consecutive products have noindex, and only product 5 carries
+    // noindex among the first 80. Each omitted pair removes six rows.
+    const pairs =
+      Math.floor((site.shape.products + site.shape.orphans - 80) / 2) -
+      (truth.noindex - 1)
+    assert.equal(languages.records, truth.records)
+    assert.equal(languages.pagesFetched, truth.ok)
+    assert.equal(languages.pagesAnnotated, 2 * pairs + 6)
+    assert.equal(languages.pagesWithHttpAlternates, pairs + 3)
+    assert.equal(languages.legacyPages, 0)
+    const expectedReturns = {
+      self: pairs * 3 + 10,
+      matched: pairs * 3 + 1,
+      missing: 1,
+      mismatch: 1,
+      unknown: 5,
+      unlabeled: 0,
+    }
+    for (const [status, count] of Object.entries(expectedReturns))
+      assert.equal(languages.returnCounts[status] ?? 0, count, status)
+    assert.equal(
+      Object.values(languages.returnCounts).reduce((sum, n) => sum + n, 0),
+      6 * pairs + 18,
+    )
+    assert.equal(languages.matched, 8)
+    assert.equal(languages.pages.length, 8)
+    assert.equal(languages.nextOffset, null)
+    assert.equal(languages.findingCounts['hreflang-no-return'], 1)
+    assert.equal(languages.findingCounts['hreflang-return-mismatch'], 1)
+    assert.equal(languages.findingCounts['hreflang-return-unverified'], 5)
+    assert.equal(languages.findingCounts['hreflang-invalid-code'], 1)
+    const planted = [
+      [70, 'fr', '/p/71/', 'ok', 'missing', 'hreflang-no-return'],
+      [72, 'fr', '/p/73/', 'ok', 'mismatch', 'hreflang-return-mismatch'],
+      [
+        74,
+        'fr',
+        'https://external.example/fr/',
+        'external',
+        'unknown',
+        'hreflang-return-unverified',
+      ],
+      [74, 'de', '/old/5/', 'redirect', 'unknown', 'hreflang-target-redirect'],
+      [
+        74,
+        'it',
+        '/private/a/',
+        'blocked',
+        'unknown',
+        'hreflang-return-unverified',
+      ],
+      [
+        74,
+        'pt',
+        '/unobserved/',
+        'unseen',
+        'unknown',
+        'hreflang-return-unverified',
+      ],
+      [74, 'es', '/gone/3/', 'error', 'unknown', 'hreflang-target-error'],
+      [75, 'en-uk', '/p/75/', 'ok', 'self', 'hreflang-invalid-code'],
+    ]
+    const observed = []
+    for (const [id, label, target, status, back, code] of planted) {
+      const source = `/p/${id}/`
+      const row = languages.pages.find(
+        (r) =>
+          r.url === new URL(source, url).href &&
+          r.language.toLowerCase() === label,
+      )
+      assert(row, `${source} ${label}`)
+      assert.equal(row.target, new URL(target, url).href)
+      assert.equal(row.channel, 'page')
+      assert.deepEqual(row.sources, [id % 2 ? 'http' : 'html'])
+      assert.equal(row.targetStatus, status)
+      assert.equal(row.returnStatus, back)
+      assert(row.codes.includes(code))
+      if (back === 'unknown') {
+        assert(row.codes.includes('hreflang-return-unverified'))
+        assert(!row.codes.includes('hreflang-no-return'))
+      }
+      observed.push({
+        source,
+        language: row.language,
+        target,
+        targetStatus: row.targetStatus,
+        returnStatus: row.returnStatus,
+        sources: row.sources,
+        codes: row.codes,
+      })
+    }
+    const hreflangAnalysis = {
+      ms: languageRun.message.ms,
+      workerPeakKiB: languageRun.message.maxRssKiB,
+      requests: requests - beforeLanguages,
+      records: languages.records,
+      pagesFetched: languages.pagesFetched,
+      pagesAnnotated: languages.pagesAnnotated,
+      pagesWithHttpAlternates: languages.pagesWithHttpAlternates,
+      legacyPages: languages.legacyPages,
+      pairs,
+      returnCounts: languages.returnCounts,
+      findingCounts: languages.findingCounts,
+      examples: observed,
+    }
     const beforePreview = requests
     const previewStart = Date.now()
     const preview = await runReport(
@@ -297,6 +436,7 @@ if (process.send) {
           residual: graph.residual,
           actual,
           canonicalAnalysis,
+          hreflangAnalysis,
           renderPreview,
         },
         null,

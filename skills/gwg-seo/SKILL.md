@@ -96,6 +96,12 @@ Pick reports by question:
   `site.canonicals`, `site.freshness`, `site.link-suggestions`,
   `site.render-compare` (needs Playwright), `site.cwv-history` (field Core Web
   Vitals trend from the Chrome UX Report, needs GOOGLE_API_KEY).
+- For multilingual sites, ask for a completed local `crawlId` or an authorized
+  live sample. With a saved ID, run `site.hreflang` first with
+  `returnStatus:"missing"`, then `mismatch` and `unknown`. Check `channel`,
+  `targetStatus`, the self labels and the evidence pointing back. Compare page
+  and sitemap returns separately. Read `nextOffset` and count global totals
+  once. Do not treat legacy, incomplete or blocked evidence as a missing link.
 - For preferred URLs in a completed crawl, run `site.canonicals` with
   `crawlId` and `problemsOnly:true`. Follow `nextOffset` as `offset`.
   Count distinct loop members using `inCycle`. Separate absent evidence,

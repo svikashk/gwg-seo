@@ -105,3 +105,45 @@ for (const [own, back, expected] of [
     }
   })
 }
+
+test('live HTML and sitemap checks inspect both conflicting destinations and suppress truncated sitemap negatives', async (t) => {
+  const three = 'https://shop.test/three/'
+  const links = [
+    ['en', one],
+    ['fr', two],
+    ['fr', three],
+  ]
+  t.mock.method(CrawlSession.prototype, 'page', async (url) => ({
+    url,
+    status: 200,
+    canonicals: [url],
+    robots: [],
+    redirects: [],
+    hreflang: (url === one
+      ? links
+      : [['fr', url], ...(url === three ? [['en', one]] : [])]
+    ).map(([language, url]) => ({ language, url })),
+  }))
+  const xml = (url, rows) =>
+    `<url><loc>${url}</loc>${rows.map(([label, target]) => `<xhtml:link rel="alternate" hreflang="${label}" href="${target}"/>`).join('')}</url>`
+  const body = `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${xml(one, links)}${xml(two, [['fr', two]])}${xml(three, [...Array.from({ length: 100 }, () => ['fr', three]), ['en', one]])}</urlset>`
+  t.mock.method(Network.prototype, 'get', async (url) => ({
+    url,
+    status: 200,
+    headers: {},
+    body: url.endsWith('robots.txt') ? 'User-agent: *\nAllow: /' : body,
+  }))
+  const r = await runReport('site.hreflang', {
+    urls: [one, two, three],
+    maxTargets: 0,
+    sitemap: 'https://shop.test/map.xml',
+  })
+  assert.equal(r.data.pages.find((p) => p.url === one).alternates.length, 3)
+  const missing = r.findings.filter(
+    (f) => f.url === one && f.code === 'hreflang-no-return',
+  )
+  assert.equal(missing.length, 2)
+  assert.ok(missing.every((f) => f.observation.includes(two)))
+  assert.ok(r.data.sitemapReturnTargetsSample.includes(three))
+  assert.ok(r.coverage.reasons.some((s) => s.includes('100 per entry')))
+})

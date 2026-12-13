@@ -151,6 +151,27 @@ export const issues: IssueEntry[] = [
     falsePositives: 'Optional; fine if every audience is covered.',
   },
   {
+    code: 'hreflang-target-unverified',
+    meaning: 'A sitemap declaration has no usable saved destination response.',
+    whyItMatters:
+      'Reciprocal sitemap annotations can coexist with unobserved or inaccessible pages.',
+    verify:
+      'Review the target status and test the exact URL within its permitted scope.',
+    falsePositives:
+      'A deliberately excluded or cross-domain page may be available.',
+  },
+  {
+    code: 'hreflang-return-unverified',
+    meaning:
+      'The saved evidence cannot establish whether the alternate returns the link.',
+    whyItMatters:
+      'A missing response or incomplete declaration set can hide a valid pair.',
+    verify:
+      'Inspect the exact destination and its full HTML and Link headers. For sitemap checks, compare both annotated entries.',
+    falsePositives:
+      'An external, blocked or intentionally excluded destination can have a correct return link.',
+  },
+  {
     code: 'hreflang-no-return',
     meaning: 'An alternate page does not link back.',
     whyItMatters: 'Google ignores hreflang pairs without return links.',

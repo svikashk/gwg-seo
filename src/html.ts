@@ -90,11 +90,17 @@ export function inspectHtml(
     .map((a) => absolute(a.getAttribute('href')?.trim() ?? null))
     .filter((x): x is string => !!x)
   const hreflang: Page['hreflang'] = collect(
-    'link[rel~="alternate" i][hreflang][href]',
+    'link[rel~="alternate" i][hreflang]',
     50,
   ).flatMap((a) => {
-    const url = absolute(a.getAttribute('href'))
-    return url ? [{ language: text(a.getAttribute('hreflang'), 40), url }] : []
+    const url = absolute(a.getAttribute('href')?.trim() ?? null)
+    const language = text(a.getAttribute('hreflang'), 41)
+    if (!url || language.length > 40) {
+      const note = 'Invalid HTML hreflang declarations were omitted.'
+      if (!truncated.includes(note)) truncated.push(note)
+      return []
+    }
+    return [{ language, url }]
   })
   if (response.headers.link) {
     const http = httpAlternates(response.headers.link, response.url)

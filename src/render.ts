@@ -20,6 +20,8 @@ function mainTable(r: Report): {
   columns?: string[]
 } {
   const d = fields(r)
+  if (r.id === 'site.hreflang' && d.crawlId && rows(d.pages))
+    return { key: 'Saved alternate declarations', items: d.pages }
   if (r.id === 'site.canonicals' && d.crawlId && rows(d.pages))
     return { key: 'Canonical paths', items: d.pages }
   if (r.id === 'site.cwv-history' && record(d.sample)) {
@@ -462,6 +464,13 @@ function highlights(value: Report) {
     const v = d[key]
     if ((typeof v === 'string' && v.trim()) || typeof v === 'number')
       items.push(`${title(key)}: ${v}`)
+  }
+  if (value.id === 'site.hreflang' && d.crawlId) {
+    items.push(
+      `Saved crawl ${text(d.crawlId)} · ${text(d.pagesAnnotated)} annotated pages · ${text(d.sitemapUrlsAnnotated)} annotated sitemap URLs`,
+      `All return checks ${text(d.returnCounts)}`,
+      `${text(d.matched)} matching declarations · ${d.nextOffset == null ? 'last batch' : `next offset ${text(d.nextOffset)}`}`,
+    )
   }
   if (value.id === 'site.cwv-history' && record(d.sample)) {
     items.push(

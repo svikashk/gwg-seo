@@ -9,6 +9,7 @@ import type { RunContext } from './shared.js'
 export type SitemapEntry = {
   loc: string
   lastmod: string
+  alternatesIncomplete?: boolean
   alternates: { hreflang: string; href: string }[]
 }
 
@@ -51,20 +52,32 @@ export function parseSitemapDetailed(body: string, maxUrls: number) {
       stack.length === 3 &&
       tag.local === 'link' &&
       current &&
-      current.alternates.length < 100
+      tag.attributes.hreflang
     ) {
-      const attr = (name: string) => {
-        const a = tag.attributes[name]
-        return typeof a === 'string' ? a : (a?.value ?? '')
+      const language = tag.attributes.hreflang.value.trim()
+      const rel = tag.attributes.rel?.value.toLowerCase().split(/\s+/)
+      const omit = () => {
+        if (current) current.alternatesIncomplete = true
+        const reason =
+          'Invalid, non-XHTML or excess sitemap hreflang declarations were omitted. The limit is 100 per entry.'
+        if (!reasons.includes(reason)) reasons.push(reason)
       }
-      if (attr('rel').toLowerCase() === 'alternate' && attr('hreflang'))
+      if (
+        tag.uri !== 'http://www.w3.org/1999/xhtml' ||
+        !rel?.includes('alternate') ||
+        !language ||
+        language.length > 40 ||
+        current.alternates.length >= 100
+      )
+        omit()
+      else
         try {
           current.alternates.push({
-            hreflang: attr('hreflang').trim().slice(0, 40),
-            href: webUrl(attr('href').trim()),
+            hreflang: language,
+            href: webUrl(tag.attributes.href?.value.trim() ?? ''),
           })
         } catch {
-          reasons.push('Invalid hreflang alternate URLs were omitted.')
+          omit()
         }
     }
   })

@@ -56,6 +56,31 @@ export function hreflangProblem(value: string): string {
 
 const norm = (v: string) => v.trim().toLowerCase()
 
+// Conflicting destinations still need separate response and return checks.
+class LocaleMap {
+  private readonly groups = new Map<string, Set<string>>()
+  add(code: string, url: string) {
+    const group = this.groups.get(code) ?? new Set<string>()
+    const prior = group.has(url) ? undefined : group.values().next().value
+    group.add(url)
+    this.groups.set(code, group)
+    return prior
+  }
+  get size() {
+    return this.groups.size
+  }
+  has(code: string) {
+    return this.groups.has(code)
+  }
+  *values() {
+    for (const group of this.groups.values()) yield* group
+  }
+  *[Symbol.iterator](): Generator<[string, string]> {
+    for (const [code, group] of this.groups)
+      for (const url of group) yield [code, url]
+  }
+}
+
 export async function hreflangReport(
   input: AcquireInput & { sitemap?: string; maxTargets?: number },
   ctx: RunContext,
@@ -65,7 +90,8 @@ export async function hreflangReport(
   const reasons = acquired.reasons.filter((reason) => !notes.includes(reason))
   const byUrl = aliases(pages)
   const findings: Finding[] = []
-  const sitemapAlternates = new Map<string, Map<string, string>>()
+  const sitemapAlternates = new Map<string, LocaleMap>()
+  const incompleteSitemaps = new Set<string>()
   if (input.url || input.sitemap) {
     const sm = await readSitemaps(
       acquired.session,
@@ -74,11 +100,12 @@ export async function hreflangReport(
       input.sitemap,
     )
     for (const e of sm.entries) {
+      if (e.alternatesIncomplete) incompleteSitemaps.add(e.loc)
       if (!e.alternates.length) continue
-      const alts = sitemapAlternates.get(e.loc) ?? new Map<string, string>()
+      const alts = sitemapAlternates.get(e.loc) ?? new LocaleMap()
       for (const item of e.alternates) {
         const code = norm(item.hreflang)
-        const prior = alts.get(code)
+        const prior = alts.add(code, item.href)
         if (prior && prior !== item.href)
           findings.push(
             finding(
@@ -89,7 +116,6 @@ export async function hreflangReport(
               'error',
             ),
           )
-        alts.set(code, item.href)
       }
       sitemapAlternates.set(e.loc, alts)
     }
@@ -176,7 +202,10 @@ export async function hreflangReport(
           'error',
         ),
       )
-    const canonical = crawled.canonicals[0]
+    const canonical =
+      (crawled.canonicalElements ?? crawled.canonicals.length) === 1
+        ? crawled.canonicals[0]
+        : undefined
     if (canonical && canonical !== crawled.url)
       findings.push(
         finding(
@@ -209,10 +238,7 @@ export async function hreflangReport(
       ),
     )
   }
-  const selfLabels = (
-    entries: Map<string, string>,
-    own: (href: string) => boolean,
-  ) =>
+  const selfLabels = (entries: LocaleMap, own: (href: string) => boolean) =>
     [...entries]
       .filter(
         ([label, href]) =>
@@ -221,7 +247,7 @@ export async function hreflangReport(
       .map(([label]) => label)
   const pageRows = []
   for (const p of annotated) {
-    const set = new Map<string, string>()
+    const set = new LocaleMap()
     for (const h of p.hreflang) {
       const code = norm(h.language)
       const problem = hreflangProblem(h.language)
@@ -235,7 +261,7 @@ export async function hreflangReport(
             'error',
           ),
         )
-      const prior = set.get(code)
+      const prior = set.add(code, h.url)
       if (prior && prior !== h.url)
         findings.push(
           finding(
@@ -246,7 +272,6 @@ export async function hreflangReport(
             'error',
           ),
         )
-      set.set(code, h.url)
     }
     const values = [...set.values()]
     if (
@@ -271,14 +296,18 @@ export async function hreflangReport(
         ),
       )
     const own = (href: string) => href === p.url || byUrl.get(href) === p
-    const declared = selfLabels(set, own)
+    const declared = incompleteAnnotations(p) ? [] : selfLabels(set, own)
+    const unobserved = new Set<string>()
+    const inspected = new Set<string>()
     for (const [code, target] of set) {
       const crawled = checkTarget(p.url, code, target)
       if (own(target)) continue
       if (!crawled || incompleteAnnotations(crawled)) {
+        unobserved.add(target)
         missingReturns.add(target)
         continue
       }
+      inspected.add(target)
       const back = crawled.hreflang
         .filter((h) => own(h.url))
         .map((h) => norm(h.language))
@@ -310,7 +339,11 @@ export async function hreflangReport(
         )
     }
     const fromSitemap = sitemapAlternates.get(p.url)
-    if (fromSitemap && !incompleteAnnotations(p)) {
+    if (
+      fromSitemap &&
+      !incompleteSitemaps.has(p.url) &&
+      !incompleteAnnotations(p)
+    ) {
       const a = [...set].map(([k, v]) => `${k}=${v}`).sort()
       const b = [...fromSitemap].map(([k, v]) => `${k}=${v}`).sort()
       if (a.join('|') !== b.join('|'))
@@ -325,6 +358,9 @@ export async function hreflangReport(
     }
     pageRows.push({
       url: p.url,
+      annotationsIncomplete: incompleteAnnotations(p),
+      returnTargetsInspected: inspected.size,
+      returnTargetsUnobserved: unobserved.size,
       httpAlternates: p.hreflang
         .filter((h) => h.source === 'http')
         .map(({ url, language }) => ({ url, language })),
@@ -334,7 +370,7 @@ export async function hreflangReport(
     })
   }
   for (const [loc, alts] of sitemapAlternates) {
-    if (![...alts.values()].includes(loc))
+    if (!incompleteSitemaps.has(loc) && ![...alts.values()].includes(loc))
       findings.push(
         finding(
           'hreflang-no-self',
@@ -343,10 +379,14 @@ export async function hreflangReport(
           'Add the URL and its language to the same sitemap entry.',
         ),
       )
-    const declared = selfLabels(alts, (href) => href === loc)
+    const declared = incompleteSitemaps.has(loc)
+      ? []
+      : selfLabels(alts, (href) => href === loc)
     for (const [code, target] of alts) {
       checkTarget(loc, code, target)
-      const reciprocal = sitemapAlternates.get(target)
+      const reciprocal = incompleteSitemaps.has(target)
+        ? undefined
+        : sitemapAlternates.get(target)
       if (!reciprocal && loc !== target) missingSitemapReturns.add(target)
       const back =
         reciprocal && loc !== target
@@ -417,6 +457,7 @@ export async function hreflangReport(
       returnTargetsUnobserved: missingReturns.size,
       sitemapReturnTargetsUnobserved: missingSitemapReturns.size,
       returnTargetsSample: [...missingReturns].slice(0, 100),
+      sitemapReturnTargetsSample: [...missingSitemapReturns].slice(0, 100),
       sitemapUrlsAnnotated: sitemapAlternates.size,
       targetsProbed: probes.size,
       targetsUnverified: unverified.size,

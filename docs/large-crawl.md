@@ -104,6 +104,30 @@ The JSON counts cover all eligible sources. `matched` applies the optional probl
 
 New records count up to ten HTML declarations plus applicable HTTP Link declarations. Relative headers resolve against the response URL. Anchored header values are skipped. Legacy records saved only the first usable HTML URL. Inspect `legacyPages` before comparing captures. This local analysis uses the saved 64-bit URL fingerprints and excludes JavaScript changes and search engine selection. Live `url` or `urls` mode checks HTML and may probe targets. Keep live settings out of saved requests.
 
+### Review a language pair at catalog scale
+
+Use a completed crawl from this version. Replace the ID in each command. The commands read local files without probing destinations.
+
+```sh
+node dist/cli.js reports run site.hreflang --params '{"crawlId":"REPLACE_WITH_LARGE_ID","problemsOnly":true,"limit":25}' --format json
+node dist/cli.js reports run site.hreflang --params '{"crawlId":"REPLACE_WITH_LARGE_ID","channel":"page","language":"fr","returnStatus":"missing"}' --format csv
+```
+
+I interrupted a synthetic shop crawl and checked 288,576 distinct declarations after recovery. The report kept 144,289 self-references separate from 144,280 matching returns. I saw one missing return, one language discrepancy and five unknowns.
+
+| Evidence in the saved example | Next check |
+| --- | --- |
+| `/p/70/` named `/p/71/` for French. The target only named itself. | `missing` means the complete target set lacked a return URL. Confirm the two products match and add the English reference on 71. |
+| `/p/72/` labeled itself English. The link back from 73 said German. | `mismatch` means the labels disagree. Verify the intended market in the catalog before editing the code or the URL. |
+| Five links on 74 led outside the origin, through a redirect, into a robots block, outside the saved set or to a 404. | `unknown` describes the return. Read `targetStatus` separately. A 404 is an observed target error even though no usable return could be checked. |
+| The header on 75 used `en-UK` for itself. | A self-reference can still use an invalid code. Check the intended region before switching to `en-GB`. |
+
+A row groups one source URL, channel, normalized language and target. The page channel combines up to 50 HTML and 50 HTTP Link declarations on each successful HTML page. Header references resolve against the response URL. Anchored headers are omitted. The separate sitemap channel uses up to 100 XHTML links per admitted entry. Duplicate annotated sources are excluded. The crawl never follows an alternate solely to collect more evidence. A missing sitemap entry, a blocked page or a truncated target cannot prove a missing return. Legacy captures lack these fields. Recrawl if they matter.
+
+The return check uses exact URLs and accepts a shared valid source label even if the page serves multiple markets. A return without a usable source label is `unlabeled`. Check both label lists, their full counts and `matchingLabel`. The two lists display up to ten entries each. No locale is inferred from a URL. Confirm product equivalence and actual search selection separately.
+
+Filters combine. `returnCounts`, `targetCounts` and `findingCounts` describe all rows before filtering. A row can have several codes. `matched` is the filtered row count. Use `nextOffset` as `offset` until null. CSV and detailed findings describe the current batch. Data stays local in records.jsonl and, when seeded, sitemap-hreflang.jsonl. Keep URL queries private.
+
 ## 03 / Decide where internal links might help
 
 ```sh

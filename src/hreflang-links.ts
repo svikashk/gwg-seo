@@ -39,11 +39,18 @@ export function httpAlternates(header: string, base: string) {
       continue
     }
     const params = parameters(part.slice(end + 1))
+    const relations = params.get('rel') ?? []
     if (
-      !params.get('rel')?.[0]?.toLowerCase().split(/\s+/).includes('alternate')
+      !relations.some((value) =>
+        value.toLowerCase().split(/\s+/).includes('alternate'),
+      )
     )
       continue
-    if (params.has('anchor')) {
+    if (
+      params.has('anchor') ||
+      relations.length !== 1 ||
+      !part.slice(1, end).trim()
+    ) {
       omitted = true
       continue
     }
