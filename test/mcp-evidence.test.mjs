@@ -378,3 +378,35 @@ test('brief shows webhook delivery, saved state, and IndexNow approval scope wit
   assert.equal(preview.redacted, true)
   assert.doesNotMatch(JSON.stringify(preview), /privateKEY/)
 })
+
+test('offline competitor review returns the same evidence-backed decision over local MCP', async (t) => {
+  const { call } = await connect(t)
+  const request = {
+    id: 'competitors.monitor',
+    params: {
+      target: 'our.example',
+      competitors: ['rival.example'],
+      keywords: ['bike locks'],
+      review: {
+        date: '2025-01-01',
+        source: 'Fixture',
+        market: 'US en desktop',
+        queries: [
+          {
+            keyword: 'bike locks',
+            priority: 4,
+            results: [
+              { position: 3, url: 'https://our.example/a' },
+              { position: 1, url: 'https://rival.example/b' },
+            ],
+          },
+        ],
+      },
+    },
+  }
+  const full = await call('seo_run', request)
+  const brief = await call('seo_run', { ...request, view: 'brief' })
+  assert.equal(full.data.next.keyword, 'bike locks')
+  assert.equal(full.data.costUsd, 0)
+  assert.deepEqual(valueAt(brief, '/data/next'), full.data.next)
+})

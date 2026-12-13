@@ -21,6 +21,7 @@ import {
   textEvidence,
 } from './ai-html.js'
 import { parseLlmsTxt, terms } from './ai-web.js'
+import { answerRules } from './competitor-pages.js'
 import { parseDate } from './deep-site-lib.js'
 import { finding } from './search-lib.js'
 import { define, type RunContext, ratio, round, url } from './shared.js'
@@ -61,6 +62,7 @@ async function loadPages(
   fetcher: AiFetcher,
   urls: string[],
   reasons: string[],
+  comparison = false,
 ) {
   const pages: ParsedPage[] = []
   const failures: { url: string; code: string }[] = []
@@ -70,7 +72,16 @@ async function loadPages(
       if (!isHtml(response)) failures.push({ url: raw, code: 'NOT_HTML' })
       else if (response.status >= 400)
         failures.push({ url: raw, code: `HTTP_${response.status}` })
-      else pages.push(parsePage(response))
+      else if (comparison && response.status !== 200)
+        failures.push({ url: raw, code: `HTTP_${response.status}` })
+      else if (comparison && pages.some((p) => p.url === response.url))
+        failures.push({ url: raw, code: 'DUPLICATE_DESTINATION' })
+      else {
+        const page = parsePage(response)
+        if (comparison && !page.wordCount && !page.mainWordCount)
+          failures.push({ url: raw, code: 'NO_PAGE_TEXT' })
+        else pages.push(page)
+      }
     } catch (error) {
       failures.push({ url: raw, code: failure(error).code })
     }
@@ -490,7 +501,7 @@ function compareMetrics(p: ParsedPage, question: string, now: Date) {
   const { published, modified } = datesOf(p)
   const fresh = [modified, published]
     .map((d) => parseDate(d))
-    .filter(Number.isFinite)
+    .filter((time) => Number.isFinite(time) && time <= now.getTime())
   const latest = fresh.length ? Math.max(...fresh) : Number.NaN
   const outbound = new Set(
     p.links
@@ -532,25 +543,6 @@ function compareMetrics(p: ParsedPage, question: string, now: Date) {
     citationReadiness: readiness.score,
   }
 }
-/** Pass rules used to find gaps; each is a yes/no per page. */
-const GAP_RULES: [string, string, (m: Metrics) => boolean][] = [
-  ['answerFirst', 'direct answer right after the H1', (m) => m.answerFirst],
-  [
-    'questionHeadings',
-    'question-shaped subheadings',
-    (m) => m.questionHeadings > 0,
-  ],
-  ['schemaTypes', 'JSON-LD structured data', (m) => m.schemaTypes.length > 0],
-  [
-    'freshness',
-    'a date within the last 365 days',
-    (m) => m.ageDays !== null && m.ageDays <= 365,
-  ],
-  ['author', 'a named author', (m) => !!m.author],
-  ['citations', 'links to outside sources', (m) => m.citations > 0],
-  ['listsOrTables', 'lists or tables', (m) => m.lists + m.tables > 0],
-]
-
 const answerCompare = define({
   id: 'ai.answer-compare',
   category: 'ai',
@@ -571,7 +563,8 @@ const answerCompare = define({
       .describe('The topic or question the pages compete on'),
   }),
   run: async (input, ctx) => {
-    const reasons = [
+    const reasons: string[] = []
+    const notes = [
       FETCHED_HTML_ONLY,
       NO_VISIBILITY_CLAIM,
       'Fetches at most 4 pages (yours plus 3 competitors) plus their robots.txt. Competitor pages disallowed for GWG-SEO in robots.txt are skipped.',
@@ -589,6 +582,7 @@ const answerCompare = define({
       fetcher,
       [mine, ...theirs],
       reasons,
+      true,
     )
     const rows = pages.map((p, i) => ({
       url: p.url,
@@ -605,8 +599,8 @@ const answerCompare = define({
       competitorsPassing: string[]
     }[] = []
     if (you && rivals.length) {
-      for (const [metric, label, rule] of GAP_RULES) {
-        if (rule(you.metrics)) continue
+      for (const [metric, label, rule] of answerRules) {
+        if (rule(you.metrics) !== false) continue
         const passing = rivals.filter((r) => rule(r.metrics)).map((r) => r.url)
         if (!passing.length) continue
         const value =
@@ -629,7 +623,10 @@ const answerCompare = define({
       )
       if (best - you.metrics.citationReadiness >= 15) {
         const leaders = rivals
-          .filter((r) => best - r.metrics.citationReadiness < 15)
+          .filter(
+            (r) =>
+              r.metrics.citationReadiness - you.metrics.citationReadiness >= 15,
+          )
           .map((r) => r.url)
         gaps.push({
           metric: 'citationReadiness',
@@ -659,7 +656,7 @@ const answerCompare = define({
           metric: 'wordCount',
           you: you.metrics.wordCount,
           competitorsPassing: rivals
-            .filter((r) => r.metrics.wordCount >= median / 2)
+            .filter((r) => you.metrics.wordCount < r.metrics.wordCount / 2)
             .map((r) => r.url),
         })
         findings.push(
@@ -704,6 +701,7 @@ const answerCompare = define({
       { question, pages: rows, matrix, gaps, failures },
       reasons,
       findings,
+      notes,
     )
     if (!you) result.coverage.status = 'unavailable'
     return result

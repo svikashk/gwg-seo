@@ -48,7 +48,14 @@ Pick reports by question:
   `keywords.ai-overview`.
 - Competitor discovery and changes: `keywords.domain-summary`,
   `keywords.serp-domains`, `competitors.history`, `competitors.top-pages`,
-  `competitors.monitor`. The monitor saves a local baseline for repeat runs.
+  `competitors.monitor`. Ask for supplied rankings first. Use review with one
+  dated market, the listed keywords and actual positions, and ask the user
+  for business priorities (1 through 5). Omit paid options and checkPages.
+  Request permission for each optional local snapshot. Match the exact
+  question for answerSnapshot and the ranked URL pair for pageSnapshot.
+  Show data.next with both observed positions and sample limits. Distinguish
+  a domain citation from a specific page, verified fact or referral. Only
+  approved live samples update the monitor baseline.
 - Page planning: `keywords.serp-clusters` with supplied rankings runs locally.
   Use `keywords.content-brief` for a paid sample of ranked pages and questions.
 - Link research: `links.gap`, `links.broken-opportunities`,

@@ -9,7 +9,7 @@ leaves unanswered. Use your own conversion data to decide whether the work pays.
 The examples use fictional domains and fixture results. Run the commands from
 a source checkout after `npm run build`, or substitute the installed `gwg-seo`
 command for `node dist/cli.js`. Every paid example below previews the request.
-The clustering example runs on the supplied URLs without a key.
+The clustering and buyer review examples run on supplied URLs without a key.
 
 ## Check the price before running research
 
@@ -100,6 +100,62 @@ related search “lock guide” had no such source. Keep those separate. People
 Also Ask entries can lack an answer URL, and returned AI Overview references
 still require verification. The intent label uses English word patterns.
 Review it manually, especially for other languages.
+
+## Pick one query using your own search results
+
+I used two fictional observations to choose which page to inspect first.
+Both rivals beat the shop on some terms. The shop cared more about shoppers
+comparing two products than readers browsing a category.
+
+```sh
+node dist/cli.js reports run competitors.monitor --params '{"target":"our.example","competitors":["other.example","review.example"],"keywords":["best bike locks","lock comparisons"],"review":{"source":"Fictional Google results","date":"2025-08-30","market":"US en desktop","queries":[{"keyword":"best bike locks","priority":2,"results":[{"position":1,"url":"https://review.example/list"},{"position":4,"url":"https://our.example/locks"}]},{"keyword":"lock comparisons","priority":5,"results":[{"position":2,"url":"https://other.example/table"},{"position":3,"url":"https://review.example/guide"},{"position":6,"url":"https://our.example/compare"}]}]}}' --format json
+```
+
+I got two different answers to two useful questions.
+
+* Which rival showed up most often? In `data.frequency`, review.example
+  appeared for both queries. The shop also appeared twice. A subdomain
+  or a second result from the same site adds no extra count.
+* Where would I start? `data.next` pointed at `/data/rows/1`. For “lock
+  comparisons”, other.example held position 2 and our page held position 6.
+  A priority of 5 beat 2. Ties go to the leading rival with the better
+  position, then alphabetical query order. Priorities come from you.
+  The report has no evidence about the searchers' identities or revenue.
+
+Remove the shop's second result and repeat. Only the first query now
+qualifies. Remove both shop results and `next` becomes null. An omitted page
+has no known position. A keyword with no observations stays out of the
+denominator. Supply up to 30 keywords and the first ten organic positions
+per keyword, all from one date and market. Omit personal details, URL
+parameters and fragments. Exclude pages that need those parameters to
+identify their content. Partial lists get a coverage warning.
+
+### Test one explanation against page and answer evidence
+
+1. Choose a precise question, such as “Which lock fits my bike?” Record it
+   in the relevant query's `question` field. The link between that question
+   and the search keyword is your judgment.
+2. For a page comparison, use a previously saved `ai.answer-compare` report.
+   A fresh comparison makes public web requests. With permission, supply
+   the shop URL, the leading rival URL and the exact question, and use
+   `--save`. Put the returned ID in `pageSnapshot` on that query. The pair
+   must match the saved URLs and roles. A missing opening answer on your
+   page and a direct answer on theirs suggests testing a concise answer
+   with a source. Check the original HTML before editing.
+3. Optionally supply `answerSnapshot` from a saved `ai.prompt-run` or
+   `ai.prompt-changes` search sample for that exact question. Compare the
+   snapshot dates with your ranking date. Check matched and expected
+   samples. Inspect the provider annotations using the saved evidence
+   pointers. A citation to a domain can refer to a different page.
+   Destination checks only cover the saved brand. A successful fetch
+   establishes neither accuracy nor an actual visitor.
+
+The review makes no web or paid calls. It leaves live baselines untouched.
+A missing snapshot leaves ranking evidence available. Keep paid settings,
+`dryRun`, `checkPages` and market codes out of the review. Use the live
+preview below separately. After an approved edit, compare the same query
+and market again. Check your landing page's organic clicks and the exact
+GA4 event you selected. Record other changes before interpreting a lift.
 
 ## Measure what changed after a revision
 

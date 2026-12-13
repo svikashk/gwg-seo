@@ -27,6 +27,7 @@ import {
   requirePaid,
   str,
 } from '../providers/dataforseo.js'
+import { competitorReview, reviewCompetitors } from './competitor-review.js'
 import {
   ahrefsMeta,
   allowPaid,
@@ -1207,11 +1208,12 @@ const monitor = define({
   category: 'keywords',
   requires: ['snapshots', 'web', 'dataforseo'],
   description:
-    'Compare a fixed buyer query set against its previous successful Google sample. Track rank, landing page and HTML body changes separately. Saves local observations.',
+    'Review supplied buyer rankings offline with saved AI and page evidence, or track Google rank, landing page and HTML changes with paid samples and a local baseline.',
   schema: z.strictObject({
     target,
     competitors: z.array(target).min(1).max(5),
     keywords,
+    review: competitorReview.optional(),
     checkPages: z.number().int().min(0).max(20).optional(),
     ...settings,
   }),
@@ -1227,6 +1229,34 @@ const monitor = define({
         'INVALID_INPUT',
         'At least one distinct competitor is required.',
       )
+    if (input.review) {
+      if (
+        input.allowPaid ||
+        input.dryRun ||
+        input.checkPages !== undefined ||
+        input.locationCode !== undefined ||
+        input.languageCode !== undefined
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Offline review uses only the market in review. Omit live settings, checkPages, dryRun and paid approval.',
+        )
+      if (
+        domains.length !== input.competitors.length + 1 ||
+        terms.length !== input.keywords.length
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Use distinct keywords and competitor domains for offline review.',
+        )
+      return reviewCompetitors(
+        input.review,
+        normalizeDomain(input.target),
+        domains,
+        terms,
+        ctx,
+      )
+    }
     const limit = input.checkPages ?? 5
     if (input.dryRun)
       return costPreview(

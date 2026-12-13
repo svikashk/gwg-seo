@@ -373,7 +373,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `bing.backlinks` | bing-webmaster | Inbound links Bing has found to a verified site: most-linked pages, top referring domains, and anchor text, from Bing Webmaster Tools' link data. |
 | `bing.keywords` | bing-webmaster | Keyword research from Bing's own search data: weekly impressions history, a 12-week trend, and related keywords sorted by impressions. No verified site needed. |
 | `competitors.history` | dataforseo | Compare monthly organic keyword counts and estimated traffic for a domain and competitors from DataForSEO Labs. Preview with dryRun. |
-| `competitors.monitor` | snapshots, web, dataforseo | Compare a fixed buyer query set against its previous successful Google sample. Track rank, landing page and HTML body changes separately. Saves local observations. |
+| `competitors.monitor` | snapshots, web, dataforseo | Review supplied buyer rankings offline with saved AI and page evidence, or track Google rank, landing page and HTML changes with paid samples and a local baseline. |
 | `competitors.top-pages` | dataforseo, ahrefs | Rank a domain’s organic landing pages by estimated traffic using either DataForSEO Labs or Ahrefs Site Explorer. Preview with dryRun. |
 | `keywords.ai-overview` | dataforseo | For each keyword, a live Google SERP with AI Overview data: whether an AI Overview appeared, whether your domain is cited in it, which domains are cited, and your organic position. Paid per keyword; requires allowPaid: true. |
 | `keywords.competitor-only` | dataforseo | Keywords one or more competitors rank for where the target domain does not rank (DataForSEO Labs domain intersection). One paid request per competitor; requires allowPaid: true. |
