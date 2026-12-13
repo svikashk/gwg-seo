@@ -24,7 +24,9 @@ Pick reports by question:
 - AI visibility: `ai.crawlability`, `ai.answerability`, `ai.llms-txt-check`,
   `ai.entity-signals`, `search.ai-referrals`, `search.ai-features` (AI Overviews
   and AI Mode clicks and impressions per page from Search Console); prompt tests
-  via `ai.prompt-run`.
+  via `ai.prompt-run`. Answer-engine (AEO) checks: `ai.citation-readiness`,
+  `ai.answer-compare`, `ai.llms-coverage`, `site.schema-match`, and
+  `ai.bing-citations` (from a Bing AI Performance CSV export).
 - Keywords and links: `keywords.*`, `links.*` (DataForSEO), `bing.overview`,
   `keywords.ai-overview`.
 - Deeper technical: `site.schema-validate`, `site.hreflang`,

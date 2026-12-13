@@ -11,7 +11,9 @@ import {
 } from '../model.js'
 import {
   AiFetcher,
+  authorOf,
   collectPages,
+  datesOf,
   FETCHED_HTML_ONLY,
   hostOf,
   isHtml,
@@ -19,6 +21,7 @@ import {
   type ParsedPage,
   pageLinks,
   parsePage,
+  QUESTION,
   text,
 } from './ai-html.js'
 import { define, resolveWindow, round, site, url, window } from './shared.js'
@@ -308,8 +311,6 @@ const agentReadiness = define({
 })
 
 // ---------------------------------------------------------------- readiness
-const QUESTION =
-  /^(what|why|how|when|where|who|which|can|does|do|is|are|should|will)\b|\?$/i
 const readiness = define({
   id: 'ai.answerability',
   category: 'ai',
@@ -362,40 +363,8 @@ const readiness = define({
       const lists = scope?.querySelectorAll('ul,ol').length ?? 0
       const tables = scope?.querySelectorAll('table').length ?? 0
       const types = new Set(p.jsonLd.flatMap((n) => n.types))
-      const author =
-        p.meta('meta[name="author" i]') ||
-        text(
-          p.document.querySelector(
-            '[rel~="author"],.author,.byline,[itemprop="author"]',
-          )?.textContent,
-          120,
-        ) ||
-        p.jsonLd
-          .map((n) => n.author)
-          .map((a) =>
-            typeof a === 'string'
-              ? a
-              : a && typeof a === 'object'
-                ? String((a as { name?: unknown }).name ?? '')
-                : '',
-          )
-          .find(Boolean) ||
-        ''
-      const published =
-        p.meta('meta[property="article:published_time" i]') ||
-        (p.jsonLd
-          .map((n) => n.datePublished)
-          .find((d) => typeof d === 'string') as string | undefined) ||
-        text(
-          p.document.querySelector('time[datetime]')?.getAttribute('datetime'),
-          40,
-        )
-      const modified =
-        p.meta('meta[property="article:modified_time" i]') ||
-        ((p.jsonLd
-          .map((n) => n.dateModified)
-          .find((d) => typeof d === 'string') as string | undefined) ??
-          '')
+      const author = authorOf(p)
+      const { published, modified } = datesOf(p)
       const outbound = [
         ...new Set(
           p.links
@@ -463,7 +432,7 @@ const readiness = define({
         faqSchema: types.has('FAQPage'),
         howToSchema: types.has('HowTo'),
         author,
-        datePublished: published ?? '',
+        datePublished: published,
         dateModified: modified,
         outboundDomains: outbound.slice(0, 50),
         entityTypes,

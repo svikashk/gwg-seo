@@ -88,13 +88,13 @@ is not proof of a fix when the set of acquired pages changed.
 
 ## Implemented reports
 
-93 reports in six groups. `Needs` lists what a report uses: `web` (public
+98 reports in six groups. `Needs` lists what a report uses: `web` (public
 HTTP fetches, no key), `google-search-console` / `google-analytics` (your Google
 identity), `bing-webmaster`, `dataforseo`, `llm` and `pagespeed` (your own provider
 keys), `snapshots` (local storage) and `local-file` (operator-approved file reads).
 `gwg-seo reports list` prints the same catalog as JSON.
 
-### Site and crawl (28)
+### Site and crawl (29)
 
 | ID | Needs | What it does |
 | --- | --- | --- |
@@ -122,6 +122,7 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `site.redirects` | web | Trace redirect chains for URLs and their http/https, www/non-www, and trailing-slash variants. Flags loops, long chains, temporary redirects, and unconsolidated variants. |
 | `site.render-compare` | web | Compare raw HTML with the browser-rendered DOM (optional Playwright): title, description, canonical, robots, H1, word count, internal links and JSON-LD. Flags content and links that only exist after JavaScript runs. |
 | `site.robots` | web | Evaluate a URL against robots.txt for GWG-SEO and list declared sitemaps. |
+| `site.schema-match` | web | Check that what your structured data claims is what readers see, for up to 10 pages: names and headlines, prices and currency, rating values and counts, FAQ questions and answers, author names, published and modified dates, and product availability. Text-based matching. |
 | `site.schema-validate` | web | Check JSON-LD against Google rich-result required and recommended properties for common types (Article, FAQPage, HowTo, Product/Offer, BreadcrumbList, Organization, LocalBusiness, Person, Event, Recipe, VideoObject, SoftwareApplication, Review/AggregateRating). Presence and format checks, not eligibility. |
 | `site.access-logs` | local-file | Summarize a local common/combined access log by crawler family: hits, status codes, top paths, and crawl frequency. With verify, checks claimed crawlers against published IP ranges and reverse DNS and counts spoofed requests. |
 | `site.sitemap` | web | Parse a single XML sitemap or index with bounded entries. Does not fetch listed URLs. |
@@ -179,7 +180,7 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `reporting.share-of-voice` | snapshots | Weekly share-of-voice trend per topic group, combining saved rank snapshots (search.rank-tracking, keywords.live-rank), saved AI mention runs, and optionally Search Console clicks. Uses whichever sources are saved and names the missing ones. The score formula is in the output. |
 | `reporting.action-list` | google-search-console | One ranked action list combining quick wins, CTR gaps, decaying pages, and cannibalization, each with its evidence and a verification step. Optional audience filter separates human from AI-agent queries. |
 
-### AI visibility (12)
+### AI visibility (16)
 
 | ID | Needs | What it does |
 | --- | --- | --- |
@@ -195,6 +196,10 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `search.ai-features` | google-search-console | Clicks, impressions and CTR from Google AI Overviews and AI Mode (combined) per page, from Search Console's generative AI data: which pages earn AI clicks, which are shown in AI answers but rarely clicked, and which are declining, with each page's AI share of its Search impressions. Data from May 18, 2026; no query breakdown or position. |
 | `ai.answerability` | web | Assess whether up to 5 pages are easy to quote as answers: question-style headings with direct answers, lists and tables, FAQ/HowTo schema, author and dates, outbound citations, and entity schema. |
 | `ai.visibility-score` | llm, snapshots | Share-of-voice scorecard from an ai.prompt-run run (new or saved): mention rate, citation rate, and average mention position per provider for the brand and each competitor. |
+| `ai.citation-readiness` | web | Score up to 10 pages 0-100 on how quotable they are for AI answers, with evidence per check, the 3 highest-impact fixes, and the 5 passages most likely to be quoted. Works at passage level, unlike `ai.answerability`. |
+| `ai.answer-compare` | web | Your page against up to 3 competitor pages for one question: answer-first opening, question headings, schema, freshness, author, citations, lists and tables, internal links, word count and citation-readiness score, side by side, with the gaps where competitors pass and you do not. |
+| `ai.llms-coverage` | web | Compare llms.txt (and llms-full.txt) with the sitemap: share of sitemap pages linked, by section, sections with no coverage, and llms.txt links that are dead, redirect, or are not in the sitemap. |
+| `ai.bing-citations` | local-file | Analyze a Bing Webmaster Tools AI Performance CSV export (Copilot and Bing AI citations; Bing has no API for it): citations by page, day and grounding query, week-over-week trend, concentration, and pages cited once. Accepts a file path or the CSV text. |
 
 ### Keywords, SERP and backlinks (DataForSEO) (16)
 

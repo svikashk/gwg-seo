@@ -236,3 +236,65 @@ export const FETCHED_HTML_ONLY =
   'Fetched HTML only; JavaScript was not executed, so client-rendered content is not observed.'
 export const NO_VISIBILITY_CLAIM =
   'These observations describe what crawlers can read. They do not measure or guarantee inclusion or citation by any AI system.'
+
+/** Question-shaped heading text (starts with a question word or ends in "?"). */
+export const QUESTION =
+  /^(what|why|how|when|where|who|which|can|does|do|is|are|should|will)\b|\?$/i
+
+/** Author signal from meta author, a byline element, or JSON-LD author. */
+export function authorOf(p: ParsedPage) {
+  return (
+    p.meta('meta[name="author" i]') ||
+    text(
+      p.document.querySelector(
+        '[rel~="author"],.author,.byline,[itemprop="author"]',
+      )?.textContent,
+      120,
+    ) ||
+    p.jsonLd
+      .map((n) => n.author)
+      .map((a) =>
+        typeof a === 'string'
+          ? a
+          : a && typeof a === 'object'
+            ? String((a as { name?: unknown }).name ?? '')
+            : '',
+      )
+      .find(Boolean) ||
+    ''
+  )
+}
+
+/** Published and modified dates from meta tags, JSON-LD, or time elements. */
+export function datesOf(p: ParsedPage) {
+  const ld = (key: string) =>
+    (p.jsonLd.map((n) => n[key]).find((d) => typeof d === 'string') as
+      | string
+      | undefined) ?? ''
+  const published =
+    p.meta('meta[property="article:published_time" i]') ||
+    ld('datePublished') ||
+    text(
+      p.document.querySelector('time[datetime]')?.getAttribute('datetime'),
+      40,
+    )
+  const modified =
+    p.meta('meta[property="article:modified_time" i]') || ld('dateModified')
+  return { published, modified }
+}
+
+/**
+ * Put spaces around block elements so textContent does not run adjacent
+ * blocks together ("PriceIn stock"). Mutates the parsed document; idempotent
+ * enough for text matching (extra spaces collapse).
+ */
+export function spaceBlocks(document: ParsedPage['document']) {
+  for (const el of Array.from(
+    document.querySelectorAll(
+      'p,div,li,h1,h2,h3,h4,h5,h6,td,th,tr,dt,dd,br,section,article,header,footer,blockquote,figcaption,label,button,option',
+    ),
+  ).slice(0, 20_000)) {
+    el.before(' ')
+    el.after(' ')
+  }
+}
