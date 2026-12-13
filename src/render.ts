@@ -61,6 +61,19 @@ function mainTable(r: Report): {
   columns?: string[]
 } {
   const d = fields(r)
+  if (r.id === 'setup.status' && d.mode === 'local' && rows(d.checks)) {
+    const setup = record(d.setup) ? d.setup : {}
+    return {
+      key: 'checks',
+      items: d.checks.map((row) => ({
+        ...row,
+        mode: d.mode,
+        projectState: setup.project,
+        weeklyEventState: setup.event,
+        ...checkpointColumns(d),
+      })),
+    }
+  }
   if (
     r.id === 'search.agent-queries' &&
     (d.mode === 'file' || d.mode === 'live') &&

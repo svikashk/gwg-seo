@@ -782,12 +782,23 @@ export const reports = [
     category: 'site',
     requires: [],
     description:
-      'Check setup: Google access and property, saved project, robots.txt and sitemap reachability, and which provider credentials are present (presence only).',
+      'Check Google access, project, robots.txt, sitemap and provider credential presence. Set localOnly to true for a private offline check of saved settings, the weekly GA4 choice and separate organic checkpoint approval.',
     schema: z.strictObject({
       project: z.string().min(1).max(80).optional(),
       url: url.optional(),
       site: z.string().min(1).max(4096).optional(),
-      checkGoogle: z.boolean().optional(),
+      checkGoogle: z
+        .boolean()
+        .optional()
+        .describe(
+          'Set false to skip Google. A URL or saved project still triggers public website checks unless localOnly is true.',
+        ),
+      localOnly: z
+        .boolean()
+        .optional()
+        .describe(
+          'Read only credential presence and optional saved project settings. Skip Google, robots.txt, sitemap and usage reporting. Omit checkGoogle or set it to false. URL and site overrides are ignored.',
+        ),
     }),
     run: setupCheck,
   }),

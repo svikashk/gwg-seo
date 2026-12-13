@@ -14,8 +14,8 @@ The clustering and buyer review examples run on supplied URLs without a key.
 ## Check the price before running research
 
 1. Run `node dist/cli.js reports describe competitors.top-pages` to see which
-   fields the installed version accepts. Run `setup.status` through the report
-   runner to check credential availability. Keep keys in your local environment.
+   fields the installed version accepts. Run `gwg-seo reports run setup.status --params '{"localOnly":true}'`
+   to check credential presence offline. Keep keys in your local environment.
 2. Include `"dryRun":true` with the actual market, query list, depth and row
    limit. No paid provider is contacted. Check each entry in `data.calls`,
    including request count, billing basis and pricing link. An empty call list

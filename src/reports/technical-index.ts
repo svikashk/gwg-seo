@@ -8,6 +8,7 @@ import {
   type UrlInspection,
 } from '../google.js'
 import { type Finding, failure, GwgError, report, webUrl } from '../model.js'
+import { localSetup, type SetupCheck } from './setup-local.js'
 import type { RunContext } from './shared.js'
 import { recordIds, saveRecord, storeOf } from './technical-crawl.js'
 
@@ -535,14 +536,19 @@ export async function setupCheck(
     url?: string
     site?: string
     checkGoogle?: boolean
+    localOnly?: boolean
   },
   ctx: RunContext,
 ) {
-  const checks: {
-    check: string
-    status: 'ok' | 'warning' | 'failed' | 'skipped'
-    detail: string
-  }[] = []
+  if (input.localOnly && input.checkGoogle)
+    throw new GwgError(
+      'INVALID_INPUT',
+      'An offline check cannot use Google. Omit checkGoogle or set it to false.',
+    )
+  const env = ctx.env ?? process.env
+  const credentials = Object.fromEntries(ENV.map((k) => [k, !!env[k]]))
+  if (input.localOnly) return localSetup(input.project, credentials, ctx)
+  const checks: SetupCheck[] = []
   let url = input.url,
     site = input.site
   if (input.project) {
@@ -642,20 +648,20 @@ export async function setupCheck(
       const maps = policy.getSitemaps()
       const first = maps[0] ?? `${new URL(webUrl(url)).origin}/sitemap.xml`
       try {
-        const r = await session.network.get(webUrl(first), 8_000_000)
+        const r = await session.sitemap(webUrl(first))
         const parsed = r.status === 200 ? parseSitemap(r.body, 10) : undefined
         checks.push({
           check: 'sitemap',
-          status: parsed ? 'ok' : 'warning',
+          status: parsed?.total && !parsed.invalidLocations ? 'ok' : 'warning',
           detail: parsed
-            ? `${first} parsed (${parsed.root}, ${parsed.total} entries).${maps.length ? '' : ' Not declared in robots.txt.'}`
-            : `${first} returned HTTP ${r.status}.`,
+            ? `Parsed ${parsed.root} (${parsed.total} locations, ${parsed.invalidLocations} invalid).${maps.length ? '' : ' Not declared in robots.txt.'}`
+            : `Sitemap returned HTTP ${r.status}.`,
         })
       } catch (error) {
         checks.push({
           check: 'sitemap',
           status: 'warning',
-          detail: `${first}: ${failure(error).code}`,
+          detail: `Could not check sitemap (${failure(error).code}). Review robots rules, redirects and XML.`,
         })
       }
     } catch (error) {
@@ -664,6 +670,8 @@ export async function setupCheck(
         status: 'failed',
         detail: failure(error).message,
       })
+    } finally {
+      session.network.close()
     }
   } else
     checks.push({
@@ -671,8 +679,6 @@ export async function setupCheck(
       status: 'skipped',
       detail: 'No url or project supplied.',
     })
-  const env = ctx.env ?? process.env
-  const credentials = Object.fromEntries(ENV.map((k) => [k, !!env[k]]))
   const findings: Finding[] = checks
     .filter((c) => c.status === 'failed')
     .map((c) => ({

@@ -307,6 +307,30 @@ try {
   try {
     await client.connect(transport)
     assert.equal((await client.listTools()).tools.length, 3)
+    const uri = 'gwg-seo://help/implementation'
+    assert.ok(
+      (await client.listResources()).resources.some((r) => r.uri === uri),
+    )
+    assert.ok(
+      (await client.readResource({ uri })).contents[0].text.endsWith(
+        'https://www.getwickedgrowth.com/work-with-me/',
+      ),
+    )
+    const status = JSON.parse(
+      (
+        await run(
+          process.execPath,
+          [cli, 'project', 'status', 'unknown'],
+          consumer,
+        )
+      ).stdout,
+    )
+    assert.equal(status.data.mode, 'local')
+    assert.equal(status.data.setup.project, 'missing')
+    assert.match(
+      await readFile(join(temp, 'agent-skills', 'gwg-seo', 'SKILL.md'), 'utf8'),
+      /gwg-seo:\/\/help\/implementation/,
+    )
     const reply = await client.callTool({
       name: 'seo_reports',
       arguments: { view: 'brief', query: 'GA4 analytics.conversions' },

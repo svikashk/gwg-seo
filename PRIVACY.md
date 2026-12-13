@@ -8,9 +8,20 @@ CRM reports read HubSpot or Salesforce only through the selected connector. A su
 
 An approved `customerFit` list and minimum stage are visible in the local project profile. Avoid sensitive values. HubSpot reads request the contact industry field only when you select industry matching. The CRM and priority reports use aggregate counts, stage and a fingerprint of the rule. Someone can guess common lists and compare hashes. The fingerprint checks consistency and offers no secrecy or proof of account identity. Clearing a rule leaves prior snapshots in place.
 
+## Local setup and implementation help
+
+`project status` and `setup.status` with `localOnly: true` read local settings
+and environment presence flags. They skip Google, site requests and usage
+reporting. Connected `setup.status` also skips usage reporting.
+
+The optional terminal tip stores only `ready` or `shown` in
+`implementation-tip.json` in the local data directory. Set `GWG_SEO_TIPS=0`
+to suppress the tip and these writes. The tip and MCP help resource display a
+plain link. Neither sends a request to that page or attaches user data.
+
 ## Anonymous usage counts
 
-When you run a report with the `gwg-seo` command (including `gwg-seo mcp serve`),
+When you run a report other than `setup.status` with the `gwg-seo` command (including `gwg-seo mcp serve`),
 it sends one small event to `https://www.getwickedgrowth.com/api/usage`. The
 event contains: the report ID (for example `page.audit`), whether it ran from the
 command line or MCP, the package version, the operating system and CPU
@@ -28,7 +39,7 @@ IDs (it hashes them and does not store the raw ID). Your IP address is hashed
 for rate limiting and is not stored with the event. The totals are public at
 https://www.getwickedgrowth.com/seo/usage/.
 
-The first report run prints a notice to stderr. To turn sending off:
+The first counted report run prints a notice to stderr. To turn sending off:
 
 - `gwg-seo telemetry off` (saved in the local storage directory), or
 - set `GWG_SEO_TELEMETRY=0` or `DO_NOT_TRACK=1`.

@@ -62,3 +62,36 @@ To replay the offline tests in a built checkout, run `node --test test/project-s
 `gwg-seo project remove sample` removes the project configuration and disables scheduled notifications. The local profile, saved webhook address and issue history remain. Changing the origin through the Node library also disables scheduled notifications. A local record keeps the original origin so another site cannot inherit that name. Remove any installed schedule separately. Recreating the original project can bring back its history. Review its profile before enabling notifications again. Confirm organic GA4 tracking separately. For a different site or a name with older unbound history, choose a fresh name.
 
 Before applying a project change, the CLI checks that an output file is new and its directory is writable. If a race or a disk failure prevents writing after a change, use `project show` and `project.profile` to check the saved state before retrying.
+
+## Check setup offline
+
+Run `gwg-seo project status demo` before a handoff. Replace demo with the saved
+name. Keep the output local if the list of configured providers is sensitive.
+The report omits saved names, URLs, property IDs, labels and credential values.
+It checks environment flags and local settings. It cannot confirm Google access,
+a working event trigger, successful past runs or a scheduled job.
+
+For example, suppose a team switched from a form click to a completed booking.
+The weekly event could read `selected` while the checkpoint state reads
+`paused`. Verify that a confirmed booking fires once. Count resubmissions
+separately and check whether one person can book twice. Ask the owner which
+action counts. A GA4 event count alone cannot establish how many buyers converted.
+
+| Saved status | Next step |
+| --- | --- |
+| Event unset or invalid | Agree on the completed action. Ask permission for a GA4 preview with `gwg-seo project conversions demo`. |
+| Checkpoints off | Leave them off unless the owner wants organic outcome measurement. |
+| Checkpoints paused | Confirm the exact property, event and single origin again with `gwg-seo project checkpoints demo`. |
+| Checkpoints active | Verify the job and completed runs separately. Active describes permission only. |
+| Unknown | Check the project name and saved profile privately. Recover a valid copy and rerun status before any connected check. |
+
+For local MCP, use this prompt with @getwickedgrowth/seo.
+
+> Run seo_run with {"id":"setup.status","params":{"project":"demo","localOnly":true}}.
+> Explain whether I selected a weekly GA4 event and whether I separately approved
+> organic follow-ups. Ask which completed action matters and how repeat actions
+> should count. Keep settings private. Stop before network reads or saved changes.
+
+A connected check can read Search Console and the website. Setting
+`checkGoogle: false` alone still allows robots.txt and sitemap requests
+for a URL or saved project. Use `localOnly: true` to skip both.

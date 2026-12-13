@@ -594,11 +594,13 @@ export function briefReport(report: Report) {
         ? ['siteUrl']
         : []
   const queryFields =
-    report.id === 'search.agent-queries'
-      ? ['wordingOnly', 'agentImpressionShare', 'thresholds', 'offset']
-      : report.id === 'analytics.conversions'
-        ? ['property', 'selectionSource', 'rankingScope']
-        : []
+    report.id === 'setup.status'
+      ? ['setup', 'credentials']
+      : report.id === 'search.agent-queries'
+        ? ['wordingOnly', 'agentImpressionShare', 'thresholds', 'offset']
+        : report.id === 'analytics.conversions'
+          ? ['property', 'selectionSource', 'rankingScope']
+          : []
   for (const key of [...bingFields, ...queryFields, ...fields]) {
     if (
       ['site.render-compare', 'site.cwv-history'].includes(report.id) &&

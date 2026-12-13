@@ -16,8 +16,11 @@ For a monthly review, compare two Search Console Pages exports in the
 [monthly SEO report generator](https://www.getwickedgrowth.com/seo/tools/monthly-seo-report/).
 
 To see what is configured without contacting Google or a target website, run
-`gwg-seo reports run setup.status --params '{"checkGoogle":false}'` after installation.
-Omitting that flag enables the Search Console property check. An existing authorized
+`gwg-seo reports run setup.status --params '{"localOnly":true}'` after installation.
+For a saved project use `gwg-seo project status example` to check the
+[weekly event and organic approval](docs/project-safety.md#check-setup-offline).
+Without localOnly, a URL or project can trigger website checks even with
+checkGoogle false. Google checks are enabled by default in connected mode. An existing authorized
 service account can handle private reads. A listed property still needs a recognized
 role and a successful read for the operation you want. Check GA4 separately.
 
@@ -259,7 +262,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `page.meta` | web | Check one page’s title and meta description (characters, approximate pixel width, desktop and mobile truncation risk), robots meta and X-Robots-Tag rules, canonical, H1 to H6 outline with level skips, images without alt text, lang and viewport. From the fetched HTML and headers. |
 | `page.social-cards` | web | Check Open Graph and X card tags for one page: required and recommended properties, what X falls back to, and the share image itself (status, type, size, dimensions read from the file header, aspect ratio against card limits). |
 | `page.text` | web | Readability and term analysis of a page’s visible text or pasted text: words, sentences, Flesch reading ease and grade level, longest sentences, a passive-voice estimate, top one to three word terms with density, and optional keyword density and placement in the title, H1, first 100 words and subheadings. |
-| `setup.status` | none | Check setup: Google access and property, saved project, robots.txt and sitemap reachability, and which provider credentials are present (presence only). |
+| `setup.status` | none | Check Google access, project, robots.txt, sitemap and provider credential presence. Set localOnly to true for a private offline check of saved settings, the weekly GA4 choice and separate organic checkpoint approval. |
 | `site.access-logs` | local-file | Summarize a local common/combined, CloudFront standard TSV or Cloudflare HTTP NDJSON access log by crawler family: hits, status codes, top paths, and crawl frequency. With verify, checks claimed crawlers against published IP ranges and reverse DNS and counts spoofed requests. |
 | `site.ai-bot-fetches` | local-file, web | Compare exact sitemap addresses with logged GET 200 responses. Separate claimed and verified AI traffic, unsuccessful requests, dates and restrictions under current robots rules. Optional IP verification. |
 | `site.bot-access` | web | Evaluate robots.txt for search and AI crawlers. Compare optional dated GET responses with the policy. Supply robotsText for offline analysis. A claimed crawler name does not verify identity. |
@@ -684,9 +687,20 @@ The server runs one report at a time and rejects overlapping calls as busy. The
 packaged skill explains evidence interpretation and tool use. Its installer
 refuses to replace an existing `gwg-seo` skill directory.
 
+## Implementation help
+
+To automate a recurring check, start with one scheduled report, a reviewer
+and a rule for when to act. For hands-on help, [Get Wicked Growth](https://www.getwickedgrowth.com/work-with-me/)
+builds AI-native systems for marketing and sales teams. This is an optional paid service.
+
+The CLI shows a one-time tip after a second complete interactive check
+with `start`, `audit`, `crawl` or `project today` using default display options.
+Set `GWG_SEO_TIPS=0` to hide it. MCP clients can open
+`gwg-seo://help/implementation` separately. Reports and exports stay unchanged.
+
 ## Anonymous usage counts
 
-Each report run from the `gwg-seo` command (including `mcp serve`) sends one
+Except for `setup.status`, each report run from `gwg-seo` (including `mcp serve`) sends one
 anonymous event: report ID, cli or mcp, version, OS, CPU architecture, Node.js
 major version, outcome or error code, a rounded duration, and a random install
 ID. It never sends URLs, domains, keywords, prompts, file paths, credentials, or

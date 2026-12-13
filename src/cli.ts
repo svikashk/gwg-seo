@@ -16,6 +16,7 @@ import { parseArgs } from 'node:util'
 import { configureCheckpoints } from './checkpoint-setup.js'
 import { configureConversions } from './conversion-setup.js'
 import { loginGoogle } from './google.js'
+import { offerImplementationHelp } from './implementation-help.js'
 import { importSearchCsv } from './import.js'
 import { installSkill, mcpConfig, packageVersion } from './install.js'
 import { serveMcp } from './mcp.js'
@@ -50,6 +51,7 @@ const help = `GWG SEO: local website audits and search reports
   gwg-seo project add <name> --url <url> Save a local project
   gwg-seo project remove <name>         Keep history and disable scheduled notifications
   gwg-seo project list|show [name]
+  gwg-seo project status <name>         Inspect saved GA4 choices offline
   gwg-seo project checkpoints <name> [--clear]   Set up organic GA4 outcome checks
   gwg-seo project today <name>               Choose the outcome for today's priorities
   gwg-seo project conversions <name>         Choose a GA4 event with a preview
@@ -84,7 +86,8 @@ Report options:
 Reports are JSON by default. Errors are JSON on stderr with a nonzero exit.
 --save stores a local snapshot. Output files are created without overwriting.
 Google calls need configured credentials. Website audits need none.
-Report runs send anonymous usage counts (report ID, version, OS, outcome),
+GWG_SEO_TIPS=0 hides the one-time implementation tip in interactive terminals.
+Report runs except setup.status send anonymous usage counts (report ID, version, OS, outcome),
 never URLs, keywords, or output. Disable: gwg-seo telemetry off,
 GWG_SEO_TELEMETRY=0, or DO_NOT_TRACK=1.
 `
@@ -210,7 +213,7 @@ async function main() {
     )
   const reportCommand =
     ['audit', 'crawl', 'start', 'import'].includes(command ?? '') ||
-    (command === 'project' && action === 'today') ||
+    (command === 'project' && (action === 'today' || action === 'status')) ||
     (command === 'reports' && action === 'run') ||
     (command === 'snapshots' && action === 'show')
   const listing = command === 'reports' && action === 'list'
@@ -302,6 +305,23 @@ async function main() {
       }
       process.stderr.write(`Wrote ${flags.output}\n`)
     } else process.stdout.write(`${text}\n`)
+    if (
+      isReport &&
+      (command === 'start' ||
+        command === 'audit' ||
+        command === 'crawl' ||
+        (command === 'project' && action === 'today')) &&
+      !flags.output &&
+      !flags.save &&
+      !flags.format &&
+      !flags.view &&
+      !flags.params &&
+      !flags['params-stdin'] &&
+      (value as Report).coverage.status === 'complete' &&
+      ((value as Report).id !== 'page.audit' ||
+        (value as Report<{ status: number }>).data.status === 200)
+    )
+      await offerImplementationHelp(store)
   }
   async function run(id: string, url?: string) {
     let params: Record<string, unknown> = {}
@@ -356,7 +376,8 @@ async function main() {
     }
     const schema = describeReport(id).inputSchema,
       properties = schema.properties ?? {}
-    if (flags.project) {
+    if (flags.project && id === 'setup.status') params.project = flags.project
+    else if (flags.project) {
       const p = await store.project(flags.project)
       if (
         Object.hasOwn(properties, 'project') &&
@@ -420,6 +441,7 @@ async function main() {
     started: number,
     error?: unknown,
   ) {
+    if (id === 'setup.status') return
     await recordRun(store, {
       report: id,
       surface: 'cli',
@@ -510,6 +532,27 @@ async function main() {
     }
   }
   if (command === 'project') {
+    if (action === 'status') {
+      exact(3)
+      if (
+        Object.keys(flags).some(
+          (key) => !['view', 'format', 'output', 'save'].includes(key),
+        )
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Project status reads local settings only. Use the project name and optional --view, --format, --output or --save.',
+        )
+      await emit(
+        await runReport(
+          'setup.status',
+          { project: requireValue(name, 'project name'), localOnly: true },
+          { store },
+        ),
+        true,
+      )
+      return
+    }
     if (action === 'today' || action === 'checkpoints') {
       exact(3)
       const prompt =
