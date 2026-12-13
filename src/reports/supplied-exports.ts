@@ -5,6 +5,7 @@ import {
   analyzeRankingRows,
   parseObservationRows,
 } from './export-analysis.js'
+import { compareGapExports } from './gap-analysis.js'
 import { isoDay, type RunContext } from './shared.js'
 
 const scope = {
@@ -184,4 +185,51 @@ export function suppliedRankings(
   )
   if (!rows.length) result.coverage.status = 'unavailable'
   return result
+}
+
+export const gapExport = z.strictObject({
+  csv: csv.describe(
+    'CSV or TSV, up to 10000 rows. Use dataset,observed_on plus market,keyword,url,position for organic rankings or source,target,anchor,rel for backlinks. Optional link review fields: relevance,reviewed_on,review_note.',
+  ),
+})
+export function suppliedGaps(
+  kind: 'keywords' | 'links',
+  owner: string,
+  competitors: string[],
+  input: z.infer<typeof gapExport>,
+  settings: Settings,
+  limit: number,
+  minimum: number,
+  ctx: RunContext,
+) {
+  const through = isoDay(ctx.now ?? new Date())
+  const { rows, conflicts, gaps, notes, ...analysis } = supplied(
+    settings,
+    through,
+    ctx,
+    () =>
+      compareGapExports(kind, owner, competitors, input.csv, minimum, through),
+  )
+  const shown = bounded(rows, limit, 1_050_000)
+  const excluded = bounded(conflicts, 500, 540_000)
+  if (shown.length < rows.length || excluded.length < conflicts.length)
+    gaps.push(
+      'The row limit or output budget truncated the detail. Counts and overlap use the full top lists.',
+    )
+  return report(
+    kind === 'links' ? 'links.gap' : 'keywords.competitor-only',
+    {
+      ...local,
+      ...(kind === 'links'
+        ? { target: owner, minCompetitors: minimum }
+        : { domain: owner }),
+      competitors,
+      ...analysis,
+      rows: shown,
+      conflicts: excluded,
+    },
+    gaps,
+    [],
+    notes,
+  )
 }

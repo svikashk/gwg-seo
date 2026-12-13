@@ -45,7 +45,12 @@ import {
   round,
   window,
 } from './shared.js'
-import { rankingExport, suppliedRankings } from './supplied-exports.js'
+import {
+  gapExport,
+  rankingExport,
+  suppliedGaps,
+  suppliedRankings,
+} from './supplied-exports.js'
 
 const ESTIMATE =
   'DataForSEO figures (search volume, CPC, difficulty, traffic) are third-party estimates, not measured traffic. Treat them as relative signals.'
@@ -681,9 +686,10 @@ const dataForSeoReports: ReportDefinition[] = [
     category: 'keywords',
     requires: ['dataforseo'],
     description:
-      'Observed organic competitor rankings absent from the target sample (DataForSEO Labs domain intersection). One paid request per competitor; requires allowPaid: true.',
+      'Compare dated organic ranking exports offline, or preview paid DataForSEO intersections. Withhold queries with owner evidence.',
     schema: z.strictObject({
       domain,
+      supplied: gapExport.optional(),
       competitors: z.array(domain).min(1).max(5),
       limit: limitField(1000, 200),
       ...market,
@@ -697,6 +703,17 @@ const dataForSeoReports: ReportDefinition[] = [
         throw new GwgError(
           'INVALID_INPUT',
           'Provide at least one competitor different from the domain.',
+        )
+      if (input.supplied)
+        return suppliedGaps(
+          'keywords',
+          target,
+          competitors,
+          input.supplied,
+          input,
+          input.limit ?? 200,
+          1,
+          context,
         )
       if (input.dryRun)
         return costPreview('keywords.competitor-only', [

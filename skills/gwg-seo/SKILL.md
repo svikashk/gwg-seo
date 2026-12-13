@@ -69,6 +69,13 @@ Pick reports by question:
   Call out repeated anchors as a template check only. Use only the owner's
   monthly volume and CTR scenario, disclose eligible pairs and never treat
   the result as observed traffic. See docs/competitive-research.md.
+- Before proposing a live keyword or backlink gap request, offer
+  keywords.competitor-only or links.gap with supplied.csv. Ask for sanitized,
+  matched exports with dataset and observed_on. Rankings also require market.
+  Confirm one owner control per dataset. Compare source coverage and overlap,
+  cite the owner rows in conflicts, and distinguish user-supplied relevance
+  from an independent review. Never send outreach or label an unobserved
+  row a proven absence. See docs/competitive-research.md.
 - Link research: `links.gap`, `links.broken-opportunities`,
   `links.unlinked-mentions` (supplied URLs skip paid discovery).
   `links.referring-domains` and `competitors.top-pages` also support Ahrefs.

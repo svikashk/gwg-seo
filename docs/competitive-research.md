@@ -187,6 +187,100 @@ and private paths first. For real files, pipe a JSON object to
 `gwg-seo reports run <id> --params-stdin`. This keeps records out of shell
 arguments. The examples show the same JSON inline for inspection.
 
+### Compare two saved exports before paying for more data
+
+I tested the two gap reports with fictional exports. Each source contained
+105 candidate keywords and 105 referring hosts. I kept 100 per source.
+Forty entries occurred in both lists. I divided 40 by the 160 distinct
+entries in either list and got 25% overlap. One source already showed
+the owner on a key that the other treated as missing. I set it aside.
+That left 159 candidates for each report. Agreement cannot establish how
+much of the market either source covered.
+
+For a smaller example, use a combined UTF-8 CSV or TSV. Put a dataset
+label and the observation date on **every** row. These fictional ranking
+rows use the same engine, country, language and device.
+
+```csv
+dataset,observed_on,market,keyword,url,position
+Elm,2025-08-28,Google US en desktop,about,https://atlas.example/,1
+Elm,2025-08-28,Google US en desktop,route planning,https://north.example/plan,4
+Elm,2025-08-28,Google US en desktop,dispatch cost,https://east.example/cost,6
+Bay,2025-08-28,Google US en desktop,dispatch cost,https://atlas.example/pricing,18
+Bay,2025-08-28,Google US en desktop,route planning,https://east.example/plan,8
+Bay,2025-08-28,Google US en desktop,fleet trial,https://north.example/trial,2
+```
+
+Save the table as ranks.csv. Check the hostnames and remove private URL
+parameters and identifiers before running the following local commands.
+
+```sh
+node -e "const csv=require('node:fs').readFileSync('ranks.csv','utf8');console.log(JSON.stringify({domain:'atlas.example',competitors:['north.example','east.example'],supplied:{csv}}))" | gwg-seo reports run keywords.competitor-only --params-stdin --format json
+```
+
+Both sources put route planning in their lists. I kept fleet trial for
+review and excluded dispatch cost because row 4 contained an Atlas
+ranking. A position of 18 still counts as an observation. I would inspect
+the existing pricing page before considering another one.
+
+For a publisher comparison, save this fictional example as links.csv.
+
+```csv
+dataset,observed_on,source,target,anchor,rel,relevance,reviewed_on,review_note
+Elm,2025-08-28,https://partner.example/list,https://atlas.example/,Atlas,follow,,,
+Elm,2025-08-28,https://guide.example/apps,https://north.example/,North,follow,relevant,2025-08-29,Compares dispatch tools for fleet managers
+Elm,2025-08-28,https://board.example/post,https://east.example/,East,ugc,,,
+Bay,2025-08-28,https://board.example/archive,https://atlas.example/,Atlas,follow,,,
+Bay,2025-08-28,https://guide.example/apps,https://east.example/,East,follow,,,
+Bay,2025-08-28,https://press.example/list,https://north.example/,North,sponsored,,,
+```
+
+```sh
+node -e "const csv=require('node:fs').readFileSync('links.csv','utf8');console.log(JSON.stringify({target:'atlas.example',competitors:['north.example','east.example'],supplied:{csv}}))" | gwg-seo reports run links.gap --params-stdin --format json
+```
+
+The board linked to Atlas in the second sample, so I checked the archive
+before planning any outreach. The guide had one supplied relevance label.
+I kept the sponsored listing unreviewed. An anchor and a link attribute
+cannot establish editorial fit. The checker never contacts a publisher.
+
+#### What to check before trusting a shortlist
+
+- Use one to five named datasets and one to five rival hosts. Each dataset
+  needs a positive owner control and at least one rival. The target column
+  on links and the ranking URL must match the selected hosts. www is ignored.
+  Keep subdomains separate. Remove internal and outgoing links. Use comparable
+  collection settings, one date through today and organic positions only.
+- Use at most 10,000 rows and two million characters. A record number
+  counts data rows from one. Whitespace and case differences in queries
+  collapse. Repeated pages cannot create a second competitor.
+- Each dataset ranks eligible gaps by the number of rivals. Ties use best
+  organic position for keywords or distinct linking pages for publishers,
+  then the key. The optional minCompetitors for links applies within each
+  dataset. Owner observations anywhere in the input exclude the key from
+  the final rows, including observations below the other list's cutoff.
+- Compare sources and overlaps first. A missing rival withholds the pair's
+  Jaccard fraction. An empty union has no percentage. A label cannot prove
+  the exports came from independent indexes. Duplicating a file under
+  another name can create perfect agreement without adding evidence.
+- The final order favors support across datasets, then rival count, then
+  the key. Inspect conflicts for the owner row. The output limit applies
+  after the comparison. Use JSON or evidence-csv to preserve the scope,
+  source counts and exclusions alongside the candidate rows.
+- To audit fit, select a defined sample before opening the links. Record
+  relevant, irrelevant or uncertain in relevance, the date in reviewed_on
+  and a reason of 1 to 240 characters in review_note. Leave all three cells
+  empty for unchecked rows. Use a review date from observation through
+  today. Conflicting labels stay disputed. The label applies to the host
+  and reviewRecord points to the annotated row, which can differ from the
+  example URL. The report cannot authenticate those judgments. In the
+  larger exercise I supplied 20 fictional labels. Twelve positive labels
+  described those 20 only. The remaining 139 were unreviewed.
+
+Use supplied.csv without dryRun, market codes or paid approval. The offline
+path makes no provider requests. For live acquisition, remove supplied and
+request a separate cost preview first.
+
 ### Check link destinations before prospecting
 
 ```sh

@@ -527,3 +527,5 @@ export function parseObservationRows(text: string, required: string[]) {
   bound(rows)
   return rows
 }
+
+export { page as observationPage }

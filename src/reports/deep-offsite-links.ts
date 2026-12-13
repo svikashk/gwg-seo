@@ -30,7 +30,12 @@ import {
   type ReportDefinition,
   type RunContext,
 } from './shared.js'
-import { linkExport, suppliedLinks } from './supplied-exports.js'
+import {
+  gapExport,
+  linkExport,
+  suppliedGaps,
+  suppliedLinks,
+} from './supplied-exports.js'
 import { type Probe as Hop, Prober } from './technical-links.js'
 
 export const target = z
@@ -973,9 +978,10 @@ const linkReports: ReportDefinition[] = [
     category: 'keywords',
     requires: ['dataforseo'],
     description:
-      'Referring domains that link to one or more competitors but not to your domain (DataForSEO domain intersection). Paid; requires allowPaid: true.',
+      'Compare dated backlink exports and supplied relevance reviews offline, or preview a paid DataForSEO intersection. Withhold referring hosts with owner evidence.',
     schema: z.strictObject({
       target,
+      supplied: gapExport.optional(),
       competitors: z.array(target).min(1).max(5),
       minCompetitors: z
         .number()
@@ -1005,6 +1011,17 @@ const linkReports: ReportDefinition[] = [
         throw new GwgError(
           'INVALID_INPUT',
           'minCompetitors exceeds the number of distinct rival domains.',
+        )
+      if (input.supplied)
+        return suppliedGaps(
+          'links',
+          domain,
+          rivals,
+          input.supplied,
+          input,
+          input.limit ?? 200,
+          minimum,
+          ctx,
         )
       if (input.dryRun)
         return costPreview('links.gap', [

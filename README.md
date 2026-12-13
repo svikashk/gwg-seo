@@ -381,7 +381,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `competitors.monitor` | snapshots, web, dataforseo | Review supplied buyer rankings offline with saved AI and page evidence, or track Google rank, landing page and HTML changes with paid samples and a local baseline. |
 | `competitors.top-pages` | dataforseo, ahrefs | Rank a domain’s organic landing pages by estimated traffic using either DataForSEO Labs or Ahrefs Site Explorer. Preview with dryRun. |
 | `keywords.ai-overview` | dataforseo | For each keyword, a live Google SERP with AI Overview data: whether an AI Overview appeared, whether your domain is cited in it, which domains are cited, and your organic position. Paid per keyword; requires allowPaid: true. |
-| `keywords.competitor-only` | dataforseo | Observed organic competitor rankings absent from the target sample (DataForSEO Labs domain intersection). One paid request per competitor; requires allowPaid: true. |
+| `keywords.competitor-only` | dataforseo | Compare dated organic ranking exports offline, or preview paid DataForSEO intersections. Withhold queries with owner evidence. |
 | `keywords.content-brief` | dataforseo, web | Build a source-linked brief from a Google results sample, People Also Ask, related searches, and observed headings and terms on ranking pages. |
 | `keywords.domain-rankings` | dataforseo | Keywords a domain ranks for in Google organic results (DataForSEO Labs), with position, URL, and estimated traffic. Paid; requires allowPaid: true. |
 | `keywords.domain-summary` | dataforseo | Compare exported keyword positions and model monthly organic clicks offline, or preview a paid DataForSEO domain and competitor overview. |
@@ -395,7 +395,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `keywords.volume` | dataforseo | Google Ads search volume, CPC, and competition for up to 1000 keywords via DataForSEO. Paid; requires allowPaid: true. |
 | `links.anchors` | dataforseo | Anchor text distribution of backlinks to a domain, with referring domains per anchor and branded / URL / generic / other classification. Paid; requires allowPaid: true. |
 | `links.broken-opportunities` | dataforseo, web | Check competitor backlinks flagged as broken. Confirm both a linked source and a 404 or 410 destination before recommending review. |
-| `links.gap` | dataforseo | Referring domains that link to one or more competitors but not to your domain (DataForSEO domain intersection). Paid; requires allowPaid: true. |
+| `links.gap` | dataforseo | Compare dated backlink exports and supplied relevance reviews offline, or preview a paid DataForSEO intersection. Withhold referring hosts with owner evidence. |
 | `links.lost` | dataforseo, web | Backlinks lost in a date window, grouped by the page they pointed to, with a live status probe of each target so links to now-broken pages surface as recovery candidates. Paid; requires allowPaid: true. |
 | `links.overview` | dataforseo | Backlink profile summary for a domain from the DataForSEO Backlinks API: rank, backlinks, referring domains, broken links, and monthly new vs lost backlinks and referring domains. Paid; requires allowPaid: true. |
 | `links.referring-domains` | dataforseo, ahrefs | Review referring hosts, supplied domain ratings, repeated anchors and broken targets in offline exports, or request provider metrics from DataForSEO or Ahrefs with paid approval. |
