@@ -148,3 +148,17 @@ test('rejects bad input', async () => {
     runReport('site.seo-audit', { url: `${base}/`, maxPages: 500 }, ctx()),
   )
 })
+
+test('unreadable robots.txt skips the access checks and leaves them out of the score', () => {
+  const base = {
+    start: 'https://acme.example/',
+    pages: [],
+    robotsFound: false,
+    sitemap: { url: null, urls: 0 },
+    crawlers: [],
+  }
+  const a = scoreSeoAudit({ ...base, robotsChecked: false })
+  const access = a.checks.filter((c) => c.area === 'ai-access')
+  assert.ok(access.every((c) => c.status === 'skip' && c.points === 0))
+  assert.equal(a.areas.find((x) => x.id === 'ai-access').score, null)
+})

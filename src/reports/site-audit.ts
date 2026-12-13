@@ -29,6 +29,8 @@ export type SeoAuditInput = {
   robotsFound: boolean
   sitemap: { url: string | null; urls: number; error?: string | null }
   crawlers: { agent: string; purpose: string; allowed: boolean }[]
+  /** False when robots.txt could not be evaluated: access checks are skipped. */
+  robotsChecked?: boolean
 }
 
 const AREAS: Record<AuditCheck['area'], string> = {
@@ -349,32 +351,48 @@ export function scoreSeoAudit(input: SeoAuditInput) {
   // Crawler access
   const blocked = (purpose: string) =>
     input.crawlers.filter((c) => c.purpose === purpose && !c.allowed)
-  const search = blocked('search')
-  add(
-    'search-crawlers',
-    'ai-access',
-    'Search crawlers are allowed',
-    10,
-    search.length ? 'fail' : 'pass',
-    search.length
-      ? `robots.txt blocks ${search.map((c) => c.agent).join(', ')} from the start page.`
-      : input.robotsFound
-        ? 'Googlebot, Bingbot and Applebot may fetch the start page.'
-        : 'No robots.txt, so every crawler is allowed.',
-    'Remove the Disallow rule that matches the start page for search crawlers.',
-  )
-  const answer = [...blocked('ai-search'), ...blocked('ai-user')]
-  add(
-    'answer-crawlers',
-    'ai-access',
-    'AI search and assistant fetchers are allowed',
-    5,
-    answer.length ? 'warn' : 'pass',
-    answer.length
-      ? `robots.txt blocks ${answer.map((c) => c.agent).join(', ')}, which fetch pages for ChatGPT, Claude, Perplexity or Amazon answers.`
-      : 'AI search and user-triggered fetchers may read the start page.',
-    'Decide this on purpose: blocking answer-engine fetchers removes the site from those answers. Training crawlers can be blocked separately.',
-  )
+  if (input.robotsChecked === false) {
+    for (const [id, title, max] of [
+      ['search-crawlers', 'Search crawlers are allowed', 10],
+      ['answer-crawlers', 'AI search and assistant fetchers are allowed', 5],
+    ] as const)
+      add(
+        id,
+        'ai-access',
+        title,
+        max,
+        'skip',
+        'robots.txt could not be evaluated.',
+        'Open /robots.txt in a browser; it should return HTTP 200 or 404, not a server error.',
+      )
+  } else {
+    const search = blocked('search')
+    add(
+      'search-crawlers',
+      'ai-access',
+      'Search crawlers are allowed',
+      10,
+      search.length ? 'fail' : 'pass',
+      search.length
+        ? `robots.txt blocks ${search.map((c) => c.agent).join(', ')} from the start page.`
+        : input.robotsFound
+          ? 'Googlebot, Bingbot and Applebot may fetch the start page.'
+          : 'No robots.txt, so every crawler is allowed.',
+      'Remove the Disallow rule that matches the start page for search crawlers.',
+    )
+    const answer = [...blocked('ai-search'), ...blocked('ai-user')]
+    add(
+      'answer-crawlers',
+      'ai-access',
+      'AI search and assistant fetchers are allowed',
+      5,
+      answer.length ? 'warn' : 'pass',
+      answer.length
+        ? `robots.txt blocks ${answer.map((c) => c.agent).join(', ')}, which fetch pages for ChatGPT, Claude, Perplexity or Amazon answers.`
+        : 'AI search and user-triggered fetchers may read the start page.',
+      'Decide this on purpose: blocking answer-engine fetchers removes the site from those answers. Training crawlers can be blocked separately.',
+    )
+  }
 
   const max = checks.reduce((n, c) => n + (c.status === 'skip' ? 0 : c.max), 0)
   const got = checks.reduce((n, c) => n + c.points, 0)
@@ -465,18 +483,8 @@ export async function seoAudit(
     robotsFound,
     sitemap,
     crawlers,
+    robotsChecked: crawlers.length > 0,
   })
-  if (!crawlers.length)
-    a.checks = a.checks.map((c) =>
-      c.area === 'ai-access'
-        ? {
-            ...c,
-            status: 'skip',
-            points: 0,
-            evidence: 'robots.txt unavailable.',
-          }
-        : c,
-    )
   const r = report(
     'site.seo-audit',
     {
