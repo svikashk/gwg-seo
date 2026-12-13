@@ -115,6 +115,18 @@ test('one credited opportunity stays at USD 8000 in the CLI, local MCP brief, li
   ]) {
     const rows = parse(csv, { columns: true, skip_empty_lines: true })
     assert.deepEqual(
+      rows.map((r) => r.baseRank),
+      ['2', '3', '1'],
+    )
+    assert.ok(
+      rows.every(
+        (r) =>
+          r.snapshot === params.commercial.snapshot &&
+          r.metric === params.commercial.metric &&
+          r.commercialRule,
+      ),
+    )
+    assert.deepEqual(
       rows.map((r) => r.countOnce),
       ['8000', '', '0'],
     )

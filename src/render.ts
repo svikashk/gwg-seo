@@ -267,6 +267,7 @@ function mainTable(r: Report): {
       key: 'today and alternates',
       items: record(d.commercial)
         ? picks.map((p) => {
+            const scope = record(d.commercial) ? d.commercial : {}
             const e = record(p.commercialEvidence) ? p.commercialEvidence : {}
             return {
               rank: p.rank,
@@ -277,6 +278,10 @@ function mainTable(r: Report): {
               countOnce: e.countOnce,
               unit: e.unit,
               observed: e.observed,
+              baseRank: e.baseRank,
+              snapshot: scope.snapshot,
+              metric: scope.metric,
+              commercialRule: scope.reason,
               weight: e.weight,
               weightedScore: e.weightedScore,
               startDate: e.startDate,
