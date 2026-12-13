@@ -410,3 +410,33 @@ test('offline competitor review returns the same evidence-backed decision over l
   assert.equal(full.data.costUsd, 0)
   assert.deepEqual(valueAt(brief, '/data/next'), full.data.next)
 })
+
+test('domain and referring-host exports work through local MCP with no secrets', async (t) => {
+  const { call } = await connect(t)
+  const supplied = { observedOn: '2025-01-02', source: 'fixture' }
+  const links = await call('seo_run', {
+    id: 'links.referring-domains',
+    params: {
+      target: 'a.example',
+      supplied: {
+        ...supplied,
+        csv: 'source,target,anchor,rel,target_status\nhttps://b.example/,https://a.example/,A,,404',
+      },
+    },
+  })
+  assert.equal(links.data.summary.errorTargets, 1)
+  assert.equal(links.data.costUsd, 0)
+  const ranks = await call('seo_run', {
+    id: 'keywords.domain-summary',
+    params: {
+      domain: 'a.example',
+      supplied: {
+        ...supplied,
+        market: 'UK en mobile',
+        csv: 'keyword,url,position\nsize,https://a.example/,4\nsize,https://b.example/,2',
+      },
+    },
+  })
+  assert.equal(ranks.data.competitors[0].ahead, 1)
+  assert.equal(ranks.data.competitors[0].rivalMonthlyClicks, null)
+})

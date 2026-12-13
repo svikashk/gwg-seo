@@ -28,6 +28,7 @@ import {
   type ReportDefinition,
   type RunContext,
 } from './shared.js'
+import { linkExport, suppliedLinks } from './supplied-exports.js'
 
 export const target = z
   .string()
@@ -420,8 +421,9 @@ const linkReports: ReportDefinition[] = [
     category: 'keywords',
     requires: ['dataforseo', 'ahrefs'],
     description:
-      'Top referring domains for a domain with rank, backlink count, nofollow share, first seen, and spam score, from the DataForSEO Backlinks API or the Ahrefs API (either one). Paid; requires allowPaid: true.',
+      'Review referring hosts, repeated anchors and broken targets in supplied exports offline, or request provider metrics from DataForSEO or Ahrefs with paid approval.',
     schema: z.strictObject({
+      supplied: linkExport.optional(),
       target,
       limit: limit(1000, 100),
       provider,
@@ -429,6 +431,14 @@ const linkReports: ReportDefinition[] = [
       dryRun,
     }),
     run: async (input, ctx) => {
+      if (input.supplied)
+        return suppliedLinks(
+          domainOrThrow(input.target),
+          input.supplied,
+          input,
+          input.limit ?? 100,
+          ctx,
+        )
       const n = input.limit ?? 100
       const viaAhrefs = input.provider === 'ahrefs'
       if (input.dryRun)

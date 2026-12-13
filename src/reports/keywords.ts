@@ -37,6 +37,7 @@ import {
   round,
   window,
 } from './shared.js'
+import { rankingExport, suppliedRankings } from './supplied-exports.js'
 
 const ESTIMATE =
   'DataForSEO figures (search volume, CPC, difficulty, traffic) are third-party estimates, not measured traffic. Treat them as relative signals.'
@@ -641,13 +642,22 @@ const dataForSeoReports: ReportDefinition[] = [
     category: 'keywords',
     requires: ['dataforseo'],
     description:
-      'Estimated organic and paid visibility for a domain plus its top organic competitors (DataForSEO Labs). Two paid requests; requires allowPaid: true.',
+      'Compare exported keyword positions and model monthly organic clicks offline, or preview a paid DataForSEO domain and competitor overview.',
     schema: z.strictObject({
+      supplied: rankingExport.optional(),
       domain,
       competitorLimit: limitField(100, 20),
       ...market,
     }),
     run: async (input, context) => {
+      if (input.supplied)
+        return suppliedRankings(
+          normalizeDomain(input.domain),
+          input.supplied,
+          input,
+          input.competitorLimit ?? 20,
+          context,
+        )
       if (input.dryRun)
         return costPreview('keywords.domain-summary', [
           labsCall('dataforseo_labs/google/domain_rank_overview/live', 1, 1),

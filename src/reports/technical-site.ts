@@ -194,6 +194,7 @@ export async function pseoAudit(
   input: {
     url: string
     maxPages?: number
+    maxDepth?: number
     seedSitemaps?: boolean
     minGroup?: number
     thinWords?: number
@@ -203,6 +204,7 @@ export async function pseoAudit(
   const crawl = await crawlCore({
     url: input.url,
     maxPages: input.maxPages ?? 60,
+    maxDepth: input.maxDepth,
     seedSitemaps: input.seedSitemaps ?? true,
     keepText: true,
     ...ctx.network,

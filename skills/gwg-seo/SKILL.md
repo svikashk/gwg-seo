@@ -58,6 +58,14 @@ Pick reports by question:
   approved live samples update the monitor baseline.
 - Page planning: `keywords.serp-clusters` with supplied rankings runs locally.
   Use `keywords.content-brief` for a paid sample of ranked pages and questions.
+- For referring hosts and domain comparisons, ask for a sanitized dated
+  CSV before suggesting paid collection. Use links.referring-domains or
+  keywords.domain-summary with supplied.source, supplied.observedOn and
+  supplied.csv. Confirm supplied.market for rankings. Use --params-stdin.
+  Keep missing links, unknown response codes and missing positions distinct.
+  Call out repeated anchors as a template check only. Use only the owner's
+  monthly volume and CTR scenario, disclose eligible pairs and never treat
+  the result as observed traffic. See docs/competitive-research.md.
 - Link research: `links.gap`, `links.broken-opportunities`,
   `links.unlinked-mentions` (supplied URLs skip paid discovery).
   `links.referring-domains` and `competitors.top-pages` also support Ahrefs.

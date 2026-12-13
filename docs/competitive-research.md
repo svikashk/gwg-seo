@@ -178,6 +178,76 @@ Save the output separately if you need a permanent sequence of reports.
 | Body changed at the same URL | Compare the actual page with your archives. Dynamic boilerplate can change a text hash. An unavailable body cannot establish a change. |
 | A rival repeatedly appears in the top three | Inspect those specific pages. Report the number of usable queries alongside frequency. A buyer-themed list alone cannot identify who searched. |
 
+## Compare two exports offline
+
+I used the two fictional files below in the browser and the local package.
+Each export covers one date and one source. Paste CSV or TSV into the browser,
+or use the report's `supplied.csv` field. Remove identifiers, tracking tokens
+and private paths first. For real files, pipe a JSON object to
+`gwg-seo reports run <id> --params-stdin`. This keeps records out of shell
+arguments. The examples show the same JSON inline for inspection.
+
+### Check link destinations before prospecting
+
+```sh
+gwg-seo reports run links.referring-domains --params '{"target":"atlas.example","supplied":{"source":"Fictional export","observedOn":"2025-08-28","csv":"source,target,anchor,rel,target_status\nhttps://list.example/tools,https://atlas.example/,Atlas,follow,410\nhttps://list.example/tools,https://north.example/,North,follow,200\nhttps://list.example/compare,https://atlas.example/,Atlas,follow,410"}}' --format json
+```
+
+I counted one referring host, three links, two source pages and one Atlas
+destination. Both pages used the same label for Atlas. One host linked to
+both products. That made a template review more useful than a request for
+another listing. Both Atlas records reported 410. Confirm the current status,
+then check for a replacement before editing any redirects.
+
+Use `source,target,anchor,rel`. The optional `target_status` is an HTTP status
+from your collection. A blank stays unknown. Only 404 and 410 qualify for
+the recovery check. Conflicting status values for one URL stop the import.
+The report drops outbound and same-host links. It removes URL fragments and
+deduplicates identical source and target URLs with the same normalized anchor
+and rel. Host grouping ignores www. Other subdomains stay distinct. Use only
+competitor destinations you intend to compare. Every extra host can count
+as a rival.
+
+The repeated-anchor check requires at least two distinct source pages on
+the same host linking to you with the same case-insensitive label. Neither
+this observation nor a nofollow, sponsored or ugc attribute measures quality.
+The supplied mode estimates no authority or spam rating. It returns up to
+100 hosts by default. Change `limit` to a value between 1 and 1,000.
+
+### Estimate clicks on a comparable set of buyer terms
+
+```sh
+gwg-seo reports run keywords.domain-summary --params '{"domain":"atlas.example","supplied":{"source":"Fictional export","observedOn":"2025-08-28","csv":"keyword,url,position,monthly_volume,ctr_low_pct,ctr_high_pct\nrouting software,https://atlas.example/product,8,1000,1,2\nrouting software,https://north.example/compare,2,1000,6,9\nrouting software,https://east.example/reviews,3,1000,4,6","market":"Google US en desktop"}}' --format json
+```
+
+For “routing software” I got 10 to 20 monthly clicks for Atlas and 60 to 90
+for North under the supplied assumptions. East had 40 to 60. The three
+positions came from a fictional export. The volume and click rates were
+scenario inputs. I used the same 1,000 searches for every row. Summing the
+Atlas estimates across the two rivals would count its query twice.
+
+Use `keyword,url,position`. Include the engine, market, language and device
+in `market`. Each hostname contributes its best position per normalized
+query. `rows` shows the leading rival. `competitors` compares your site with
+each rival over its own shared keywords. Set `competitorLimit` from 1 to 100
+(default 20). `estimateRecords` refers to the original data rows starting
+with 1, owner then rival. Remove blank lines when looking up these numbers.
+
+Model clicks only when you have a defensible range. Supply `monthly_volume`,
+`ctr_low_pct` and `ctr_high_pct` for each best row. Use 2 for 2 percent.
+The calculation multiplies volume by each percentage and divides by 100.
+The totals sum the unrounded values and round once to two places. A tied
+position or missing assumption excludes the pair. Real zeroes remain zero.
+The result describes the supplied queries. It cannot measure total domain
+traffic, actual visits, revenue or the chance of a sale.
+
+Both imports take up to 10,000 single-line records and two million characters.
+Keep lines within 16,000 characters and 64 fields. Use double quotes to
+escape commas and double any quotes inside a quoted field. The output
+budget can limit visible rows. Check coverage and totals before working
+from the first screen. Omit provider selection, paid approval, live market
+codes and dryRun. A separate paid preview can price fresh collection.
+
 ## Find links worth investigating
 
 ```sh

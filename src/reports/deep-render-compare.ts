@@ -22,7 +22,8 @@ const sentences = (text: string) =>
     .map((s) => s.trim())
     .filter((s) => s.split(/\s+/).length >= 8)
 
-function snapshot(page: Page, origin: string) {
+function snapshot(page: Page) {
+  const origin = new URL(page.url).origin
   const internal = new Set(
     page.links
       .filter((l) => {
@@ -163,8 +164,8 @@ export async function renderCompare(
           throw error
         continue
       }
-      const a = snapshot(raw, origin),
-        b = snapshot(rendered, origin)
+      const a = snapshot(raw),
+        b = snapshot(rendered)
       const linksOnlyRendered = [...b.internal]
         .filter((u) => !a.internal.has(u))
         .sort()
