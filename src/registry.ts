@@ -9,6 +9,7 @@ import { reports as deepSite } from './reports/deep-site.js'
 import { reports as keywords } from './reports/keywords.js'
 import { reports as search } from './reports/search.js'
 import { reports as searchAi } from './reports/search-ai.js'
+import { reports as searchFaq } from './reports/search-faq.js'
 import type { ReportDefinition, RunContext } from './reports/shared.js'
 import { reports as siteAudit } from './reports/site-audit.js'
 import { reports as technical } from './reports/technical.js'
@@ -23,6 +24,7 @@ for (const definition of [
   ...search,
   ...searchAi,
   ...siteAudit,
+  ...searchFaq,
   ...ai,
   ...keywords,
   ...deepSearch,

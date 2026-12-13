@@ -136,7 +136,7 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `index.inspect` | google-search-console | Google URL Inspection for up to 100 URLs (listed or from a sitemap): verdict, coverage state, canonicals, last crawl. |
 | `index.changes` | google-search-console, snapshots | Inspect URLs, save the results locally, and report verdict, coverage, and canonical changes since the previous run for the same property. |
 
-### Search Console, GA4 and Bing (29)
+### Search Console, GA4 and Bing (30)
 
 | ID | Needs | What it does |
 | --- | --- | --- |
@@ -146,7 +146,8 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `google.sites` | google-search-console | List Search Console properties accessible to the configured Google identity. |
 | `search.agent-queries` | google-search-console | Split Search Console queries into human, AI-agent and uncertain using explainable signals (length, prompt grammar, operators, enumerations, zero-click patterns). Shows what agents research and which pages they hit, plus human-only totals. |
 | `search.prompt-drafts` | google-search-console | Turns your top search queries into conversational prompts grouped by intent, for testing in AI assistants. Template based; no model is called. |
-| `search.ai-referrals` | google-analytics | GA4 sessions referred by AI assistants (ChatGPT, Perplexity, Claude, Gemini, Copilot and others), by assistant and landing page, versus the previous window. |
+| `search.ai-referrals` | google-analytics | GA4 sessions referred by AI assistants (ChatGPT, Perplexity, Claude, Gemini, Copilot and others), by assistant and landing page, versus the previous window, reconciled with GA4's own AI Assistant channel so you can see sources either side misses. |
+| `search.faq-brief` | google-search-console | An FAQ brief per page from the question-shaped, long and AI-agent queries it already appears for in Search Console: de-duplicated questions with impressions, a suggested FAQ wording for each, and (optionally) whether the page already answers them in a subheading or paragraph. |
 | `search.cannibalization` | google-search-console | Queries where two or more of your pages each take a meaningful share of impressions. Optional audience filter separates human from AI-agent queries. |
 | `search.forum-queries` | google-search-console | Queries looking for community proof: reddit, forums, reviews, comparisons, best-of lists, alternatives, and first-hand experience. |
 | `search.ctr-gaps` | google-search-console | Builds this site’s CTR-by-position curve, then lists query and page pairs whose CTR is below a fraction of it. Optional audience filter separates human from AI-agent queries. |
@@ -191,7 +192,7 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `ai.llms-txt-draft` | web | Draft an llms.txt from sitemap (or homepage link) titles and descriptions, grouped by top-level path section. A draft for human editing, not a finished file. |
 | `ai.competitor-gaps` | llm, snapshots | From an ai.prompt-run run (new or saved), list prompts where competitors are mentioned or cited but the brand is not, with the domains and URLs those answers cited as sources to review. |
 | `ai.llms-txt-check` | web | Fetch /llms.txt and /llms-full.txt, check the proposed structure (H1 title, blockquote summary, H2 sections of markdown link lists), and verify the HTTP status of up to N linked URLs. llms.txt is optional; absence is an observation. |
-| `ai.prompt-run` | llm | Ask OpenAI, Anthropic, and/or Perplexity a set of prompts (supplied, or generated from a category and competitors) and record whether the brand, its domain, and each competitor are mentioned or cited. Paid calls on your keys; requires allowPaid: true. Max 25 prompts. |
+| `ai.prompt-run` | llm | Ask OpenAI, Anthropic, Perplexity, and/or Gemini (grounded with Google Search) a set of prompts (supplied, or generated from a category and competitors) and record whether the brand, its domain, and each competitor are mentioned or cited. Paid calls on your keys; requires allowPaid: true. Max 25 prompts. |
 | `ai.prompt-changes` | llm, snapshots | Run (or load) an ai.prompt-run prompt set, save it as a local snapshot, and compare it with the previous saved run of the same prompt set: gained and lost brand mentions, brand citations, and competitor mentions. |
 | `search.ai-features` | google-search-console | Clicks, impressions and CTR from Google AI Overviews and AI Mode (combined) per page, from Search Console's generative AI data: which pages earn AI clicks, which are shown in AI answers but rarely clicked, and which are declining, with each page's AI share of its Search impressions. Data from May 18, 2026; no query breakdown or position. |
 | `ai.answerability` | web | Assess whether up to 5 pages are easy to quote as answers: question-style headings with direct answers, lists and tables, FAQ/HowTo schema, author and dates, outbound citations, and entity schema. |
@@ -284,6 +285,7 @@ into reports. `setup.status` shows which keys are present without printing them.
 | `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD` | DataForSEO | `keywords.*` (except `keywords.lists`) and `links.*` | Paid per request |
 | `INDEXNOW_KEY` | IndexNow | `site.indexnow` | Free; key file must be hosted on your site |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `PERPLEXITY_API_KEY` | AI assistants | `ai.prompt-run`, `ai.prompt-changes`, `ai.visibility-score`, `ai.competitor-gaps` | Paid per request |
+| `GEMINI_API_KEY` (optional `GEMINI_MODEL`, default `gemini-2.5-flash`) | Gemini with Grounding with Google Search | `ai.prompt-run`, `ai.prompt-changes`, `ai.visibility-score`, `ai.competitor-gaps` | Paid per request; grounding is billed by Google beyond the free tier |
 
 Paid reports refuse to run unless the input includes `"allowPaid": true`, and
 they cap requests per run. DataForSEO responses report their cost in `costUsd`.

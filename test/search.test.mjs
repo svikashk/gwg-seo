@@ -3,7 +3,12 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { LocalStore, listReports, runReport } from '../dist/index.js'
+import {
+  LocalStore,
+  listReports,
+  reconcileAiChannel,
+  runReport,
+} from '../dist/index.js'
 
 const S = 'https://ex.com/'
 const P = (path) => `https://ex.com${path}`
@@ -131,6 +136,21 @@ async function fakeFetch(url, init) {
     assert.ok(body.dimensions.every((d) => [...DIMS, 'date'].includes(d)))
     const all = String(url).includes('empty.com') ? [] : analytics(body)
     data = { rows: all.slice(body.startRow, body.startRow + body.rowLimit) }
+  } else if (
+    String(url).includes('analyticsdata') &&
+    body.dimensionFilter.filter.fieldName === 'sessionDefaultChannelGroup'
+  ) {
+    assert.equal(body.dimensionFilter.filter.stringFilter.value, 'AI Assistant')
+    const previous = body.dateRanges[0].endDate < '2026-11-09'
+    const rows = (previous ? channelPrevious : channelRows).map(([s, n]) => ({
+      dimensionValues: [{ value: s }],
+      metricValues: [
+        { value: String(n) },
+        { value: String(n) },
+        { value: '0' },
+      ],
+    }))
+    data = { rows, rowCount: rows.length }
   } else if (String(url).includes('analyticsdata')) {
     const previous = body.dateRanges[0].endDate < '2026-11-09'
     const rows = [
@@ -155,6 +175,8 @@ async function fakeFetch(url, init) {
   return new Response(JSON.stringify(data), { status: 200 })
 }
 
+let channelRows = []
+let channelPrevious = []
 let dir, store, ctx
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), 'gwg-search-'))
@@ -358,6 +380,67 @@ test('AI referrals count assistant sessions versus the previous window', async (
   assert.equal(r.data.window.endDate, '2026-12-06')
   assert.ok(!r.data.byAssistant.some((x) => x.assistant === 'google'))
   assert.equal(r.coverage.status, 'partial')
+  assert.equal(r.data.channel.available, false)
+  assert.equal(r.data.channel.sessions, 0)
+  assert.equal(r.data.reconciliation.sourceListSessions, 15)
+  assert.ok(
+    r.coverage.reasons.some((x) => /no "AI Assistant" channel rows/.test(x)),
+  )
+})
+
+test('AI referrals reconcile the source list with the GA4 AI Assistant channel', async () => {
+  channelRows = [
+    ['chatgpt.com', 9],
+    ['perplexity.ai', 3],
+    ['newbot.example', 2],
+  ]
+  channelPrevious = [['chatgpt.com', 5]]
+  try {
+    const r = await runReport('search.ai-referrals', { property: '123' }, ctx)
+    assert.equal(r.data.byAssistant[0].sessions, 10)
+    const ch = r.data.channel
+    assert.equal(ch.name, 'AI Assistant')
+    assert.equal(ch.available, true)
+    assert.equal(ch.sessions, 14)
+    assert.equal(ch.previousSessions, 5)
+    assert.equal(ch.sessionsChange, 9)
+    assert.deepEqual(
+      ch.bySource.map((x) => [x.source, x.sessions, x.inSourceList]),
+      [
+        ['chatgpt.com', 9, true],
+        ['perplexity.ai', 3, true],
+        ['newbot.example', 2, false],
+      ],
+    )
+    const rec = r.data.reconciliation
+    assert.equal(rec.sourceListSessions, 15)
+    assert.equal(rec.channelSessions, 14)
+    assert.equal(rec.difference, 1)
+    assert.deepEqual(rec.sourcesInBoth, ['chatgpt.com', 'perplexity.ai'])
+    assert.deepEqual(rec.onlyInSourceList, [
+      { source: 'claude.ai', assistant: 'Claude', sessions: 2 },
+    ])
+    assert.deepEqual(rec.onlyInChannel, [
+      { source: 'newbot.example', sessions: 2 },
+    ])
+    assert.match(rec.line, /Only in the GA4 channel: newbot\.example/)
+    assert.ok(!r.coverage.reasons.some((x) => /no "AI Assistant"/.test(x)))
+  } finally {
+    channelRows = []
+    channelPrevious = []
+  }
+})
+
+test('AI channel reconciliation tolerates malformed GA4 values', () => {
+  const { channel, reconciliation } = reconcileAiChannel(
+    [{ sessionSource: 'ChatGPT.com', sessions: 'x' }],
+    [{ sessionSource: 'chatgpt.com', sessions: 4, keyEvents: 'NaN' }],
+  )
+  assert.equal(channel.sessions, 4)
+  assert.equal(channel.keyEvents, 0)
+  assert.equal(channel.previousSessions, 0)
+  assert.equal(reconciliation.sourceListSessions, 0)
+  assert.deepEqual(reconciliation.sourcesInBoth, ['chatgpt.com'])
 })
 
 test('validation, empty properties, and row-limit coverage', async () => {

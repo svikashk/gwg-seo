@@ -10,6 +10,7 @@ import {
 import {
   askLlm,
   configuredProviders,
+  isRedirectCitation,
   LLM_PROVIDERS,
   type LlmProvider,
 } from '../providers/llm.js'
@@ -46,15 +47,20 @@ const researchFields = {
   competitors: z.array(competitor).max(10).optional(),
   prompts: z.array(z.string().min(3).max(1000)).max(MAX_PROMPTS).optional(),
   providers: z
-    .array(z.enum(['openai', 'anthropic', 'perplexity']))
+    .array(z.enum(['openai', 'anthropic', 'perplexity', 'gemini']))
     .min(1)
-    .max(3)
+    .max(4)
     .optional(),
   models: z
     .strictObject({
       openai: z.string().max(100).optional(),
       anthropic: z.string().max(100).optional(),
       perplexity: z.string().max(100).optional(),
+      gemini: z
+        .string()
+        .max(100)
+        .optional()
+        .describe('Gemini model (default gemini-2.5-flash, or GEMINI_MODEL)'),
     })
     .optional(),
   allowPaid: z
@@ -145,11 +151,19 @@ export function analyzeAnswer(
     model: string
     text: string
     citations: string[]
+    sourceDomains?: string[]
   },
   brand: Entity,
   competitors: Entity[],
 ): Answer {
-  const domains = [...new Set(answer.citations.map((u) => hostOf(u)))].sort()
+  const domains = [
+    ...new Set([
+      ...answer.citations
+        .filter((u) => !isRedirectCitation(u))
+        .map((u) => hostOf(u)),
+      ...(answer.sourceDomains ?? []).map((d) => hostOf(d)),
+    ]),
+  ].sort()
   const all = [brand, ...competitors].map((e) => ({
     e,
     i: mentionIndex(answer.text, e),
@@ -220,7 +234,7 @@ async function runResearch(input: ResearchInput, ctx: RunContext) {
   if (!providers.length)
     throw new GwgError(
       'CREDENTIAL_MISSING',
-      'Set at least one of ANTHROPIC_API_KEY, OPENAI_API_KEY, or PERPLEXITY_API_KEY.',
+      'Set at least one of ANTHROPIC_API_KEY, OPENAI_API_KEY, PERPLEXITY_API_KEY, or GEMINI_API_KEY.',
     )
   if (input.allowPaid !== true)
     throw new GwgError(
@@ -254,6 +268,10 @@ async function runResearch(input: ResearchInput, ctx: RunContext) {
   if (failures.length)
     reasons.push(
       'Some prompts failed for some providers; see failures. Failed calls are not counted as non-mentions.',
+    )
+  if (providers.includes('gemini'))
+    reasons.push(
+      'Gemini answers use Grounding with Google Search, which Google bills per grounded prompt beyond the free tier. Gemini returns redirect links for sources, so cited domains come from the source titles Google supplies.',
     )
   const promptSetKey = createHash('sha256')
     .update(
@@ -326,7 +344,7 @@ const mentionResearch = define({
   category: 'ai',
   requires: ['llm'],
   description:
-    'Ask OpenAI, Anthropic, and/or Perplexity a set of prompts (supplied, or generated from a category and competitors) and record whether the brand, its domain, and each competitor are mentioned or cited. Paid calls on your keys; requires allowPaid: true. Max 25 prompts.',
+    'Ask OpenAI, Anthropic, Perplexity, and/or Gemini (grounded with Google Search) a set of prompts (supplied, or generated from a category and competitors) and record whether the brand, its domain, and each competitor are mentioned or cited. Paid calls on your keys; requires allowPaid: true. Max 25 prompts.',
   schema: z.strictObject(researchFields),
   run: async (input, ctx) => {
     const { research, reasons } = await runResearch(input, ctx)

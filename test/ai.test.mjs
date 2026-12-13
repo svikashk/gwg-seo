@@ -276,8 +276,44 @@ const llmFetch = async (url, options) => {
       choices: [{ message: { content: 'Rival is popular [1].' } }],
       citations: ['https://rival.com/pricing', 'https://g2.example/list'],
     })
+  if (url.includes('generativelanguage.googleapis.com')) {
+    if (geminiReply) return Response.json(geminiReply)
+    return Response.json({
+      candidates: [
+        {
+          content: {
+            parts: [
+              { text: 'Thinking about it.', thought: true },
+              { text: 'Rival leads, ' },
+              { text: 'and Acme is a solid pick.' },
+            ],
+          },
+          groundingMetadata: {
+            groundingChunks: [
+              {
+                web: {
+                  uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AbC1',
+                  title: 'rival.com',
+                },
+              },
+              {
+                web: {
+                  uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AbC2',
+                  title: 'www.Review.example',
+                },
+              },
+              { web: { uri: 'https://direct.example/page', title: 'A guide' } },
+              { web: { title: 'Not a domain' } },
+              'junk',
+            ],
+          },
+        },
+      ],
+    })
+  }
   return new Response('no', { status: 404 })
 }
+let geminiReply
 const research = {
   brand: 'Acme',
   domain: 'acme.com',
@@ -407,5 +443,92 @@ test('prompt observations snapshot and compare runs; scorecard and gaps reuse sn
   await assert.rejects(
     runReport('ai.competitor-gaps', { snapshot: 'snapshot-missing-1' }, ctx),
     (e) => e.code === 'SNAPSHOT_MISSING',
+  )
+})
+
+test('Gemini answers are grounded with Google Search and cite source domains', async () => {
+  calls.length = 0
+  geminiReply = undefined
+  const genv = { GEMINI_API_KEY: 'g-secret' }
+  const r = await runReport(
+    'ai.prompt-run',
+    { ...research, providers: ['gemini'], allowPaid: true },
+    { env: genv, fetch: llmFetch },
+  )
+  assert.equal(calls.length, 1)
+  assert.equal(
+    calls[0].url,
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+  )
+  assert.equal(calls[0].headers['x-goog-api-key'], 'g-secret')
+  assert.deepEqual(calls[0].body.tools, [{ google_search: {} }])
+  assert.equal(calls[0].body.contents[0].parts[0].text, research.prompts[0])
+  const a = r.data.answers[0]
+  assert.equal(a.provider, 'gemini')
+  assert.equal(a.model, 'gemini-2.5-flash')
+  assert.equal(a.excerpt, 'Rival leads, and Acme is a solid pick.')
+  assert.equal(a.brand.mentioned, true)
+  assert.equal(a.brand.position, 2)
+  assert.equal(a.competitors.Rival.cited, true)
+  assert.deepEqual(a.citedDomains, [
+    'direct.example',
+    'review.example',
+    'rival.com',
+  ])
+  assert.equal(a.citations.length, 3)
+  assert.ok(r.coverage.reasons.some((x) => /Google bills/.test(x)))
+  assert.ok(!JSON.stringify(r).includes('g-secret'))
+})
+
+test('Gemini model override, invalid model, and malformed responses', async () => {
+  calls.length = 0
+  geminiReply = undefined
+  const genv = { GEMINI_API_KEY: 'g', GEMINI_MODEL: 'gemini-env-model' }
+  await runReport(
+    'ai.prompt-run',
+    { ...research, providers: ['gemini'], allowPaid: true },
+    { env: genv, fetch: llmFetch },
+  )
+  assert.match(calls[0].url, /models\/gemini-env-model:generateContent$/)
+  await runReport(
+    'ai.prompt-run',
+    {
+      ...research,
+      providers: ['gemini'],
+      models: { gemini: 'gemini-2.5-pro' },
+      allowPaid: true,
+    },
+    { env: genv, fetch: llmFetch },
+  )
+  assert.match(calls[1].url, /models\/gemini-2\.5-pro:generateContent$/)
+  const bad = await runReport(
+    'ai.prompt-run',
+    {
+      ...research,
+      providers: ['gemini'],
+      models: { gemini: '../evil' },
+      allowPaid: true,
+    },
+    { env: genv, fetch: llmFetch },
+  )
+  assert.equal(calls.length, 2)
+  assert.equal(bad.data.failures[0].code, 'INVALID_INPUT')
+  assert.equal(bad.coverage.status, 'unavailable')
+  geminiReply = { candidates: 'nope' }
+  const malformed = await runReport(
+    'ai.prompt-run',
+    { ...research, providers: ['gemini'], allowPaid: true },
+    { env: genv, fetch: llmFetch },
+  )
+  assert.equal(malformed.data.failures[0].code, 'LLM_EMPTY')
+  assert.equal(malformed.coverage.status, 'unavailable')
+  geminiReply = undefined
+  await assert.rejects(
+    runReport(
+      'ai.prompt-run',
+      { ...research, providers: ['gemini'], allowPaid: true },
+      { env: {}, fetch: llmFetch },
+    ),
+    (e) => e.code === 'CREDENTIAL_MISSING' && /GEMINI_API_KEY/.test(e.message),
   )
 })
