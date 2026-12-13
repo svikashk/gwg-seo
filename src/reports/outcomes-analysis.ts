@@ -10,7 +10,11 @@ import type { ConversionCheck, OutcomeGoal } from './conversion-checkpoints.js'
 
 export { NOISE_GUARD, verdict } from './control-math.js'
 
-import type { ControlComparison } from './outcome-controls.js'
+import {
+  type ControlComparison,
+  hasOtherShipment,
+  shipmentLedger,
+} from './outcome-controls.js'
 
 /* ------------------------------ types ------------------------------ */
 
@@ -738,8 +742,15 @@ export function calibrate(
 
 /** Count at most one usable checkpoint per verified issue. A site-wide
  * search update or unverified deployment is not training evidence. */
-export function pastOutcomes(issues: Issue[]) {
-  const out: { family: string; verdict: Verdict }[] = []
+export function learningSample(
+  issues: Issue[],
+  updates: Profile['updateDates'] = [],
+) {
+  const outcomes: { family: string; verdict: Verdict }[] = []
+  const ledger = shipmentLedger(issues)
+  let excludedOverlap = 0,
+    excludedUpdate = 0,
+    excludedScope = 0
   for (const i of issues) {
     if (i.status !== 'verified') continue
     const last = [...i.checkpoints]
@@ -748,22 +759,68 @@ export function pastOutcomes(issues: Issue[]) {
           !c.retry &&
           c.deployment.status === 'deployed' &&
           c.search &&
-          !c.search.caveats.length &&
           c.search.verdict !== 'not enough data',
       )
       .sort((a, b) => b.day - a.day)[0]?.search
-    if (i.controlUrls && last?.control?.status !== 'available') continue
-    if (last)
-      out.push({
-        family: i.family,
-        verdict: last.control
-          ? last.control.verdict
-          : last.yearOverYear.available
-            ? (last.yearOverYear.adjustedVerdict ?? last.verdict)
-            : last.verdict,
-      })
+    if (!last || (i.controlUrls && last.control?.status !== 'available'))
+      continue
+    const verdict = last.control
+      ? last.control.verdict
+      : last.yearOverYear.available
+        ? (last.yearOverYear.adjustedVerdict ?? last.verdict)
+        : last.verdict
+    if (verdict === 'not enough data') continue
+    if (
+      i.shippedUrls &&
+      (i.shippedUrls.length !== i.urls.length ||
+        i.urls.some((url) => !i.shippedUrls?.includes(url)))
+    ) {
+      excludedScope++
+      continue
+    }
+    // A later ledger entry can invalidate a previously clean observation.
+    // Never fall back to a shorter checkpoint to bypass an exclusion.
+    const windows = [[last.before.startDate, last.after.endDate] as const]
+    if (
+      !last.control &&
+      last.yearOverYear.available &&
+      last.yearOverYear.adjustedVerdict
+    )
+      windows.push([
+        addDays(last.before.startDate, -364),
+        addDays(last.after.endDate, -364),
+      ])
+    if (
+      last.caveats.length ||
+      windows.some(([start, end]) =>
+        updates.some((u) => u.date >= start && u.date <= end),
+      )
+    ) {
+      excludedUpdate++
+      continue
+    }
+    if (
+      windows.some(([start, end]) => hasOtherShipment(i, ledger, start, end))
+    ) {
+      excludedOverlap++
+      continue
+    }
+    outcomes.push({ family: i.family, verdict })
   }
-  return out
+  return {
+    outcomes,
+    learning: {
+      eligible: outcomes.length,
+      excludedOverlap,
+      excludedUpdate,
+      excludedScope,
+    },
+  }
+}
+
+// Preserve the original public return shape for library consumers.
+export function pastOutcomes(issues: Issue[]) {
+  return learningSample(issues).outcomes
 }
 
 /* ---------------------------- ranking ------------------------------ */

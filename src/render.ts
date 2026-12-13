@@ -265,7 +265,26 @@ function mainTable(r: Report): {
     ].filter(record)
     return {
       key: 'today and alternates',
-      items: picks,
+      items: record(d.commercial)
+        ? picks.map((p) => {
+            const e = record(p.commercialEvidence) ? p.commercialEvidence : {}
+            return {
+              rank: p.rank,
+              id: p.id,
+              code: p.code,
+              landingPath: e.landingPath,
+              issuesOnPage: e.issuesOnPage,
+              countOnce: e.countOnce,
+              unit: e.unit,
+              observed: e.observed,
+              weight: e.weight,
+              weightedScore: e.weightedScore,
+              startDate: e.startDate,
+              endDate: e.endDate,
+              ...p,
+            }
+          })
+        : picks,
       columns: picks.length
         ? undefined
         : ['rank', 'id', 'code', 'change', 'verification'],

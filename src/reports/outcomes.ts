@@ -60,6 +60,7 @@ import {
   emptyProfile,
   type Issue,
   type IssueStatus,
+  learningSample,
   markdownTable,
   matchPage,
   mergeLedger,
@@ -69,7 +70,6 @@ import {
   observe,
   outcomeWindows,
   type Profile,
-  pastOutcomes,
   RANK_FORMULA,
   type Ranked,
   rankIssues,
@@ -1637,6 +1637,23 @@ function rankingCoverage(scope: ReturnType<typeof rankingScope>['scope']) {
   return { reasons, notes }
 }
 
+function learningNote(stats: ReturnType<typeof learningSample>['learning']) {
+  const exclusions = [
+    stats.excludedOverlap
+      ? `${stats.excludedOverlap} with another recorded change on the same page`
+      : '',
+    stats.excludedUpdate
+      ? `${stats.excludedUpdate} with a search update in the comparison`
+      : '',
+    stats.excludedScope
+      ? `${stats.excludedScope} with a changed set of affected pages`
+      : '',
+  ].filter(Boolean)
+  return exclusions.length
+    ? `Ranking used ${stats.eligible} eligible past outcomes. Excluded from learning: ${exclusions.join(', ')}. The original measurements remain available.`
+    : ''
+}
+
 async function nextReport(
   input: {
     project: string
@@ -1650,7 +1667,11 @@ async function nextReport(
   const project = await store.project(input.project)
   const profile = await loadProfile(store, input.project)
   const issues = await loadIssues(store, input.project)
-  const past = pastOutcomes(issues)
+  const { outcomes: past, learning } = learningSample(
+    issues,
+    profile.updateDates,
+  )
+  const caution = learningNote(learning)
   const cal = calibrate(past)
   const { scoped, scope } = rankingScope(issues, todayOf(ctx))
   const { reasons, notes } = rankingCoverage(scope)
@@ -1678,7 +1699,7 @@ async function nextReport(
   const [top, ...alts] = picks
   const line = (r: Ranked) =>
     `${r.code} on ${r.urls.slice(0, 3).join(', ')}${r.urls.length > 3 ? ` and ${r.urls.length - 3} more` : ''}. Change: ${r.change} Illustrative click scenario: ${r.expectedClicks ? `${r.expectedClicks.low} to ${r.expectedClicks.high} clicks per 28 days` : 'no range (no click data for these pages)'}. Confidence ${r.confidence}, effort ${r.effort} (${r.effortLabel}). Verify: ${r.verification}`
-  const baseSummary = top
+  const actionSummary = top
     ? [
         `Work on this today: ${line(top)}`,
         `Why: ${top.why}`,
@@ -1687,17 +1708,19 @@ async function nextReport(
     : issues.length
       ? 'No open, accepted or regressed issues in this ledger. Review the last sync and outstanding shipment checks before concluding work is complete.'
       : 'No evidence to rank yet. Confirm the project and run issues.sync to populate the empty ledger.'
-  const summary = commercial
-    ? baseSummary +
-      '\n\n' +
-      commercial.snapshot +
-      ' matched ' +
-      commercial.matched +
-      ' of ' +
-      ranked.length +
-      ' issues. ' +
-      commercial.reason
-    : baseSummary
+  if (caution) notes.push(caution)
+  const summary = [
+    actionSummary,
+    caution,
+    commercial
+      ? `${commercial.snapshot} matched ${commercial.matched} of ${ranked.length} issues across ${commercial.pages} landing pages. ${commercial.reason}`
+      : '',
+    commercial && commercial.uniqueObserved !== null
+      ? `Total across matched pages is ${commercial.uniqueObserved} ${commercial.unit}. Counted each page once. ${commercial.sharedPages === 1 ? 'One page has' : `${commercial.sharedPages} pages have`} multiple issues. Sum countOnce for the displayed rows. The full total can include pages outside this list.`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n')
   if (commercial) {
     if (commercial.applied) notes.push(commercial.reason)
     else reasons.push(commercial.reason)
@@ -1716,6 +1739,7 @@ async function nextReport(
         actionable: ranked.length,
         trafficScope: scope,
         pastOutcomes: past.length,
+        learning,
         calibration: cal,
         formula: RANK_FORMULA,
         ...(commercial ? { commercial } : {}),
@@ -1727,6 +1751,11 @@ async function nextReport(
         snapshot: commercial?.snapshot,
         metric: commercial?.metric,
         observed: r.commercialEvidence?.observed,
+        landingPath: r.commercialEvidence?.landingPath,
+        issuesOnPage: r.commercialEvidence?.issuesOnPage,
+        countOnce: r.commercialEvidence?.countOnce,
+        startDate: r.commercialEvidence?.startDate,
+        endDate: r.commercialEvidence?.endDate,
         unit: r.commercialEvidence?.unit,
         baseRank: r.commercialEvidence?.baseRank,
         weight: r.commercialEvidence?.weight,
@@ -1739,6 +1768,11 @@ async function nextReport(
             'snapshot',
             'metric',
             'observed',
+            'landingPath',
+            'issuesOnPage',
+            'countOnce',
+            'startDate',
+            'endDate',
             'unit',
             'baseRank',
             'weight',
@@ -2486,11 +2520,13 @@ async function progressReport(
         : []
     }),
   )
-  const top = rankIssues(
-    scoped,
-    profile,
-    calibrate(pastOutcomes(issues)),
-  ).slice(0, 3)
+  const { outcomes: past, learning } = learningSample(
+    issues,
+    profile.updateDates,
+  )
+  const caution = learningNote(learning)
+  if (caution) notes.push(caution)
+  const top = rankIssues(scoped, profile, calibrate(past)).slice(0, 3)
   const baseline = profile.baseline
   let compare: Record<string, unknown> | null = null
   if (baseline?.search && !project.searchConsoleSite)
@@ -2660,6 +2696,7 @@ async function progressReport(
           `Compared with declared control pages, ${controlSummary.improved} checkpoints improved, ${controlSummary.worse} lagged and ${controlSummary.noClearChange} showed no clear difference. ${controlSummary.unavailable} withheld. Shared windows and pages can overlap. These differences cannot establish cause.`,
         ]
       : []),
+    ...(caution ? [caution] : []),
     ...(goalText ? [goalText] : []),
     ...(eventChecks.length
       ? [
@@ -2725,6 +2762,7 @@ async function progressReport(
         ...(controlSummary ? { controlSummary } : {}),
         open,
         next: top,
+        learning,
         trafficScope: scope,
         ...(goal ? { conversionGoal: goal } : {}),
         ...(eventChecks.length ? { conversionChecks: eventChecks } : {}),
@@ -2939,7 +2977,7 @@ export const reports = [
     category: 'reporting',
     requires: ['snapshots'],
     description:
-      'What to work on today for the most organic growth: the top issue and two alternates, each with evidence, affected URLs, the exact change, an expected click range, confidence, effort and a why that cites the data and past outcomes. Optionally prioritize comparable pages using a saved organic GA4 event or CRM cohort.',
+      'Rank today’s fixes with a change, verification step, evidence, confidence, effort and an illustrative click range. Optionally weight tasks with one saved GA4 event or organic CRM measure. Count each landing page once and exclude overlapping deployments from learning.',
     schema: z.strictObject({
       project: projectName,
       commercial: commercialInput.optional(),

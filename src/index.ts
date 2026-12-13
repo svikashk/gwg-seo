@@ -154,6 +154,10 @@ export {
   textWidth,
 } from './reports/page-meta.js'
 export {
+  comparePagePriorities,
+  type PagePriorityInput,
+} from './reports/page-priorities.js'
+export {
   checkCardImage,
   extractSocialTags,
   imageDimensions,

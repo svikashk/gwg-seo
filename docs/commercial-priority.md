@@ -54,6 +54,34 @@ In local MCP, call `seo_describe` for `issues.next` and pass the same inputs to 
 3. Require at least two distinct comparable pages and a positive observation. Multiply each comparable base score by one plus the observed value divided by the largest matched value. This gives weights between 1 and 2. Sort within matched positions only. Ties preserve the original order. `commercial.applied` records whether weighting ran. Compare `commercialEvidence.baseRank` with `rank` to see whether anything moved.
 4. Inspect `commercial.reason` if no weighting ran. A capped, grouped, thresholded or sampled Analytics report, unknown channels or an unavailable organic landing path can block the comparison. Incomplete contact coverage, unknown first landings, missing qualification evidence or incomplete monetary amounts can block the relevant CRM measure. Check the original report before expanding scope. Never replace an absent observation with zero.
 
+## When two fixes share a page
+
+In a fictional store I compared a guide title with two pricing page repairs. Ten demo requests landed on pricing and one landed on the guide. The two pricing tasks used the same ten observations. Adding the three rows would have turned eleven requests into twenty-one.
+
+| Task | Base | Page events | Weight | Weighted score | countOnce in ranked order |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fix the pricing canonical | 30 | 10 | 2 | 60 | 10 |
+| Restore the French return link | 25 | 10 | 2 | 50 | blank |
+| Rewrite the guide title | 40 | 1 | 1.1 | 44 | 1 |
+
+I used the following local calculation for the example. Pass rows in base order. Use one site, period and measure. Supply a single consistent value per path. To compare amounts in one currency, pass `true` as the second argument. Amounts allow up to two decimal places. The function accepts prepared rows. Use `issues.next` to verify snapshot scope and coverage.
+
+```js
+import { comparePagePriorities } from '@getwickedgrowth/seo'
+const result = comparePagePriorities([
+  { id: 'title', score: 40, landingPath: '/guide', observed: 1 },
+  { id: 'canonical', score: 30, landingPath: '/pricing', observed: 10 },
+  { id: 'return', score: 25, landingPath: '/pricing', observed: 10 }
+])
+console.log(result.uniqueObserved, result.sharedPages) // 11 1
+```
+
+In the report, `commercial.uniqueObserved` counts every matched page once across all actionable issues, including rows outside the displayed shortlist. `commercial.sharedPages` counts pages with several matched issues. A missing total is null. A measured zero remains zero. Sum `countOnce` for a complete ranked prefix in CSV. A later row on that page leaves the field blank. If you filter or combine files, regroup by snapshot, metric and landing path first. Never sum repeated `observed` values, click scenarios or scores. The first row has no special claim to the conversions.
+
+Two contacts can also share one deal. In the CRM fixture, last-contact credit put one USD 8,000 opportunity on pricing. Both tasks used that amount for context. The matched total stayed USD 8,000. The tool asks you to confirm the cohort even when one page is the only match and the order cannot change.
+
+Run `node --test test/shared-priority.test.mjs test/priority-exports.test.mjs test/overlap-learning.test.mjs` in a built checkout to replay these checks with local data.
+
 ## Worked examples using fictional data
 
 **Demo requests.** A guide scored 40 and recorded one event. A pricing page scored 30 and recorded ten. Their weights were 1.1 and 2, producing 44 and 60. The pricing page moved up. A page in second place with no comparable record stayed second. A hundred paid events on the guide had no effect. The event counts could include repeat submissions.
@@ -64,4 +92,4 @@ In local MCP, call `seo_describe` for `issues.next` and pass the same inputs to 
 
 ## Prompt to copy
 
-> Use @getwickedgrowth/seo locally. Ask which completed action matters today. Show me the existing issues.next ranking first. If I choose GA4, confirm the exact saved event and single origin. If I choose CRM, ask for the organic cohort, qualification stage, attribution method and currency. Ask before any provider read or local save. Use one approved snapshot and show dates, coverage and the base versus weighted ranks. Explain one concrete change and how to verify it. Keep unmatched pages in place. Do not claim the change will cause sales or deploy anything.
+> Use @getwickedgrowth/seo locally. Ask which completed action matters today. Show me the existing issues.next ranking first. If I choose GA4, confirm the exact saved event and single origin. If I choose CRM, ask for the organic cohort, qualification stage, attribution method and currency. Ask before any provider read or local save. Use one approved snapshot and show dates, coverage and the base versus weighted ranks. Count a shared landing page once. Compare commercial.uniqueObserved with the displayed countOnce cells and call out excludedOverlap. Explain one concrete change and how to verify it. Keep unmatched pages in place. Do not claim the change will cause sales or deploy anything.

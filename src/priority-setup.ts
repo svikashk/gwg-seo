@@ -169,7 +169,7 @@ export async function today(
     const scope = (
       result.data as {
         commercial?: {
-          applied: boolean
+          matched: number
           origin?: string
           source?: string
           unit?: string
@@ -178,7 +178,7 @@ export async function today(
         }
       }
     ).commercial
-    if (scope?.applied) {
+    if (scope?.matched) {
       if (scope.origin !== origin)
         return keep('The project origin changed. Restart the selection.')
       const answer = await ask(

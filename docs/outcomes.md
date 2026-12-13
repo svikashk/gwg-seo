@@ -64,6 +64,14 @@ In the fixture, 100 clicks and 2,000 impressions yielded a starting number of 12
 
 > Use @getwickedgrowth/seo to run issues.sync, issues.list and issues.next for my project. Pick one action and explain why it beats the next two. Quote the issue ID, URLs, measurement dates, business priority, measured traffic, confidence assumptions and evidence. Treat click scenarios as hypothetical. Flag omitted data. Show a verification plan before making edits. Leave paid providers, webhooks and production untouched.
 
+### When a measurement should stay out of the ranking
+
+I tested four recorded changes on one fictional page. The search series improved after deployment. The weekly report kept eight dated checkpoints for the four issues at days 7 and 28. I could not isolate any one change, so the ranker used zero wins from those measurements. A different page with a separate deployment can still contribute evidence.
+
+Both `issues.next` and `reporting.progress` expose `learning.eligible`, `excludedOverlap`, `excludedScope` and `excludedUpdate`. The ranker checks the most recent usable search observation per verified issue. If the affected URLs changed or another logged deployment touched a measured path between the beginning of the earlier window and the end of the later one, it withholds that outcome. This includes deployment day, earlier shipments of the same issue and dismissed work. The overlap check groups path aliases conservatively on the same origin. It leaves exact Search Console measurements intact.
+
+A listed search update can also exclude a window, even when recorded after the measurement. When using a seasonal adjustment the check includes the comparison 364 days earlier. A disputed window stays out of the calculation even if a shorter checkpoint was clean. The ledger cannot detect an unrecorded edit. Review the release history before treating an association as evidence for the next decision.
+
 ### Track one saved canonical path or language pair
 
 Start with a completed local `site.crawl-large`. Replace the crawl ID with its actual value. Choose the relevant batch below. Each `--save` writes a local report and prints a snapshot ID to standard error.

@@ -14,7 +14,7 @@ const fields = `
   basis currency attribution qualifiedStage confidence sample limits
   status score points allowed actionable counts evidenceCoverage previousCoverage controlSummary
   oldCount newCount samples samplingStats providers models trafficScope
-  contactsRead contactsAnalyzed evidence totals conversionGoal commercial today next
+  contactsRead contactsAnalyzed evidence totals conversionGoal learning commercial today next
   summary triggerCheck nextCheck nextStep interpretation criteria requests attempted
   discovered remaining bytes total count clicks impressions ctr position wordCount
   months conversion highestPositiveContribution notes dailyAverages matchedQueries hiddenQueries
@@ -348,10 +348,20 @@ export function briefReport(report: Report) {
     } else if (decision && value && typeof value === 'object') {
       // When the full decision cannot fit, only show intact fields. The
       // parent still counts as omitted, and its original confidence is kept.
-      for (const field of ['confidence', 'code', 'change', 'verification']) {
+      for (const field of [
+        'confidence',
+        'code',
+        'change',
+        'verification',
+        'commercialEvidence',
+      ]) {
         const v = (value as Record<string, unknown>)[field]
         if (v !== undefined)
-          append(brief.evidence, { ref: `${ref}/${field}`, value: v }, 500)
+          append(
+            brief.evidence,
+            { ref: `${ref}/${field}`, value: v },
+            field === 'commercialEvidence' ? 1000 : 500,
+          )
       }
     }
   }

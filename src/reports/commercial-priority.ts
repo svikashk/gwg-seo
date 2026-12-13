@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { LocalStore, Project } from '../store.js'
 import { eventSchema, pathOnly } from './conversions.js'
 import { addDays, type Issue, type Ranked } from './outcomes-analysis.js'
+import { comparePagePriorities } from './page-priorities.js'
 import { property } from './shared.js'
 
 export const commercialInput = z.strictObject({
@@ -259,6 +260,9 @@ type Evidence = {
   baseScore: number
   weightedScore: number
   observed: number
+  landingPath: string
+  issuesOnPage: number
+  countOnce: number | null
   unit: string
   weight: number
   source: string
@@ -272,6 +276,8 @@ type Comparison = {
     applied: boolean
     matched: number
     pages: number
+    sharedPages: number
+    uniqueObserved: number | null
     reason: string
     source?: string
     startDate?: string
@@ -282,7 +288,6 @@ type Comparison = {
     excluded?: Record<string, number>
   }
 }
-const round = (n: number) => Number(n.toFixed(4))
 
 /** Read exactly one selected local aggregate. Never call a provider or
  * treat an absent landing page as evidence of zero conversions. */
@@ -304,6 +309,8 @@ export async function prioritize(
       applied: false,
       matched: 0,
       pages: 0,
+      sharedPages: 0,
+      uniqueObserved: null,
       reason,
     },
   })
@@ -410,9 +417,7 @@ export async function prioritize(
     excluded[code] = (excluded[code] ?? 0) + 1
     unmatched.set(id, reason)
   }
-  const matched = new Map<string, number>()
-  const pages = new Set<string>()
-  let maximum = 0
+  const paths = new Map<string, string>()
   for (const r of ranked) {
     const t = traffic.get(r.id)
     if (
@@ -469,11 +474,30 @@ export async function prioritize(
       )
       continue
     }
-    matched.set(r.id, value)
-    pages.add(path)
-    maximum = Math.max(maximum, value)
+    paths.set(r.id, path)
   }
-  const applied = pages.size >= 2 && maximum > 0
+  let comparison: ReturnType<typeof comparePagePriorities>
+  try {
+    comparison = comparePagePriorities(
+      ranked.map(({ id, score }) => {
+        const landingPath = paths.get(id) ?? null
+        return {
+          id,
+          score,
+          landingPath,
+          observed:
+            landingPath === null ? null : (values.get(landingPath) ?? null),
+        }
+      }),
+      metric === 'qualified-open-pipeline' || metric === 'won-revenue',
+    )
+  } catch {
+    return fail(
+      'Check issue identifiers, landing paths, scores and numeric precision before weighting.',
+    )
+  }
+  const { matched, pages, sharedPages, uniqueObserved, maximum, applied } =
+    comparison
   const reason = applied
     ? commercialFormula
     : 'No reordering. Need at least two distinct matched pages and at least one positive value. Check single-URL issues, exact paths, dates and organic coverage.'
@@ -488,50 +512,54 @@ export async function prioritize(
     unit,
     applied,
     reason,
-    matched: matched.size,
-    pages: pages.size,
-    maximum: matched.size ? maximum : undefined,
+    matched,
+    pages,
+    sharedPages,
+    uniqueObserved,
+    maximum: maximum ?? undefined,
   }
-  const decorated: PriorityRow[] = ranked.map((r) => {
-    const observed = matched.get(r.id)
-    if (observed === undefined)
+  const picks = comparison.ranked.map(
+    ({
+      rank,
+      baseRank,
+      observed,
+      landingPath,
+      issuesOnPage,
+      countOnce,
+      weight,
+      weightedScore,
+    }) => {
+      const r = ranked[baseRank - 1] as Ranked
+      if (observed === null || landingPath === null)
+        return {
+          ...r,
+          why: `${r.why} ${unmatched.get(r.id)} The original position stays fixed.`,
+        }
+      const commercialEvidence = {
+        observed,
+        landingPath,
+        issuesOnPage,
+        countOnce,
+        source,
+        startDate,
+        endDate,
+        unit,
+        baseRank,
+        baseScore: r.score,
+        weight,
+        weightedScore,
+      }
+      const shared =
+        issuesOnPage > 1
+          ? ` This observation is shared by ${issuesOnPage} issues. Count it once for this landing page.`
+          : ''
       return {
         ...r,
-        why: `${r.why} ${unmatched.get(r.id)} The original position stays fixed.`,
+        rank,
+        commercialEvidence,
+        why: `${r.why} ${source} recorded ${observed} ${unit} from ${startDate} to ${endDate}.${shared} ${analytics ? 'One person can trigger multiple occurrences.' : 'Stage and deal values reflect the snapshot date.'} ${applied ? `The largest matched value was ${maximum}. Weight ${weight} changed the base score of ${r.score} to ${weightedScore}.` : 'No commercial boost applied.'}`,
       }
-    const weight = applied ? 1 + observed / maximum : 1
-    const commercialEvidence = {
-      observed,
-      source,
-      startDate,
-      endDate,
-      unit,
-      baseRank: r.rank,
-      baseScore: r.score,
-      weight: round(weight),
-      weightedScore: round(r.score * weight),
-    }
-    return {
-      ...r,
-      commercialEvidence,
-      why: `${r.why} ${source} recorded ${observed} ${unit} from ${startDate} to ${endDate}. ${analytics ? 'One person can trigger multiple occurrences.' : 'Stage and deal values reflect the snapshot date.'} ${applied ? `The largest matched value was ${maximum}. Weight ${commercialEvidence.weight} changed the base score of ${r.score} to ${commercialEvidence.weightedScore}.` : 'No commercial boost applied.'}`,
-    }
-  })
-  const sorted = decorated
-    .filter(
-      (r): r is PriorityRow & { commercialEvidence: Evidence } =>
-        !!r.commercialEvidence,
-    )
-    .sort(
-      (a, b) =>
-        b.commercialEvidence.weightedScore -
-          a.commercialEvidence.weightedScore || a.rank - b.rank,
-    )
-  let i = 0
-  return {
-    commercial,
-    ranked: decorated.map((r) =>
-      r.commercialEvidence ? { ...(sorted[i++] ?? r), rank: r.rank } : r,
-    ),
-  }
+    },
+  )
+  return { commercial, ranked: picks }
 }

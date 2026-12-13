@@ -25,7 +25,7 @@ export type ControlComparison = {
   retry: boolean
 }
 type WindowRows = { rows: Row[]; gaps: string[] }
-type Ledger = Map<string, Set<string>>
+type Ledger = Map<string, Map<string, number>>
 
 // Conservative overlap check only. Keep exact GSC URLs for measurement.
 function pathKey(url: string) {
@@ -90,17 +90,41 @@ export function shipmentLedger(issues: Issue[]): Ledger {
   for (const issue of issues) {
     for (const shipment of [issue, ...(issue.previousShipments ?? [])]) {
       if (!shipment.shippedAt) continue
-      for (const url of shipment.shippedUrls ?? issue.urls) {
-        const key = pathKey(url)
+      // A single deployment can list more than one alias of a page.
+      // Distinct deployments on the same day must stay distinguishable.
+      for (const key of new Set(
+        (shipment.shippedUrls ?? issue.urls).map(pathKey),
+      )) {
         if (!key) continue
-        const dates = index.get(key) ?? new Set<string>()
-        dates.add(shipment.shippedAt)
+        const dates = index.get(key) ?? new Map<string, number>()
+        dates.set(shipment.shippedAt, (dates.get(shipment.shippedAt) ?? 0) + 1)
         index.set(key, dates)
       }
     }
   }
   return index
 }
+export function hasOtherShipment(
+  issue: Issue,
+  index: Ledger,
+  start: string,
+  end: string,
+) {
+  for (const url of issue.shippedUrls ?? issue.urls) {
+    const key = pathKey(url)
+    if (!key) continue
+    for (const [date, count] of index.get(key) ?? []) {
+      if (
+        date >= start &&
+        date <= end &&
+        count > (date === issue.shippedAt ? 1 : 0)
+      )
+        return true
+    }
+  }
+  return false
+}
+
 function conflict(issue: Issue, search: Search, index: Ledger) {
   if (
     issue.shippedUrls &&
@@ -111,7 +135,7 @@ function conflict(issue: Issue, search: Search, index: Ledger) {
   for (const url of issue.controlUrls ?? []) {
     const key = pathKey(url)
     if (!key) return 'Invalid saved control path.'
-    for (const date of index.get(key) ?? []) {
+    for (const date of index.get(key)?.keys() ?? []) {
       if (date >= search.before.startDate && date <= search.after.endDate)
         return 'The ledger records a shipment on a control page during the comparison period, including deployment day.'
     }
