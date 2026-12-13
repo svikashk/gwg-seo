@@ -57,7 +57,12 @@ Pick reports by question:
   Show data.next with both observed positions and sample limits. Distinguish
   a domain citation from a specific page, verified fact or referral. Only
   approved live samples update the monitor baseline.
-- Page planning: `keywords.serp-clusters` with supplied rankings runs locally.
+- Run `keywords.serp-clusters` locally with `keywordList` for wording groups.
+  Preserve zeros, missing volumes and unique member counts. Sum member volumes
+  only once. For saved organic `rankings`, specify `match: "exact"` for product
+  URLs. Compare path and exact counts, retained rank pairs and list depth
+  before proposing consolidation. The CLI defaults to path matching. Keep
+  private files local. Only `keywords` selects paid acquisition in this report.
   Use `keywords.content-brief` for a paid sample of ranked pages and questions.
 - For referring hosts and domain comparisons, ask for a sanitized dated
   CSV before suggesting paid collection. Use links.referring-domains or

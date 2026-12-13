@@ -403,7 +403,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `keywords.live-rank` | dataforseo, snapshots | Live Google organic position of a domain for a saved keyword list or explicit keywords (one paid SERP request per keyword, max 100). Requires allowPaid: true. |
 | `keywords.new-targets` | dataforseo | Score keyword ideas by volume × (100 − difficulty) / 100. With a site, exclude queries observed in the Search Console sample. Paid, requires allowPaid: true. |
 | `keywords.serp` | dataforseo | Live Google organic results for one keyword (DataForSEO SERP API) with SERP features present. Paid; requires allowPaid: true. |
-| `keywords.serp-clusters` | dataforseo | Cluster queries sharing organic result URLs and show overlap evidence. Accepts free supplied rankings or paid live Google results. |
+| `keywords.serp-clusters` | dataforseo | Group a local keywordList by word similarity, or compare exact URLs and paths in saved rankings. Only the keywords option requests paid Google results. |
 | `keywords.serp-domains` | dataforseo | Domains that most often rank across a keyword set (DataForSEO Labs SERP competitors), with average position and estimated traffic. Paid; requires allowPaid: true. |
 | `keywords.volume` | dataforseo | Google Ads search volume, CPC, and competition for up to 1000 keywords via DataForSEO. Paid; requires allowPaid: true. |
 | `links.anchors` | dataforseo | Anchor text distribution of backlinks to a domain, with referring domains per anchor and branded / URL / generic / other classification. Paid; requires allowPaid: true. |

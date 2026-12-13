@@ -59,6 +59,51 @@ function mainTable(r: Report): {
   columns?: string[]
 } {
   const d = fields(r)
+  if (r.id === 'keywords.serp-clusters') {
+    if (d.mode === 'lexical' && rows(d.clusters)) {
+      return {
+        key: 'clusterMembers',
+        items: d.clusters.flatMap((c) =>
+          rows(c.members)
+            ? c.members.map((m) => ({
+                cluster: c.id,
+                label: c.label,
+                keyword: m.query,
+                volume: m.volume,
+                clusterVolume: c.volume,
+                knownSubtotal: c.knownVolume,
+                missingVolume: c.missingVolume,
+                withoutTerms: c.withoutTerms,
+              }))
+            : [],
+        ),
+      }
+    }
+    if (d.mode === 'ranked' && rows(d.pairs)) {
+      const owners = new Map<unknown, unknown>()
+      if (rows(d.clusters))
+        for (const c of d.clusters)
+          if (rows(c.keywords))
+            for (const k of c.keywords) owners.set(k.keyword, c.primary)
+      return {
+        key: 'overlapPairs',
+        items: d.pairs.map((p) => ({
+          left: p.left,
+          right: p.right,
+          match: d.match,
+          threshold: d.threshold,
+          exactShared: p.exactShared,
+          pathShared: p.pathShared,
+          qualifies: p.qualifies,
+          pathOnly: p.pathOnly,
+          leftPrimary: owners.get(p.left) ?? null,
+          rightPrimary: owners.get(p.right) ?? null,
+          exactPositions: p.exactPositions,
+          pathPositions: p.pathPositions,
+        })),
+      }
+    }
+  }
   if (r.id === 'ai.citations' && rows(d.pages) && d.pages[0]?.matchScope) {
     const items = d.pages.map(
       ({

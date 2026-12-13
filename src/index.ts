@@ -87,6 +87,7 @@ export {
 } from './reports/crm-analysis.js'
 export { reviewCruxExport } from './reports/crux-sample-analysis.js'
 export { classifyQuery } from './reports/deep-search-classify.js'
+export { clusterKeywordList } from './reports/deep-search-topics.js'
 export type {
   CruxHistorySummary,
   CwvMetricSummary,
@@ -203,6 +204,7 @@ export {
   analyzeHourly,
   brandTermsRegex,
 } from './reports/search-gsc-analysis.js'
+export { analyzeSerpOverlap } from './reports/serp-overlap.js'
 export {
   type AuditCheck,
   type SeoAuditInput,

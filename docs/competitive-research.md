@@ -74,19 +74,44 @@ before counting on any of that traffic.
 
 ## Decide how many pages to write
 
+**Start with the question your file can answer.** A list of phrases and monthly volume estimates supports a wording comparison. An ordered list of organic result URLs supports a ranking comparison. The free [keyword clustering tool](https://www.getwickedgrowth.com/seo/tools/keyword-clustering-tool/) runs both locally with the same functions as this development package.
+
+### Group wording first
+
+```sh
+gwg-seo reports run keywords.serp-clusters --params '{"keywordList":[{"query":"desk lamps","volume":120},{"query":"DESK LAMPS","volume":120},{"query":"desk lamp","volume":0},{"query":"reading lamp"}],"similarity":0.3}'
+```
+
+In this fictional example four rows produce three distinct keywords. The duplicate “desk lamps” contributes 120 once. The singular has a measured zero. The reading lamp has no known volume. I can report a subtotal of 120 across two keywords. The total for all three stays unknown. Neither figure measures visits.
+
+Use up to 5,000 rows from the same period and market. The tool trims and collapses whitespace, lowercases labels and normalizes Unicode to NFC. A known value fills a blank duplicate. Resolve conflicting numbers at the source. Use whole nonnegative volumes or leave them null. Do not treat Search Console impressions as search volume. Very long labels can exceed the 2 MB report limit. For a larger local file use the Node helper directly to preserve a single vocabulary and grouping pass.
+
+The word model uses TF-IDF with English stopwords and stemming. It visits the highest known volumes first and groups terms with the nearest cluster that meets the cosine similarity threshold. The browser offers 0.2, 0.3 and 0.4. The report accepts 0.1 through 0.95. A term without usable words stays on its own for manual review. Look at the actual member queries before writing a brief. The first query gives the cluster its label. It does not determine your page title.
+
+CSV includes every distinct keyword. Sum the individual volume column only. Group totals repeat on each member row. A blank volume is unknown. Use the full JSON when you need membership, coverage and method notes together.
+
+### Check the ranking evidence
+
 ```sh
 node dist/cli.js reports run keywords.serp-clusters --params '{"threshold":2,"rankings":[{"keyword":"bike locks","urls":["https://a.example/locks","https://b.example/guide"]},{"keyword":"best bike locks","urls":["https://www.a.example/locks/?src=test","https://b.example/guide"]},{"keyword":"replace lock key","urls":["https://b.example/guide","https://c.example/keys"]}]}'
 node dist/cli.js reports run keywords.serp-clusters --params '{"keywords":["bike locks","best bike locks","replace lock key"],"threshold":3,"dryRun":true}'
 node dist/cli.js reports run keywords.content-brief --params '{"keyword":"best bike locks","pages":3,"dryRun":true}'
 ```
 
-The first command groups the first two queries because they share two distinct
-pages. “Replace lock key” shares one page and stays unclustered. Host and path
-are compared after removing scheme, www, trailing slashes, fragments and query
-parameters. Review the raw URLs if a parameter identifies a different product.
-The default overlap threshold is three. Each member qualifies against the
-primary query. Members can overlap less with one another. Supply two to 30
-queries with up to ten results each, or provide `keywords` for paid acquisition.
+In the first ranking example the first two queries share two host and path keys. One is an exact match. “Replace lock key” shares one key and stays ungrouped. Run the first command again with `"match":"exact"` beside `"threshold":2`. No pair now qualifies. Inspect the first URL on each list before deciding whether a redirect, a tracking parameter or a change in product explains the difference.
+
+| Choice | What counts as one result | When to check it |
+| --- | --- | --- |
+| `path` (CLI default for compatibility) | Host and path, ignoring www, scheme, port, trailing slash, query and fragment | Tracking parameters might obscure a genuine match. |
+| `exact` (browser default) | Parsed URL including scheme, host, nondefault port, trailing slash, query and parameter order. Fragments are ignored. | Product or location parameters might identify different pages. |
+
+Supply two to 30 distinct keywords and one to ten URLs per keyword. Keep the same country, device and observation date. Use organic results in order. A threshold of three requires three distinct matches with the primary keyword. Two members can qualify without matching each other. A short list cannot disprove shared intent. Review the pair rows and the actual addresses before deciding whether one page could serve both queries.
+
+Read `pairs[].exactPositions` and `pathPositions` as pairs of one-based positions in the retained lists. A repeated URL counts once at its first occurrence. Position pairs refer to the left and right lists. They cannot establish an absolute placement among ads or other search features. The CSV retains both sets of positions and each assigned primary. Inspect JSON for the actual URLs and any skipped or failed requests. Treat those files as private.
+
+The Node library exposes `clusterKeywordList(keywordList, similarity)` and `analyzeSerpOverlap(rankings, threshold, match)`. The CLI and local MCP use the same functions. Keep the inputs separate. Only the `keywords` array selects live paid acquisition. Preview and obtain approval first. If an acquisition fails, keep successful comparisons and inspect reported costs before retrying.
+
+> Use @getwickedgrowth/seo to run keywords.serp-clusters offline. Ask whether I have a list of keywords or saved organic rankings. For a keywordList, preserve measured zeros and show missing volumes separately. For rankings, compare exact URLs and paths at a minimum of three matches. Identify a pair whose decision changes and show the corresponding positions if one exists. Explain what I should inspect before changing a page. Keep private data local and make no provider calls.
 
 Read a brief alongside the actual [organic results and search features](https://docs.dataforseo.com/v3/serp/google/organic/live/advanced/).
 The brief samples the first ten organic positions and checks up to five pages

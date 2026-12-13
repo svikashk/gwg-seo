@@ -19,6 +19,7 @@ import {
 } from '../providers/cost.js'
 import {
   batchReasons,
+  DataForSeoError,
   dataForSeo,
   items,
   num,
@@ -37,15 +38,20 @@ import {
   provider,
   target,
 } from './deep-offsite-links.js'
+import { clusterKeywordList } from './deep-search-topics.js'
 import { brandPattern } from './entity-mentions.js'
 import { normalizeDomain, serpItems } from './keywords.js'
 import { dedupe } from './keywords-saved.js'
 import {
   type BriefSource,
   buildBrief,
-  clusterBySerp,
   gridPoints,
 } from './research-analysis.js'
+import {
+  analyzeRankedSample,
+  normalizeRankings,
+  validSerpKeyword,
+} from './serp-overlap.js'
 import {
   define,
   isoDay,
@@ -99,7 +105,16 @@ async function results(keyword: string, input: Market, ctx: RunContext) {
     { keyword, ...region(input), depth: 10 },
     ctx,
   )
-  const all = serpItems(result, 200)
+  // A billed response can still fail schema validation. Preserve its
+  // disclosed charge alongside completed requests in the same batch.
+  let all: ReturnType<typeof serpItems>
+  try {
+    all = serpItems(result, 200)
+  } catch (error) {
+    if (error instanceof GwgError)
+      throw new DataForSeoError(error.code, error.message, cost)
+    throw error
+  }
   const organic = all
     .filter((i) => i.type === 'organic')
     .map((i) => ({
@@ -381,8 +396,27 @@ const clusters = define({
   category: 'keywords',
   requires: ['dataforseo'],
   description:
-    'Cluster queries sharing organic result URLs and show overlap evidence. Accepts free supplied rankings or paid live Google results.',
+    'Group a local keywordList by word similarity, or compare exact URLs and paths in saved rankings. Only the keywords option requests paid Google results.',
   schema: z.strictObject({
+    keywordList: z
+      .array(
+        z.strictObject({
+          query: z.string().min(1).max(2000),
+          volume: z.number().int().nonnegative().nullable().optional(),
+        }),
+      )
+      .min(1)
+      .max(5000)
+      .optional()
+      .describe(
+        'Free word similarity. One estimated volume per keyword in the same market and period. Use null for unknown.',
+      ),
+    similarity: z
+      .number()
+      .min(0.1)
+      .max(0.95)
+      .optional()
+      .describe('Word similarity for keywordList only. Defaults to 0.3.'),
     keywords: keywords.optional(),
     rankings: z
       .array(
@@ -398,13 +432,63 @@ const clusters = define({
       .max(30)
       .optional(),
     threshold: z.number().int().min(1).max(10).optional(),
+    match: z
+      .enum(['path', 'exact'])
+      .optional()
+      .describe(
+        'Path groups host and path variants by default. Exact preserves scheme, host, port, slash and query. Both ignore fragments.',
+      ),
     ...settings,
   }),
   run: async (input, ctx) => {
+    if (input.keywordList) {
+      if (
+        input.rankings ||
+        input.keywords ||
+        input.match ||
+        input.threshold !== undefined ||
+        input.locationCode !== undefined ||
+        input.languageCode !== undefined
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Use keywordList with optional similarity by itself. Supply rankings separately for URL overlap.',
+        )
+      const grouped = clusterKeywordList(input.keywordList, input.similarity)
+      if (input.dryRun)
+        return costPreview(
+          'keywords.serp-clusters',
+          [],
+          ['Word similarity uses no provider calls or credits.'],
+        )
+      const missing = grouped.summary.missingVolume
+      return report(
+        'keywords.serp-clusters',
+        { provider: 'supplied', mode: 'lexical', costUsd: 0, ...grouped },
+        missing
+          ? [
+              missing +
+                ' distinct keyword(s) lack volume. Affected totals are unknown. Use knownVolume only as a subtotal.',
+            ]
+          : [],
+        [],
+        [
+          grouped.method.vectors,
+          grouped.method.clustering,
+          grouped.method.volumes,
+          'These are wording groups only. No organic positions, shared pages or traffic were measured.',
+        ],
+      )
+    }
+    if (input.similarity !== undefined)
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Use similarity with keywordList. For URL overlap choose threshold and match.',
+      )
     if (!!input.rankings === !!input.keywords)
       throw new GwgError(
         'INVALID_INPUT',
-        'Provide either rankings or keywords.',
+        'Provide one of keywordList, rankings or keywords.',
       )
     const terms = dedupe(
       input.keywords ?? input.rankings?.map((x) => x.keyword) ?? [],
@@ -417,26 +501,54 @@ const clusters = define({
         'INVALID_INPUT',
         'Provide at least two distinct query labels.',
       )
+    if (!terms.every(validSerpKeyword))
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Use readable keyword labels of up to 80 characters.',
+      )
+    let supplied: ReturnType<typeof normalizeRankings> | undefined
+    try {
+      supplied = input.rankings && normalizeRankings(input.rankings)
+    } catch (error) {
+      throw new GwgError(
+        'INVALID_INPUT',
+        error instanceof Error ? error.message : 'Check the supplied rankings.',
+      )
+    }
     if (input.dryRun)
       return costPreview(
         'keywords.serp-clusters',
-        input.rankings ? [] : [serpCall(serpPath, terms, 10)],
+        supplied ? [] : [serpCall(serpPath, terms, 10)],
+        supplied ? ['Saved rankings use no provider calls or credits.'] : [],
       )
-    if (!input.rankings) requirePaid(input.allowPaid)
-    const batch = await paidBatch(input.rankings ? [] : terms, async (kw) => {
+    if (!supplied) requirePaid(input.allowPaid)
+    const batch = await paidBatch(supplied ? [] : terms, async (kw) => {
       const { value, cost } = await results(kw, input, ctx)
+      const urls = value.organic
+        .filter((i) => i.position <= 10 && i.url.length <= 2048)
+        .map((i) => i.url)
       return {
         cost,
-        value: { keyword: kw, urls: value.organic.map((i) => i.url) },
+        value: {
+          keyword: kw,
+          urls,
+          omitted: value.organic.length - urls.length,
+        },
       }
     })
+    const omitted = batch.done.reduce(
+      (total, row) => total + row.value.omitted,
+      0,
+    )
     const rankings =
-      input.rankings?.map((r) => ({
-        ...r,
-        urls: r.urls.map((u) => webUrl(u)),
-      })) ?? batch.done.map((x) => x.value)
-    const threshold = input.threshold ?? 3,
-      usable = rankings.filter((x) => x.urls.length > 0)
+      supplied ??
+      batch.done.map(({ value: { keyword, urls } }) => ({ keyword, urls }))
+    const usable = rankings.filter((x) => x.urls.length > 0)
+    const overlap = analyzeRankedSample(
+      usable,
+      input.threshold ?? 3,
+      input.match ?? 'path',
+    )
     return requireData(
       report(
         'keywords.serp-clusters',
@@ -444,9 +556,22 @@ const clusters = define({
           ...(input.rankings
             ? { provider: 'supplied', costUsd: 0 }
             : { ...meta(batch.cost), ...region(input) }),
-          threshold,
+          mode: 'ranked',
           rankings,
-          ...clusterBySerp(usable, threshold),
+          ...overlap,
+          summary: {
+            queries: terms.length,
+            usable: usable.length,
+            groups: overlap.clusters.length,
+            unclustered: overlap.unclustered.length,
+            pairs: overlap.pairs.length,
+            qualifyingPairs: overlap.pairs.filter((p) => p.qualifies).length,
+            differentDecisions: overlap.pairs.filter(
+              (p) =>
+                p.exactShared >= overlap.threshold !==
+                p.pathShared >= overlap.threshold,
+            ).length,
+          },
           failures: batch.failures,
           skipped: batch.skipped,
           noResults: rankings
@@ -455,8 +580,18 @@ const clusters = define({
         },
         [
           serpLimits,
-          'Overlap compares host and path, ignoring www, scheme, query, fragment and trailing slash. Members must share the threshold with the primary. Review query-driven pages manually.',
+          ...(omitted
+            ? [
+                `${omitted} result(s) outside the first ten organic positions or above 2048 URL characters were omitted.`,
+              ]
+            : []),
+          ...overlap.warnings,
           ...batchReasons(batch, 'query requests'),
+        ],
+        [],
+        [
+          'Path compares host and path, ignoring www, scheme, port, query, fragment and trailing slash. Exact compares parsed URLs without fragments. A shared URL represents the primary under the selected rule.',
+          'Each member meets the threshold with its primary. Members may disagree with each other. Positions are one-based indexes in the retained URL lists, counting each shared key once at its first occurrence.',
         ],
       ),
       usable.length >= 2,

@@ -409,6 +409,31 @@ export function briefReport(report: Report) {
         )
     }
   }
+  if (report.id === 'keywords.serp-clusters') {
+    for (const field of ['match', 'threshold', 'method'])
+      if (data[field] !== undefined)
+        append(
+          brief.evidence,
+          { ref: '/data/' + field, value: data[field] },
+          1100,
+        )
+    if (data.mode === 'lexical' && Array.isArray(data.clusters)) {
+      for (const [i, c] of data.clusters.slice(0, 2).entries()) {
+        for (const field of [
+          'id',
+          'queryCount',
+          'volume',
+          'knownVolume',
+          'missingVolume',
+        ])
+          append(
+            brief.evidence,
+            { ref: '/data/clusters/' + i + '/' + field, value: c[field] },
+            150,
+          )
+      }
+    }
+  }
   if (report.id === 'ai.bing-citations') {
     for (const field of ['comparable', 'incomplete']) {
       if (
