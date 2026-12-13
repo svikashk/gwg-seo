@@ -42,6 +42,7 @@ import {
   wrongGoal,
 } from './conversion-checkpoints.js'
 import { conversions, pathOnly } from './conversions.js'
+import { largeId } from './crawl-large.js'
 import {
   type ControlComparison,
   checkSavedControls,
@@ -86,6 +87,8 @@ import {
   type RunContext,
   resolveWindow,
 } from './shared.js'
+import { snapshotScopeProblem } from './snapshot-scope.js'
+import { technicalChecks, technicalSnapshot } from './technical-checkpoints.js'
 
 /* ------------------------------ inputs ----------------------------- */
 
@@ -1199,19 +1202,31 @@ async function syncReport(
     observed.push(...obs)
   }
   for (const sid of input.snapshots ?? []) {
-    const s = await store.read<Report>(sid)
+    const s = await store.read<Report>(sid).catch(() => undefined)
     if (s?.schemaVersion !== 1 || !Array.isArray(s.findings)) {
       reasons.push(
         `Snapshot ${sid} was not found or has an unsupported format.`,
       )
       continue
     }
+    const problem = snapshotScopeProblem(s, project)
+    if (problem) {
+      reasons.push(`Snapshot ${sid} skipped. ${problem}`)
+      continue
+    }
     if (s.coverage?.status === 'unavailable') {
       reasons.push(`Snapshot ${sid} has no usable evidence.`)
       continue
     }
+    if (s.coverage.status === 'partial')
+      reasons.push(
+        `Snapshot ${sid} has partial coverage. Only explicitly observed findings can be imported.`,
+      )
+    const technical = technicalSnapshot(s, sid, project, at, reasons)
+    if (technical && !technical.length && s.findings.length) continue
     const historical =
-      s.id === 'site.seo-audit' ? auditObservations(s) : observe(s)
+      technical ??
+      (s.id === 'site.seo-audit' ? auditObservations(s) : observe(s))
     const existingIds = new Set([
       ...priorById.keys(),
       ...observed.map((o) => o.id),
@@ -1226,8 +1241,10 @@ async function syncReport(
       `Snapshot ${sid} adds new issues only and never changes existing ones, because it is not a fresh run.`,
     )
   }
-  if (site && observed.length)
+  if (site && observed.length && sources.length)
     await attachTraffic(observed, ctx, site, reasons, notes)
+  else if (site && !sources.length && observed.length)
+    notes.push('Snapshot-only import. No fresh search traffic was requested.')
   else if (!site)
     reasons.push(
       'No Search Console property: issues carry no traffic, so ranking uses severity and effort.',
@@ -1739,15 +1756,37 @@ async function nextReport(
   return r
 }
 
+function savedEvidence(issue: Issue) {
+  const pair = issue.alternate
+  const baseline = pair ?? issue.canonicalCheck
+  return baseline
+    ? {
+        sourceUrl: issue.url,
+        baselineSnapshot: baseline.snapshot,
+        ...(pair
+          ? {
+              language: pair.language,
+              declarationChannel: pair.channel,
+              target: pair.target,
+            }
+          : {}),
+      }
+    : {}
+}
+
 function checkpointRow(issue: Issue, cp: Checkpoint, conversionOnly: boolean) {
   const c = cp.conversion
   return {
     id: issue.id,
     code: issue.code,
     urls: issue.urls.join(' '),
+    ...savedEvidence(issue),
     shippedAt: issue.shippedAt,
     day: cp.day,
     deployment: cp.deployment.status,
+    deploymentDetail: cp.deployment.detail,
+    verificationCrawlId: cp.deployment.crawlId ?? '',
+    crawlCompletedAt: cp.deployment.crawlCompletedAt ?? '',
     verdict: cp.search?.verdict ?? '',
     metric: cp.search?.metric ?? '',
     changePct: cp.search?.changePct ?? '',
@@ -1782,6 +1821,7 @@ async function outcomesReport(
     ids?: string[]
     minImpressions?: number
     minClicks?: number
+    verificationCrawlId?: string
     recheckMissingEvents?: boolean
     recheckControls?: boolean
     thresholdPct?: number
@@ -1837,6 +1877,24 @@ async function outcomesReport(
       (!want || want.has(i.id)) &&
       ['shipped', 'verified', 'regressed'].includes(i.status),
   )
+  const technicalDue = shipped.filter(
+    (i) =>
+      (i.alternate || i.canonicalCheck) &&
+      dueCheckpoints(i.shippedAt as string, today).some(
+        (day) => !i.checkpoints.some((cp) => cp.day === day && !cp.retry),
+      ),
+  )
+  const checks = await technicalChecks(
+    store,
+    project,
+    technicalDue,
+    at,
+    input.verificationCrawlId,
+  )
+  if (checks.size)
+    reasons.push(
+      'Saved crawl checks are observations at capture time. A later crawl can cover several elapsed checkpoints. It does not establish when the fix first appeared.',
+    )
   const controlled = shipped.some((i) => i.controlUrls?.length)
   const ledger = shipmentLedger(all)
   const controlUpdates: {
@@ -1969,6 +2027,7 @@ async function outcomesReport(
       if (record && backfills.length) await saveIssue(store, issue)
       results.push({
         id: issue.id,
+        ...savedEvidence(issue),
         status: issue.status,
         shippedAt,
         newCheckpoints: [],
@@ -1985,7 +2044,22 @@ async function outcomesReport(
       detail:
         'This finding comes from search data; the fix itself cannot be confirmed by fetching the page. Judge it by the search outcome.',
     }
-    if (issue.source === 'site.seo-audit')
+    const technical = checks.get(issue.id)
+    if (technical)
+      deployment = {
+        status: 'not-checked',
+        detail: 'No eligible follow-up capture for this window.',
+      }
+    else if (
+      issue.source === 'site.hreflang' ||
+      issue.source === 'site.canonicals'
+    )
+      deployment = {
+        status: 'not-web-checkable',
+        detail:
+          'This older or live snapshot lacks a saved crawl row. Compare a new saved crawl explicitly.',
+      }
+    else if (issue.source === 'site.seo-audit')
       deployment = auditDeployment(await auditOnce(), issue)
     else if (issue.source === 'index.inspect' && issue.code === 'not-indexed') {
       const inspection = await inspectOnce(indexUrls)
@@ -2036,10 +2110,12 @@ async function outcomesReport(
     const fresh: Checkpoint[] = []
     for (const n of due) {
       const prior = issue.checkpoints.find((c) => c.day === n && c.retry)
+      const current = technical?.(n) ?? deployment
+      if (technical && current.status !== 'not-checked') deployment = current
       const cp: Checkpoint = {
         day: n,
         computedAt: at,
-        deployment,
+        deployment: current,
         thresholds: guard,
       }
       if (prior?.conversion) cp.conversion = prior.conversion
@@ -2125,13 +2201,15 @@ async function outcomesReport(
         }
       } else cp.searchNote = 'No Search Console property on the project.'
       if (
-        deployment.status === 'not-checked' &&
+        cp.deployment.status === 'not-checked' &&
         issue.code !== 'audit-redirects'
       )
         cp.retry = true
       if (cp.retry)
         reasons.push(
-          'Incomplete checkpoints remain pending. Rerun issues.outcomes with the missing data or a larger audit sample.',
+          technical
+            ? 'Pending technical checkpoints require an eligible saved crawl with the original evidence. Inspect deployment.detail and rerun issues.outcomes.'
+            : 'Incomplete checkpoints remain pending. Rerun issues.outcomes with the missing data or a larger audit sample.',
         )
       fresh.push(cp)
     }
@@ -2178,6 +2256,7 @@ async function outcomesReport(
       )
     results.push({
       id: issue.id,
+      ...savedEvidence(issue),
       code: issue.code,
       statusBefore: before,
       status: issue.status,
@@ -2256,6 +2335,18 @@ async function outcomesReport(
         'shippedAt',
         'day',
         'deployment',
+        ...(shipped.some((i) => i.alternate || i.canonicalCheck)
+          ? [
+              'sourceUrl',
+              'baselineSnapshot',
+              'language',
+              'declarationChannel',
+              'target',
+              'deploymentDetail',
+              'verificationCrawlId',
+              'crawlCompletedAt',
+            ]
+          : []),
         'verdict',
         'metric',
         'changePct',
@@ -2756,43 +2847,46 @@ export const reports = [
     category: 'reporting',
     requires: ['web', 'snapshots'],
     description:
-      'Run the web audit (plus the search action list and conversion page index checks when Search Console is configured) and keep a local issue ledger: new findings open, repeated ones update, only explicitly rechecked findings close, and fixed ones that come back are flagged as regressions.',
-    schema: z.strictObject({
-      project: projectName,
-      sources: z
-        .array(z.enum(SOURCES))
-        .min(1)
-        .max(3)
-        .optional()
-        .describe(
-          'Default: the audit, plus the action list and index checks with Search Console',
-        ),
-      watchCanonicals: z
-        .boolean()
-        .optional()
-        .describe(
-          'Compare Google canonical selections during index.inspect. Automatic in the scheduled daily job. No additional inspections.',
-        ),
-      snapshots: z
-        .array(z.string().regex(/^snapshot-[a-z0-9-]{1,70}$/))
-        .max(10)
-        .optional()
-        .describe(
-          'Saved report snapshots to add issues from (never closes issues)',
-        ),
-      maxPages: z
-        .number()
-        .int()
-        .min(1)
-        .max(50)
-        .optional()
-        .describe('Audit pages (default 10)'),
-      notify: z
-        .boolean()
-        .optional()
-        .describe('POST alerts to the profile webhook'),
-      format,
-    }),
+      'Maintain a local issue ledger with web, search and index checks. Import saved report batches with snapshots and sources set to an empty list. Imports open new issues only. Explicit rechecks can close or reopen them.',
+    schema: z
+      .strictObject({
+        project: projectName,
+        sources: z
+          .array(z.enum(SOURCES))
+          .max(3)
+          .optional()
+          .describe(
+            'Default: audit plus search and index checks where configured. Use [] with snapshots to import offline.',
+          ),
+        watchCanonicals: z
+          .boolean()
+          .optional()
+          .describe(
+            'Compare Google canonical selections during index.inspect. Automatic in the scheduled daily job. No additional inspections.',
+          ),
+        snapshots: z
+          .array(z.string().regex(/^snapshot-[a-z0-9-]{1,70}$/))
+          .max(10)
+          .optional()
+          .describe(
+            'Saved report snapshots to add issues from (never closes issues)',
+          ),
+        maxPages: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe('Audit pages (default 10)'),
+        notify: z
+          .boolean()
+          .optional()
+          .describe('POST alerts to the profile webhook'),
+        format,
+      })
+      .refine((v) => v.sources?.length !== 0 || !!v.snapshots?.length, {
+        message: 'An empty sources list requires at least one saved snapshot.',
+      }),
     run: syncReport,
   }),
   define({
@@ -2865,7 +2959,7 @@ export const reports = [
     category: 'reporting',
     requires: ['snapshots', 'google-search-console', 'web'],
     description:
-      'For shipped fixes at 7, 28, 56 and 90 days: confirms the fix is live by re-running the check that raised it, and compares equal Search Console windows before and after with a noise guard and a year-over-year adjustment. Optionally compare unchanged control pages and the selected organic GA4 event.',
+      'Check shipped fixes after 7, 28, 56 and 90 days. Verify saved canonical paths and exact language pairs against a fresh completed crawl. Compare available Search Console windows with noise and year-over-year checks, optional controls and a selected organic GA4 event.',
     schema: z.strictObject({
       project: projectName,
       ids: z
@@ -2874,6 +2968,11 @@ export const reports = [
         .max(200)
         .optional(),
       outcomeGoal: outcomeGoalSchema,
+      verificationCrawlId: largeId
+        .optional()
+        .describe(
+          'Completed follow-up for saved canonical and hreflang issues. Defaults to the latest completed crawl at the original start URL.',
+        ),
       recheckControls: z
         .boolean()
         .optional()

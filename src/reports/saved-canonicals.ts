@@ -199,6 +199,8 @@ export async function savedCanonicals(
   crawlId: string,
   input: SavedOptions,
   ctx: RunContext,
+  // Internal, exact selection for a single pass over all due ledger rows.
+  only?: ReadonlySet<string>,
 ) {
   const { files, dir, meta, state } = await openLargeCrawl(
     storeOf(ctx),
@@ -217,7 +219,8 @@ export async function savedCanonicals(
   const n = state.records
   if (!Number.isSafeInteger(n) || n < 0 || n > LARGE_LIMITS.maxPages) bad()
   const table = new FpTable(n * 2).columns()
-  const eligible = new Uint8Array(n),
+  const limited = new Uint8Array(n),
+    eligible = new Uint8Array(n),
     outlinks = new Uint32Array(n),
     inlinks = new Uint32Array(n),
     statusCode = new Uint16Array(n)
@@ -265,6 +268,8 @@ export async function savedCanonicals(
         (r.canonicalCount === 1 && !r.canonicalInvalid) !== !!r.canonical
       )
         bad()
+      if (r.canonicalCount === undefined || r.directivesIncomplete !== false)
+        limited[i] = 1
       eligible[i] = 1
       pagesFetched++
       if (r.ix === 'noindex') noindex[i] = 1
@@ -324,7 +329,7 @@ export async function savedCanonicals(
     omitted = 0
   for (const r of jsonLines<LargePage>(files.records)) {
     const i = r.i
-    if (!eligible[i]) continue
+    if (!eligible[i] || (only && !only.has(r.url))) continue
     const terminal = graph.terminal[i] as number
     const reason = terminal < 0 ? 'cycle' : outcomes[end[terminal] as number]
     const canonicalHops = graph.canon[i] as number,
@@ -410,6 +415,9 @@ export async function savedCanonicals(
       sourceNoindex: !!noindex[i],
       targetNoindex,
       inlinks: inlinks[i],
+      ...(only
+        ? { limited: !!limited[i] || terminal < 0 || !!limited[terminal] }
+        : {}),
       canonicalCount: r.canonicalCount ?? null,
       canonicalHttp:
         r.canonicalCount === undefined ? null : (r.canonicalHttp ?? null),

@@ -64,6 +64,34 @@ In the fixture, 100 clicks and 2,000 impressions yielded a starting number of 12
 
 > Use @getwickedgrowth/seo to run issues.sync, issues.list and issues.next for my project. Pick one action and explain why it beats the next two. Quote the issue ID, URLs, measurement dates, business priority, measured traffic, confidence assumptions and evidence. Treat click scenarios as hypothetical. Flag omitted data. Show a verification plan before making edits. Leave paid providers, webhooks and production untouched.
 
+### Track one saved canonical path or language pair
+
+Start with a completed local `site.crawl-large`. Replace the crawl ID with its actual value. Choose the relevant batch below. Each `--save` writes a local report and prints a snapshot ID to standard error.
+
+```sh
+gwg-seo reports run site.hreflang --params '{"crawlId":"REPLACE_WITH_LARGE_ID","returnStatus":"missing","problemsOnly":true}' --save
+gwg-seo reports run site.canonicals --params '{"crawlId":"REPLACE_WITH_LARGE_ID","problemsOnly":true}' --save
+gwg-seo reports run issues.list --project example
+```
+
+Check the project, origin and affected URLs. Replace `snapshot-example` with a returned ID. Only run the sync after approving a local write. The empty source list skips fresh audit, index and traffic reads. Omit it for the normal checks. Leave notifications off. A mismatched snapshot is skipped as a unit. Each import covers only the saved rows. Follow `nextOffset` with the original filters for another batch.
+
+```sh
+gwg-seo reports run issues.sync --project example --params '{"sources":[],"snapshots":["snapshot-example"]}'
+```
+
+Keep the issue ID, channel, source, language and destination together. A French sitemap repair can leave the HTML broken. A canonical check follows the original source to its declared destination. Record shipment only after the approved fix reaches that site.
+
+After the UTC checkpoint day ends, start another crawl from the exact start URL. Wait for completion. From day 10, preview the seven-day check with its new ID. Add `ids` to limit the review to specific shipments. This example disables GA4. Configured Search Console and other shipped checks may still use the network.
+
+```sh
+gwg-seo reports run issues.outcomes --project example --params '{"verificationCrawlId":"REPLACE_WITH_LARGE_ID","record":false,"outcomeGoal":null}'
+```
+
+The weekly job looks for the newest matching completed crawl. Neither path starts a large crawl. Inspect the capture date before allowing a recorded run. A removed alternate, incomplete path or early capture leaves the issue pending. A later capture can cover several elapsed windows. It only shows the state at capture time. It cannot prove when the fix went live, which canonical Google chose or whether sales changed.
+
+Run `GWG_SEO_TELEMETRY=0 node scripts/benchmark/technical-loop.mjs` in a built checkout. The five fictional pages simulate two canonical loop members and two language returns. Day 59 catches the loop again and a missing French return. The Canadian French declaration disappeared, so its day 56 check waits. The day 92 capture supplies evidence for that retry and day 90 together. The resulting 16 checkpoints include repeated observations.
+
 ## 03 / Record decisions and deployment
 
 Substitute an ID returned by `issues.list`. Accepting work records an intention. Shipping records what actually happened. Neither action deploys code.

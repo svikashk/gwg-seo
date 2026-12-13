@@ -57,8 +57,17 @@ function mainTable(r: Report): {
   }
   if (
     r.id === 'issues.outcomes' &&
-    record(d.controlSummary) &&
-    rows(d.issues)
+    rows(d.issues) &&
+    (record(d.controlSummary) ||
+      d.issues.some(
+        (issue) =>
+          issue.baselineSnapshot ||
+          [issue.newCheckpoints, issue.checkpoints].some(
+            (list) =>
+              rows(list) &&
+              list.some((cp) => record(cp.deployment) && cp.deployment.crawlId),
+          ),
+      ))
   ) {
     const items: Row[] = []
     for (const issue of d.issues) {
@@ -76,6 +85,16 @@ function mainTable(r: Report): {
         items.push({
           id: issue.id,
           day: cp.day,
+          ...(issue.baselineSnapshot
+            ? {
+                deployment: record(cp.deployment) ? cp.deployment.status : null,
+                sourceUrl: issue.sourceUrl,
+                language: issue.language,
+                declarationChannel: issue.declarationChannel,
+                target: issue.target,
+                baselineSnapshot: issue.baselineSnapshot,
+              }
+            : {}),
           metric,
           changePct: search.changePct,
           controlChangePct: control.changePct,
@@ -86,6 +105,13 @@ function mainTable(r: Report): {
           checkpoint: current ? 'new' : 'stored',
           pending: Boolean(cp.retry),
           deployment: record(cp.deployment) ? cp.deployment.status : null,
+          deploymentDetail: record(cp.deployment) ? cp.deployment.detail : null,
+          verificationCrawlId: record(cp.deployment)
+            ? cp.deployment.crawlId
+            : null,
+          crawlCompletedAt: record(cp.deployment)
+            ? cp.deployment.crawlCompletedAt
+            : null,
           before: value(search.beforeTotals),
           after: value(search.afterTotals),
           verdict: search.verdict,
@@ -105,7 +131,12 @@ function mainTable(r: Report): {
       }
     }
     if (items.length)
-      return { key: 'Search checkpoints and comparison pages', items }
+      return {
+        key: d.issues.some((i) => i.baselineSnapshot)
+          ? 'Saved crawl checkpoints'
+          : 'Search checkpoints and comparison pages',
+        items,
+      }
   }
   if (
     r.id === 'ai.visibility-score' &&

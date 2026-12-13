@@ -99,6 +99,8 @@ export type LargePage = {
   canonicalCount?: number
   canonicalHttp?: number
   canonicalInvalid?: boolean
+  /** Omitted HTTP Link values or cut indexing directives prevent a clean recheck. */
+  directivesIncomplete?: boolean
   /** An empty array is observed. Missing fields mean the evidence is unavailable. */
   hreflang?: { language: string; url: string; source?: 'http' }[]
   hreflangIncomplete?: boolean
@@ -875,6 +877,9 @@ async function runCrawl(
             canonical,
             canonicalCount,
             canonicalInvalid,
+            directivesIncomplete:
+              http.omitted ||
+              page.truncated.some((t) => /robots|googlebot/i.test(t)),
             canonicalHttp: http.count,
             ...(status === 200
               ? {

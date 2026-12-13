@@ -140,6 +140,8 @@ gwg-seo schedule --project example            # prints a launchd plist or cronta
 gwg-seo schedule --project example --install  # opt-in: writes and loads them
 ```
 
+[Track a saved canonical path or language pair](docs/outcomes.md#track-one-saved-canonical-path-or-language-pair) from the original crawl through a dated follow-up. Missing evidence stays pending. The weekly check reads completed captures and never starts a large crawl.
+
 `issues.next` ranks by score = impact x confidence / effort, where impact is the
 affected pages' recent clicks and impressions, scaled by the kind of fix, your
 page values and severity, and a multiplier learned from your own past outcomes
@@ -342,8 +344,8 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `crm.organic-pipeline` | hubspot, salesforce, google-search-console | Compare CRM source and landing page cohorts from HubSpot, Salesforce or an offline export. Filter to organic search, define qualification and ICP, and review pipeline alongside optional Search Console ranking losses. |
 | `issues.list` | snapshots | List issues in a project ledger, optionally filtered by status, with their evidence, change and history. |
 | `issues.next` | snapshots | What to work on today for the most organic growth: the top issue and two alternates, each with evidence, affected URLs, the exact change, an expected click range, confidence, effort and a why that cites the data and past outcomes. Optionally prioritize comparable pages using a saved organic GA4 event or CRM cohort. |
-| `issues.outcomes` | snapshots, google-search-console, web | For shipped fixes at 7, 28, 56 and 90 days: confirms the fix is live by re-running the check that raised it, and compares equal Search Console windows before and after with a noise guard and a year-over-year adjustment. Optionally compare unchanged control pages and the selected organic GA4 event. |
-| `issues.sync` | web, snapshots | Run the web audit (plus the search action list and conversion page index checks when Search Console is configured) and keep a local issue ledger: new findings open, repeated ones update, only explicitly rechecked findings close, and fixed ones that come back are flagged as regressions. |
+| `issues.outcomes` | snapshots, google-search-console, web | Check shipped fixes after 7, 28, 56 and 90 days. Verify saved canonical paths and exact language pairs against a fresh completed crawl. Compare available Search Console windows with noise and year-over-year checks, optional controls and a selected organic GA4 event. |
+| `issues.sync` | web, snapshots | Maintain a local issue ledger with web, search and index checks. Import saved report batches with snapshots and sources set to an empty list. Imports open new issues only. Explicit rechecks can close or reopen them. |
 | `issues.update` | snapshots | Accept, dismiss (with a reason), reopen or mark an issue shipped (with date, note, optional commit URL and unchanged comparison pages). Dismissed issues stay dismissed across syncs. |
 | `project.baseline` | snapshots, google-search-console, web | Capture a dated baseline for a saved project: Search Console totals and conversion page clicks when a property is configured, otherwise the scored web audit. Later progress reports compare against it. |
 | `project.profile` | snapshots | View or set what a saved project is for: goals, ideal customers, what it sells, competitors, conversion and high-value pages with your own values, brand terms, known update dates and an optional alert webhook. Stored locally. |

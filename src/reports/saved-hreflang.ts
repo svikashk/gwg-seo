@@ -288,10 +288,18 @@ const advice: Record<string, string> = {
     'Compare the page and sitemap mappings for the same source and label.',
 }
 
+export const pairKey = (
+  url: string,
+  channel: Channel,
+  language: string,
+  target: string,
+) => JSON.stringify([url, channel, language, target])
 export async function savedHreflang(
   crawlId: string,
   input: Filters,
   ctx: RunContext,
+  // Internal exact selection. It never derives a verdict from missing rows.
+  only?: { urls: ReadonlySet<string>; pairs: ReadonlySet<string> },
 ) {
   const { files, meta, state } = await openLargeCrawl(storeOf(ctx), crawlId)
   if (input.url && webUrl(input.url) !== meta.start)
@@ -364,6 +372,7 @@ export async function savedHreflang(
           if (!r.hreflang?.length) continue
           sitemapUrlsAnnotated++
         }
+        if (only && !only.urls.has(r.url)) continue
         const { pairs, labels } = entries(r, channel)
         const own = labelsFor(r, r.url).filter(
           (l) => l !== 'x-default' && !hreflangProblem(l),
@@ -379,6 +388,11 @@ export async function savedHreflang(
             ? entries(peer, channel === 'page' ? 'sitemap' : 'page').pairs
             : undefined
         for (const [key, { language, target, sources }] of pairs) {
+          if (
+            only &&
+            !only.pairs.has(pairKey(r.url, channel, language, target))
+          )
+            continue
           declarations++
           const dest =
             channel === 'page' && target === r.url ? r : pageIndex.get(target)
@@ -456,6 +470,21 @@ export async function savedHreflang(
             matchingLabel:
               own.find((label) => check.labels.includes(label)) ?? null,
             sourceIncomplete: r.hreflangIncomplete,
+            ...(only
+              ? {
+                  peerMatches: other?.has(key) === true,
+                  selfPresent: self,
+                  defaultPresent: labels.has('x-default'),
+                  limited:
+                    dest?.directivesIncomplete !== false ||
+                    dest?.canonicalCount === undefined ||
+                    !!dest?.canonicalInvalid ||
+                    dest.canonicalCount > 1 ||
+                    !!reverse?.hreflangIncomplete,
+                  selfLabelsAll: own,
+                  returnLabelsAll: check.labels,
+                }
+              : {}),
             codes,
           })
           for (const code of codes) {

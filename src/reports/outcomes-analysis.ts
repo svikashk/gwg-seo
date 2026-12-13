@@ -104,6 +104,9 @@ export type Checkpoint = {
       | 'not-web-checkable'
       | 'not-checked'
     detail: string
+    crawlId?: string
+    crawlStartedAt?: string
+    crawlCompletedAt?: string
   }
   search?: {
     before: { startDate: string; endDate: string }
@@ -126,7 +129,21 @@ export type HistoryEntry = {
   to: IssueStatus
   reason?: string
 }
+export type StoredCrawlCheck = {
+  snapshot: string
+  crawlId: string
+  start: string
+  asOf: string
+  projectUrl: string
+}
 export type Issue = {
+  canonicalCheck?: StoredCrawlCheck
+  alternate?: StoredCrawlCheck & {
+    target: string
+    channel: 'page' | 'sitemap'
+    language: string
+    selfLabels: string[]
+  }
   id: string
   project: string
   source: string
@@ -499,7 +516,10 @@ export function mergeLedger(
   const seen = new Set<string>()
   for (const o of observed) {
     seen.add(o.id)
-    const fam = familyOf(o.code)
+    const fam =
+      (o.alternate || o.canonicalCheck) && o.severity === 'error'
+        ? 'crawl-index'
+        : familyOf(o.code)
     const cur = byId.get(o.id)
     if (!cur) {
       const issue: Issue = {
@@ -847,7 +867,7 @@ export function rankIssues(
         )
       parts.push(`Evidence: ${i.evidence.observation.slice(0, 300)}`)
       parts.push(
-        `Severity ${i.severity}. Confidence ${confidence} (${i.deterministic ? 'deterministic check' : 'heuristic from search data'}${i.traffic ? `, ${impressions} impressions of data` : ''}). Effort ${fam.effort} (${fam.effortLabel}).`,
+        `Severity ${i.severity}. Confidence ${confidence} (${i.deterministic ? 'deterministic check' : (i.alternate || i.canonicalCheck) ? 'review of saved crawl evidence' : 'heuristic from search data'}${i.traffic ? `, ${impressions} impressions of data` : ''}). Effort ${fam.effort} (${fam.effortLabel}).`,
       )
       parts.push(
         cal
