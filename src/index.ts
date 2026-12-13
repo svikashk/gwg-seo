@@ -2,19 +2,28 @@ export type { CrawlOptions } from './crawl.js'
 export { auditPage, crawlSite, inspectRobots, inspectSitemap } from './crawl.js'
 export type {
   AiSearchRow,
+  AnalyticsDimension,
+  AnalyticsFilter,
   AnalyticsOptions,
+  AnalyticsRow,
+  AnalyticsSearchType,
   GoogleContext,
   SearchOptions,
   SearchRow,
+  SubmittedSitemap,
 } from './google.js'
 export {
   analytics,
+  BRANDED_CLASSIFICATION_START,
   dateRange,
   GENERATIVE_AI_START,
+  googleErrorStatus,
   googleSites,
   loginGoogle,
+  searchAnalytics,
   searchConsole,
   searchConsoleAi,
+  searchConsoleSitemaps,
   searchOpportunities,
 } from './google.js'
 export type { Page } from './html.js'
@@ -36,6 +45,7 @@ export { AI_CHANNEL, reconcileAiChannel } from './reports/search.js'
 export type { AiFeaturesInput } from './reports/search-ai-analysis.js'
 export { analyzeAiFeatures } from './reports/search-ai-analysis.js'
 export type {
+<<<<<<< HEAD
   AnswerCheck,
   FaqOptions,
   FaqRow,
@@ -52,5 +62,15 @@ export {
   type SeoAuditInput,
   scoreSeoAudit,
 } from './reports/site-audit.js'
+=======
+  BrandedSplitInput,
+  HourInput,
+} from './reports/search-gsc-analysis.js'
+export {
+  analyzeBrandedSplit,
+  analyzeHourly,
+  brandTermsRegex,
+} from './reports/search-gsc-analysis.js'
+>>>>>>> feat/0.5-gsc
 export type { Project } from './store.js'
 export { compareReports, LocalStore } from './store.js'

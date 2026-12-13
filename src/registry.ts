@@ -7,10 +7,15 @@ import { reports as deepOffsite } from './reports/deep-offsite.js'
 import { reports as deepRender } from './reports/deep-render.js'
 import { reports as deepSearch } from './reports/deep-search.js'
 import { reports as deepSite } from './reports/deep-site.js'
+import { reports as indexSitemaps } from './reports/index-sitemaps.js'
 import { reports as keywords } from './reports/keywords.js'
 import { reports as search } from './reports/search.js'
 import { reports as searchAi } from './reports/search-ai.js'
+<<<<<<< HEAD
 import { reports as searchFaq } from './reports/search-faq.js'
+=======
+import { reports as searchGsc } from './reports/search-gsc.js'
+>>>>>>> feat/0.5-gsc
 import type { ReportDefinition, RunContext } from './reports/shared.js'
 import { reports as siteAudit } from './reports/site-audit.js'
 import { reports as technical } from './reports/technical.js'
@@ -24,8 +29,13 @@ for (const definition of [
   ...technical,
   ...search,
   ...searchAi,
+<<<<<<< HEAD
   ...siteAudit,
   ...searchFaq,
+=======
+  ...searchGsc,
+  ...indexSitemaps,
+>>>>>>> feat/0.5-gsc
   ...ai,
   ...aeo,
   ...keywords,

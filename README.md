@@ -88,7 +88,10 @@ is not proof of a fix when the set of acquired pages changed.
 
 ## Implemented reports
 
+<<<<<<< HEAD
 94 reports in six groups. `Needs` lists what a report uses: `web` (public
+=======
+>>>>>>> feat/0.5-gsc
 98 reports in six groups. `Needs` lists what a report uses: `web` (public
 HTTP fetches, no key), `google-search-console` / `google-analytics` (your Google
 identity), `bing-webmaster`, `dataforseo`, `llm` and `pagespeed` (your own provider
@@ -130,15 +133,20 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `site.sitemap` | web | Parse a single XML sitemap or index with bounded entries. Does not fetch listed URLs. |
 | `site.crawl-watch` | web, snapshots | Crawl, compare with the latest saved crawl of the same start URL (status regressions, new noindex, canonical changes, new findings), and save the new crawl. |
 
-### Index (URL Inspection) (3)
+### Index (URL Inspection and sitemaps) (4)
 
 | ID | Needs | What it does |
 | --- | --- | --- |
 | `index.action-plan` | google-search-console | Inspect URLs and bucket them into concrete actions: blocked, noindex, fetch failures, canonical mismatch, crawled or discovered not indexed, unknown to Google. |
 | `index.inspect` | google-search-console | Google URL Inspection for up to 100 URLs (listed or from a sitemap): verdict, coverage state, canonicals, last crawl. |
 | `index.changes` | google-search-console, snapshots | Inspect URLs, save the results locally, and report verdict, coverage, and canonical changes since the previous run for the same property. |
+| `search.sitemaps` | google-search-console | Every sitemap submitted in Search Console: last submitted and downloaded, pending or index, warnings, errors, and submitted URL counts by type (the API no longer returns indexed counts). Flags errors, pending sitemaps and sitemaps Google has not downloaded in 30+ days. Optional `fetchSitemaps` counts the entries each sitemap lists today. |
 
+<<<<<<< HEAD
 ### Search Console, GA4 and Bing (30)
+=======
+### Search Console, GA4 and Bing (33)
+>>>>>>> feat/0.5-gsc
 
 | ID | Needs | What it does |
 | --- | --- | --- |
@@ -155,6 +163,10 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `search.ctr-gaps` | google-search-console | Builds this site’s CTR-by-position curve, then lists query and page pairs whose CTR is below a fraction of it. Optional audience filter separates human from AI-agent queries. |
 | `search.decay` | google-search-console | Pages losing clicks versus the previous equal window, and optionally versus the same window a year earlier. Optional audience filter separates human from AI-agent queries. |
 | `search.local-queries` | google-search-console | Queries with local modifiers (near me, open now, postcodes, "in <place>", and your own place list), grouped by modifier and place. |
+| `search.branded-split` | google-search-console | Branded vs non-branded clicks, impressions, CTR and position against the previous window, top non-branded queries and pages, and pages whose growth is non-branded. Uses Search Console's own branded classification (data from February 21, 2026), or your `brandTerms` when Google has none. |
+| `search.surfaces` | google-search-console | Clicks and impressions per surface (Web, Image, Video, News, Discover, Google News, and multimodal when Google accepts it) against the previous window, share of clicks, and top pages. Surfaces Google rejects are marked unavailable. |
+| `search.appearance` | google-search-console | Clicks, impressions and CTR by search appearance (rich result and feature types) against the previous window, top pages for the leading appearances, and appearance types that lost half or more of their impressions. |
+| `search.hourly` | google-search-console | Preliminary hourly data for about the last 10 days: hour-of-day profile, daily totals, and the latest 24 hours against the same hours a week earlier. |
 | `search.before-after` | google-search-console | Before and after a change date for a list of URLs or a page regex, using equal windows that exclude the change day. |
 | `search.opportunities` | google-search-console | Prioritize Search Console rows with average positions 4-20 and a minimum impression threshold. No traffic forecasts. |
 | `search.overview` | google-search-console | Clicks, impressions, CTR, and position for a window versus the previous equal window, with top queries, top pages, and the biggest movers. Optional audience filter separates human from AI-agent queries. |
