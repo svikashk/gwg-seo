@@ -616,7 +616,15 @@ export const reports = [
     schema: z.strictObject({
       site,
       searchType: z
-        .enum(['web', 'image', 'video', 'news', 'discover', 'googleNews'])
+        .enum([
+          'web',
+          'image',
+          'video',
+          'news',
+          'discover',
+          'googleNews',
+          'webMultimodal',
+        ])
         .optional(),
       days: z
         .number()
