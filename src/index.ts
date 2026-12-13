@@ -28,6 +28,12 @@ export { Network } from './network.js'
 export type { ReportId, RunContext } from './registry.js'
 export { describeReport, listReports, runReport } from './registry.js'
 export { renderReport } from './render.js'
+export type {
+  BingKeywordSummary,
+  BingKeywordWeek,
+  BingRelatedKeyword,
+} from './reports/bing-analysis.js'
+export { summarizeBingKeywords } from './reports/bing-analysis.js'
 export { classifyQuery } from './reports/deep-search-classify.js'
 export type { AiFeaturesInput } from './reports/search-ai-analysis.js'
 export { analyzeAiFeatures } from './reports/search-ai-analysis.js'
