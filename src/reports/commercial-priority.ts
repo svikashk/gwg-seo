@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
+import { rankingKey } from '../conversion-consent.js'
 import type { LocalStore, Project } from '../store.js'
 import { eventSchema, pathOnly } from './conversions.js'
 import {
@@ -55,6 +56,8 @@ const count = z.number().int().nonnegative()
 const channel = z.enum(['organic', 'other', 'assistant', 'unknown'])
 const ga = period.extend({
   mode: z.literal('performance'),
+  rankingScope: z.string().optional(),
+  rankingKey: z.string().optional(),
   property,
   eventName: eventSchema,
   totals: z.object({ count }),
@@ -518,6 +521,18 @@ export async function prioritize(
     if (input.singleOrigin !== origin)
       return fail(
         'GA4 paths lack host names. Set singleOrigin to the project origin only if this property covers that origin alone.',
+      )
+    const selection = await store.projectState(project.name)
+    if (
+      d.rankingScope !== 'matched-project' ||
+      !d.rankingKey ||
+      d.rankingKey !== rankingKey(selection, d) ||
+      selection.project.conversionEvent !== d.eventName ||
+      selection.project.analyticsProperty !== d.property ||
+      new URL(selection.project.url).origin !== origin
+    )
+      return fail(
+        'This snapshot cannot confirm the current project, selection and dates. Keep it for history. With permission, save a fresh full analytics.conversions report using --project and the current event.',
       )
     const gap = eventGap(d)
     if (gap) return fail(gap)

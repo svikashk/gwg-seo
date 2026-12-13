@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import {
   checkpointStatus,
+  rankingKey,
   readApproval,
   sameSelection,
 } from '../conversion-consent.js'
@@ -558,14 +559,27 @@ async function run(input: Input, ctx: RunContext) {
         'No positive event observations. The existing project choice was preserved.',
       )
   }
-  const after =
-    remembered && project
-      ? checkpointStatus(
-          await store.projectState(project.name),
-          await readApproval(store, project.name),
-        )
-      : undefined
   const summaryOnly = !!eventName && input.summaryOnly === true
+  const state =
+    project && (remembered || (eventName && !summaryOnly))
+      ? await store.projectState(project.name)
+      : undefined
+  const after =
+    remembered && state
+      ? checkpointStatus(state, await readApproval(store, state.project.name))
+      : undefined
+  const rankingScope = !eventName
+    ? 'discovery'
+    : summaryOnly
+      ? 'summary-only'
+      : !state || !selection
+        ? 'no-project'
+        : state.project.analyticsProperty !== property ||
+            state.project.conversionEvent !== eventName
+          ? 'different-selection'
+          : !remembered && selection.revision !== state.revision
+            ? 'selection-changed'
+            : 'matched-project'
   const out = report(
     'analytics.conversions',
     {
@@ -576,6 +590,10 @@ async function run(input: Input, ctx: RunContext) {
       remembered,
       ...(after ? { checkpointStatus: after } : {}),
       selectionSource,
+      rankingScope,
+      ...(state && rankingScope === 'matched-project'
+        ? { rankingKey: rankingKey(state, dates) }
+        : {}),
       ...dates,
       events,
       observed,

@@ -34,9 +34,24 @@ I ran the daily ranking against two fictional pages with simulated GA4 and CRM r
 
 Inspect `today.commercialEvidence` for the observed value, unit, source, dates, original rank, original score, multiplier and weighted score. Only matched positions can move. Each matched issue uses its page's value divided by the largest matched value, plus one, as its multiplier. Multiple issues on one page share the same evidence. Adding their values together would count the same observation more than once. The click scenario stays unchanged.
 
+## Why the same name can describe an earlier choice
+
+In a fictional store I saved a full project report for `Request_Demo`. The guide had one organic occurrence and pricing had ten. The original traffic ranking put the guide first. The matched report moved pricing ahead. I changed the choice to `purchase`, then back to `Request_Demo`. The earlier file still described the original period. The ranking kept the guide first until I supplied a fresh matching report.
+
+| What I checked | How I used it |
+| --- | --- |
+| `rankingScope` was `matched-project` | The project, property and selected event matched at capture. I checked the dates, complete rows, current selection and single origin before using it. |
+| `no-project`, an older report without a scope, or a file from another project | I kept the earlier evidence for review. I asked permission for a fresh full read with the right project. |
+| `different-selection` or `selection-changed` | I confirmed the exact case-sensitive event before trying again. Switching back still required a fresh breakdown. |
+| `summary-only` or `discovery` | These views lack the landing rows needed for a ranking. I asked before reading and storing the full breakdown. |
+
+The stored `rankingKey` ties the local project name, origin, weekly selection revision, numeric property, exact event and reporting dates together. It catches accidental reuse. It cannot authenticate edited data or establish whether a trigger still works. HTML and Markdown include the full evidence. Review those files for private landing paths before sharing. A display label change alone keeps a matching report eligible.
+
+With authorization, use `gwg-seo reports run analytics.conversions --project example --save` and pass the new local snapshot ID to `issues.next`. The guided alternative is `gwg-seo project today example`. Confirm the property covers one origin, review the proposed dates and decline the read if those paths could belong to other sites. If the business definition changed midway through the period, wait for a comparable window. A fresh read cannot repair a broken trigger.
+
 ## Prompt to copy
 
-> Use @getwickedgrowth/seo locally to show the original issues.next ranking. Ask which business outcome matters today. Confirm the exact event and single origin, or the CRM cohort, qualification rule, attribution and currency. Ask before a provider read or local save. Check completeness, explain excluded issues and compare the first action before and after weighting. Give me one change and one verification step. Leave deployment and external notifications off.
+> Use @getwickedgrowth/seo locally to show the original issues.next ranking. Ask which business outcome matters today. Check rankingScope before applying GA4 evidence. If the choice changed, keep the original order and ask before making a fresh read. Confirm the exact event and single origin, or the CRM cohort, qualification rule, attribution and currency. Ask before a provider read or local save. Check completeness, explain excluded issues and compare the first action before and after weighting. Give me one change and one verification step. Leave deployment and external notifications off.
 
 ## First use and stale evidence
 

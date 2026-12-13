@@ -793,6 +793,7 @@ function mainTable(r: Report): {
       property: d.property,
       eventName: d.eventName,
       selectionSource: d.selectionSource,
+      rankingScope: d.rankingScope,
       startDate: d.startDate,
       endDate: d.endDate,
       mode: d.mode,
@@ -1339,6 +1340,18 @@ function highlights(value: Report) {
       items.push(`Organic checks this run · ${text(d.checkpointMode)}`)
   }
   if (value.id === 'analytics.conversions') {
+    if (d.rankingScope === 'matched-project')
+      items.push(
+        'The current project and event matched at capture. Daily ranking checks the saved scope and coverage again.',
+      )
+    else if (
+      ['no-project', 'different-selection', 'selection-changed'].includes(
+        String(d.rankingScope),
+      )
+    )
+      items.push(
+        'For daily ranking, confirm the saved project event and request a new full report with --project if authorized.',
+      )
     items.push(
       `GA4 property ${text(d.property)} · ${text(d.startDate)} to ${text(d.endDate)} · ${d.mode === 'discovery' ? 'Event discovery, no selection' : text(d.eventName) + ' (' + text(d.selectionSource) + ')'} · ${text(d.countScope)}`,
     )

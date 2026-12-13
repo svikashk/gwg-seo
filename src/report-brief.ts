@@ -597,7 +597,7 @@ export function briefReport(report: Report) {
     report.id === 'search.agent-queries'
       ? ['wordingOnly', 'agentImpressionShare', 'thresholds', 'offset']
       : report.id === 'analytics.conversions'
-        ? ['property', 'selectionSource']
+        ? ['property', 'selectionSource', 'rankingScope']
         : []
   for (const key of [...bingFields, ...queryFields, ...fields]) {
     if (

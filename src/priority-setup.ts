@@ -36,7 +36,9 @@ export async function today(
   const baseline = await runReport('issues.next', { project }, ctx)
   if (!ask || !(baseline.data as { actionable: number }).actionable)
     return baseline
-  const p = await ctx.store.project(project)
+  const original = await ctx.store.projectState(project)
+  const p = original.project
+  let revision = original.revision
   const origin = new URL(p.url).origin
   let event =
     property.safeParse(p.analyticsProperty).success &&
@@ -110,6 +112,7 @@ export async function today(
           ? keep(setup.nextStep)
           : baseline
       event = setup.currentEvent
+      revision = (await ctx.store.projectState(project)).revision
     } catch {
       return keep(
         'Event setup did not finish. Check the property, exact event name, label and access. Retry project conversions.',
@@ -123,8 +126,10 @@ export async function today(
     if (!/^y(es)?$/i.test(answer.trim())) return baseline
     let snapshot: string
     try {
-      const latest = await ctx.store.project(project)
+      const { project: latest, revision: latestRevision } =
+        await ctx.store.projectState(project)
       if (
+        latestRevision !== revision ||
         latest.conversionEvent !== event ||
         latest.analyticsProperty !== p.analyticsProperty ||
         new URL(latest.url).origin !== origin
@@ -134,7 +139,13 @@ export async function today(
         )
       const result = await runReport(
         'analytics.conversions',
-        { property: p.analyticsProperty, eventName: event, startDate, endDate },
+        {
+          project,
+          property: p.analyticsProperty,
+          eventName: event,
+          startDate,
+          endDate,
+        },
         ctx,
       )
       const data = result.data as {
@@ -149,8 +160,10 @@ export async function today(
         return keep(
           'GA4 did not confirm a complete event breakdown. Check the reported row count, limits, grouping, sampling and thresholds.',
         )
-      const checked = await ctx.store.project(project)
+      const { project: checked, revision: checkedRevision } =
+        await ctx.store.projectState(project)
       if (
+        checkedRevision !== revision ||
         checked.conversionEvent !== event ||
         checked.analyticsProperty !== p.analyticsProperty ||
         new URL(checked.url).origin !== origin

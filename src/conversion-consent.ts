@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { OutcomeGoal } from './reports/conversion-checkpoints.js'
 import type { LocalStore, Project } from './store.js'
 
@@ -92,4 +93,26 @@ export function weeklyColumns(data: Row) {
     weeklyObserved: goal.observed,
     weeklyLimited: goal.limited,
   }
+}
+
+// A scope check for accidental reuse, not an authenticity signature. Include
+// the selection revision even when two event strings are identical.
+export function rankingKey(
+  { project, revision }: Selection,
+  dates: { startDate: string; endDate: string },
+) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        'ga4-priority-v1',
+        project.name,
+        new URL(project.url).origin,
+        revision ?? null,
+        project.analyticsProperty,
+        project.conversionEvent,
+        dates.startDate,
+        dates.endDate,
+      ]),
+    )
+    .digest('hex')
 }

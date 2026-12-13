@@ -374,3 +374,222 @@ test('today withholds the snapshot if the project changes during the GA4 read', 
   assert.match(result.data.summary, /changed during/)
   assert.deepEqual(await store.ids('snapshot-'), [])
 })
+
+test('reselecting a GA4 name keeps yesterday’s evidence historical until a new matching project read', async (t) => {
+  const { store, ga, next } = await fixture(t)
+  const report = await ga()
+  assert.equal(report.data.rankingScope, 'matched-project')
+  assert.match(report.data.rankingKey, /^[a-f0-9]{64}$/)
+  assert.equal((await next(report)).today.id, 'pricing')
+  await store.putProject({ ...settings, conversionLabel: 'Booked demo' })
+  assert.equal((await next(report)).today.id, 'pricing')
+  for (const patch of [
+    { conversionEvent: 'purchase' },
+    { conversionEvent: undefined },
+    { analyticsProperty: '222' },
+    { url: 'https://sibling.example' },
+  ]) {
+    const before = await ga()
+    await store.putProject({ ...settings, ...patch })
+    await store.putProject(settings)
+    const rejected = await next(before)
+    assert.equal(rejected.today.id, 'guide')
+    assert.equal(rejected.commercial.applied, false)
+    assert.match(
+      rejected.commercial.reason,
+      /save a fresh full analytics.conversions/,
+    )
+    assert.equal(rejected.commercial.uniqueObserved, null)
+    assert.equal((await next(await ga())).today.id, 'pricing')
+  }
+})
+test('event snapshots reject another project, a rewritten period and reports without project evidence', async (t) => {
+  const { ctx, store, ga, next } = await fixture(t)
+  const original = await ga()
+  await store.putProject({ ...settings, name: 'sibling' })
+  const google = {
+    accessToken: 'fixture',
+    fetch: async () => Response.json({ rowCount: 2, rows: events() }),
+  }
+  const read = (params) =>
+    runReport(
+      'analytics.conversions',
+      { ...dates, ...params },
+      { ...ctx, google },
+    )
+  const foreign = await read({ project: 'sibling' })
+  const standalone = await read({
+    property: settings.analyticsProperty,
+    eventName: settings.conversionEvent,
+  })
+  assert.equal(standalone.data.rankingScope, 'no-project')
+  assert.equal(standalone.data.rankingKey, undefined)
+  assert.equal(
+    (await read({ project, summaryOnly: true })).data.rankingScope,
+    'summary-only',
+  )
+  assert.equal(
+    (await read({ project, eventName: 'other' })).data.rankingScope,
+    'different-selection',
+  )
+  const shifted = {
+    ...original,
+    data: { ...original.data, startDate: '2026-11-12', endDate: '2026-12-09' },
+  }
+  const legacy = structuredClone(original)
+  delete legacy.data.rankingKey
+  delete legacy.data.rankingScope
+  for (const report of [foreign, standalone, shifted, legacy]) {
+    const decision = await next(report)
+    assert.equal(decision.today.id, 'guide')
+    assert.match(
+      decision.commercial.reason,
+      /cannot confirm the current project/,
+    )
+    assert.equal(decision.commercial.applied, false)
+  }
+  assert.equal((await next(original)).today.id, 'pricing')
+})
+test('today detects a temporary switch and restore during consent and during a provider response', async (t) => {
+  const { store, ctx, next } = await fixture(t)
+  let calls = 0
+  const switchBack = async () => {
+    await store.putProject({ ...settings, conversionEvent: 'trial' })
+    await store.putProject(settings)
+  }
+  const opts = {
+    ...ctx,
+    google: {
+      accessToken: 'fixture',
+      fetch: async () => {
+        calls++
+        await switchBack()
+        return Response.json({ rowCount: 2, rows: events() })
+      },
+    },
+  }
+  for (const duringPrompt of [true, false]) {
+    const result = await today(project, opts, async (q) => {
+      if (q.startsWith('What')) return '2'
+      if (duringPrompt) await switchBack()
+      return 'yes'
+    })
+    assert.equal(result.data.today.id, 'guide')
+    assert.match(result.data.summary, /changed/)
+    assert.equal(calls, duringPrompt ? 0 : 1)
+    assert.deepEqual(await store.ids('snapshot-'), [])
+  }
+  const direct = await runReport(
+    'analytics.conversions',
+    { project, ...dates },
+    opts,
+  )
+  assert.equal(direct.data.rankingScope, 'selection-changed')
+  assert.equal(direct.data.rankingKey, undefined)
+  assert.equal((await next(direct)).commercial.applied, false)
+})
+test('a saved event choice creates a usable project breakdown but never upgrades an earlier preview', async (t) => {
+  const { store, ctx, next } = await fixture(t)
+  const opts = {
+    ...ctx,
+    google: {
+      accessToken: 'fixture',
+      fetch: async () => Response.json({ rowCount: 2, rows: events() }),
+    },
+  }
+  const request = { project, eventName: 'new_demo', ...dates }
+  const preview = await runReport('analytics.conversions', request, opts)
+  assert.equal(preview.data.rankingScope, 'different-selection')
+  const saved = await runReport(
+    'analytics.conversions',
+    { ...request, remember: true },
+    opts,
+  )
+  assert.equal(saved.data.rankingScope, 'matched-project')
+  assert.equal((await store.project(project)).conversionEvent, 'new_demo')
+  assert.equal((await next(saved)).today.id, 'pricing')
+  assert.equal((await next(preview)).today.id, 'guide')
+  const { briefReport, renderReport } = await import('../dist/index.js')
+  assert.match(JSON.stringify(briefReport(saved)), /rankingScope/)
+  for (const format of ['csv', 'html', 'markdown']) {
+    const output = renderReport(saved, format)
+    // Markdown and HTML deliberately embed the complete JSON evidence.
+    assert.equal(output.includes(saved.data.rankingKey), format !== 'csv')
+    assert.ok(
+      !JSON.stringify(briefReport(saved)).includes(saved.data.rankingKey),
+    )
+    assert.match(output, /matched-project|project and event matched/)
+  }
+})
+
+test('CLI and local MCP withhold the stale GA4 bonus and give the same recovery without another provider read', async (t) => {
+  const { store, ctx, ga } = await fixture(t)
+  const snapshot = await store.save(await ga())
+  await store.putProject({ ...settings, conversionEvent: undefined })
+  await store.putProject(settings)
+  const params = {
+    project,
+    commercial: { singleOrigin: origin, metric: 'organic-events', snapshot },
+  }
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
+  const { InMemoryTransport } = await import(
+    '@modelcontextprotocol/sdk/inMemory.js'
+  )
+  const { createMcpServer } = await import('../dist/mcp.js')
+  const client = new Client({ name: 'priority-history', version: '1' })
+  let reads = 0
+  const server = createMcpServer({
+    ...ctx,
+    google: {
+      accessToken: 'fixture',
+      fetch: async () => {
+        reads++
+        throw Error('unexpected request')
+      },
+    },
+  })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await Promise.all([server.connect(a), client.connect(b)])
+  t.after(() => client.close())
+  const response = await client.callTool({
+    name: 'seo_run',
+    arguments: { id: 'issues.next', params },
+  })
+  assert.ok(!response.isError)
+  const local = JSON.parse(response.content[0].text)
+  const { execFileSync } = await import('node:child_process')
+  const { fileURLToPath } = await import('node:url')
+  const cli = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL('../dist/cli.js', import.meta.url)),
+        'reports',
+        'run',
+        'issues.next',
+        '--params',
+        JSON.stringify(params),
+      ],
+      {
+        encoding: 'utf8',
+        env: {
+          HOME: store.root,
+          GWG_SEO_HOME: store.root,
+          GWG_SEO_TELEMETRY: '0',
+        },
+      },
+    ),
+  )
+  for (const result of [local, cli]) {
+    assert.equal(result.data.commercial.applied, false)
+    assert.match(
+      result.data.commercial.reason,
+      /fresh full analytics.conversions/,
+    )
+    assert.equal(result.data.today.commercialEvidence, undefined)
+    assert.doesNotMatch(JSON.stringify(result), /rankingKey|conversionRevision/)
+  }
+  assert.equal(local.data.commercial.reason, cli.data.commercial.reason)
+  assert.equal(reads, 0)
+  assert.deepEqual(await store.ids('snapshot-'), [snapshot])
+})

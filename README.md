@@ -436,6 +436,8 @@ For answer analysis, see the [AI fact review guide](docs/ai-fact-evidence.md) fo
 
 ## Google data
 
+For a GA4 adjustment to today's priorities, [check the saved report scope](docs/priority-scope.md#why-the-same-name-can-describe-an-earlier-choice). After an event switch, use a fresh project breakdown.
+
 When the event or property changes, [check the saved approval](docs/organic-checkpoints.md#when-the-weekly-choice-changes). Earlier organic comparisons stay in the issue history. Restoring a previous event requires renewed approval.
 
 With a confirmed event, run `gwg-seo project checkpoints example` to opt into [organic event comparisons](docs/organic-checkpoints.md) for affected landing pages. Deployment verification and Search Console outcomes stay independent. The [read-only verification guide](docs/google-verification.md) separates live results from fixtures.

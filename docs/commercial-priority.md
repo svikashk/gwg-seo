@@ -74,6 +74,8 @@ Reproduce with `node --test test/exposure-priority.test.mjs test/crm-exposure.te
 
 ## Reuse an aggregate from CLI, Node or local MCP
 
+For GA4, [check the choice at capture](priority-scope.md#why-the-same-name-can-describe-an-earlier-choice). An unbound, older or superseded breakdown remains readable. A fresh full report from the current project is required for the organic event adjustment.
+
 The optional `commercial` object on `issues.next` reads a single local snapshot. The report itself never contacts a provider. Replace the sample ID, project and origin. An authorized GA4 preview can be saved with `gwg-seo reports run analytics.conversions --project example --save` after event selection.
 
 ```sh

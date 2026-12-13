@@ -129,6 +129,10 @@ Dates use [inclusive GA4 date ranges](https://developers.google.com/analytics/de
 
 If discovery returns an empty list, type the confirmed event name or cancel. The picker requests that event directly and keeps the previous choice if it cannot verify a positive count. A preview shows `wouldPauseCheckpoints`. After saving, inspect `checkpointStatus` in the setup result or a successful `remember` response. [Review the separate approval for organic checks](organic-checkpoints.md#when-the-weekly-choice-changes) before expecting the next follow-up to read GA4.
 
+## Use the event in a daily priority decision
+
+Inspect [rankingScope](priority-scope.md#why-the-same-name-can-describe-an-earlier-choice) in the full report, CSV or brief. Only a complete breakdown tied to the current project can inform the organic event adjustment. A matching name alone cannot establish this. Confirm with the owner before storing a breakdown that contains landing paths and sources.
+
 ## Use the saved choice in a weekly review
 
 ```sh
