@@ -25,7 +25,13 @@ before(async () => {
     res.writeHead(404, { 'Content-Type': 'text/plain' })
     res.end('not found')
   })
-  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
   base = `http://127.0.0.1:${server.address().port}`
 })
 after(() => server.close())

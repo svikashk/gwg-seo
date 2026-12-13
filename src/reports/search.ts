@@ -22,6 +22,7 @@ import {
   triggerGuidance,
 } from './conversions.js'
 import { withAudienceInput } from './deep-search-audience.js'
+import { readList } from './keywords-saved.js'
 import { classifyIntent, toPrompt } from './query-prompts.js'
 import {
   compareRollout,
@@ -654,6 +655,20 @@ async function readRows(
   return { rows, gaps, notes: read.notes }
 }
 
+// Count usable source records separately from the report's display limit.
+// A complete provider response can still omit anonymized or long-tail queries.
+function querySlice(
+  read: { rows: Row[]; gaps: string[] },
+  eligible: number,
+  shown: number,
+) {
+  return {
+    observedRows: read.rows.length,
+    sampleOnly: read.rows.length === 0 || read.gaps.length > 0,
+    hidden: Math.max(0, eligible - shown),
+  }
+}
+
 async function optionalRows(
   ctx: RunContext,
   options: Parameters<typeof fetchRows>[1],
@@ -1093,7 +1108,6 @@ async function computeTopFixes(input: FixInput, ctx: RunContext, max: number) {
 /* ------------------------------- reports --------------------------- */
 
 const range = (a: number, b: number) => z.number().min(a).max(b)
-type KeywordList = { name: string; keywords: string[]; updatedAt?: string }
 const shapeRow = (r: Row) => ({
   query: r.query ?? '',
   clicks: r.clicks,
@@ -1221,7 +1235,7 @@ const definitions = [
             maxPosition: hi,
             minImpressions: input.minImpressions ?? 50,
           },
-          hidden: rows.length - kept.length,
+          ...querySlice(f, rows.length, kept.length),
           total: rows.length,
           rows: kept,
         },
@@ -1230,6 +1244,7 @@ const definitions = [
           [],
           [
             HEURISTIC,
+            'A qualifying row describes that query and page only. A partial read cannot establish the highest priority across all pages.',
             'The position range is inclusive before rounding. Use minPosition 10.5 to include fractional positions just below 11.',
             ...(rows.length > kept.length
               ? [
@@ -1245,7 +1260,7 @@ const definitions = [
               'striking-distance',
               r.page,
               `"${r.query}" averages position ${r.position} with ${r.impressions} impressions.`,
-              'Check whether the page fully covers the query intent and has internal links from related pages.',
+              'Check whether the page fully covers the query intent and has internal links from related pages. Compare other landing pages for this query before choosing a page.',
             ),
           ),
         !f.rows.length,
@@ -2751,6 +2766,7 @@ const definitions = [
         {
           site: input.site,
           window: windowMeta(w),
+          ...querySlice(f, matched.length, input.limit ?? 200),
           matched: matched.length,
           byModifier: summary((m) => m.modifiers),
           byPlace: summary((m) => (m.place ? [m.place.toLowerCase()] : [])),
@@ -2826,6 +2842,7 @@ const definitions = [
         {
           site: input.site,
           window: windowMeta(w),
+          ...querySlice(f, rows.length, input.limit ?? 200),
           bySignal,
           rows: rows.slice(0, input.limit ?? 200).map((r) => ({
             ...r,
@@ -2834,14 +2851,10 @@ const definitions = [
             ),
           })),
         },
-        evidence(
-          [f],
-          [],
-          [
-            'Signals overlap. Comparison, best and alternatives queries alone do not establish demand for community proof.',
-          ],
-        ),
-        rows
+        evidence([f], f.gaps.length && f.rows.length ? [sampleLimit] : [], [
+          'Signals overlap. Comparison, best and alternatives queries alone do not establish demand for community proof.',
+        ]),
+        (f.gaps.length ? [] : rows)
           .filter(
             (r) =>
               r.position > 10 &&
@@ -2902,12 +2915,17 @@ const definitions = [
         .sort((a, b) => b.count - a.count || cmp(a.intent, b.intent))
       return done(
         'search.prompt-drafts',
-        { site: input.site, window: windowMeta(w), byIntent },
+        {
+          site: input.site,
+          window: windowMeta(w),
+          ...querySlice(f, f.rows.length, prompts.length),
+          byIntent,
+        },
         evidence(
           [f],
           [],
           [
-            'Prompts are drafts from templates. People phrase assistant prompts differently; edit them before measuring visibility.',
+            'Prompts are drafts from templates. Edit them before measuring visibility. Intent counts cover the drafts shown. A partial read can miss higher-impression queries.',
           ],
         ),
         [],
@@ -3033,12 +3051,7 @@ const definitions = [
     }),
     run: async (input, ctx) => {
       const store = ctx.store ?? new LocalStore()
-      const saved = await store.read<KeywordList>(`keywords-${input.list}`)
-      if (!saved || !Array.isArray(saved.keywords))
-        throw new GwgError(
-          'KEYWORDS_MISSING',
-          `No saved keyword list named ${input.list}. Save one with a keywords report first.`,
-        )
+      const saved = await readList(store, input.list, 'KEYWORDS_MISSING')
       const unique = [
         ...new Set(
           saved.keywords

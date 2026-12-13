@@ -417,10 +417,10 @@ const BASE: Entry[] = [
   ),
   row(
     'community-query-weak',
-    'A forum/review/comparison style query has weak position or CTR.',
-    'These queries often surface communities and comparisons instead of your page.',
-    'Search the query and note which formats rank.',
-    'Users may prefer third-party opinions regardless of your page.',
+    'A community or review query averaged a reported position above 10 across the returned page pairs.',
+    'A query can split impressions across pages with different positions. The page with most impressions may need different evidence from the others.',
+    'Check the page breakdown and search the exact phrase. Verify which formats rank before changing a page.',
+    'Comparison wording alone does not trigger this finding. A capped or incomplete query sample withholds it.',
   ),
   row(
     'weak-template',

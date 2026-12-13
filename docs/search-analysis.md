@@ -293,6 +293,21 @@ the total CTR and position are unknown. The 10% impact threshold uses the
 underlying click counts. Losing 299 clicks out of 3,000 rounds to 10.0% on
 display but falls short of 300 clicks, so it produces no finding.
 
+## How much of the query list did I see?
+
+I compared a fictional review query with one and two returned landing pages. The guide had 120 impressions at position 14. The tours page added 900 at position 2. Together they averaged (120 × 14 + 900 × 2) / 1,020, or 3.41. The guide was the only page in the capped read. The tours page led by impressions in the larger read. I withheld the weak community finding in the first case because the other pages could reverse it. The full example fell below the threshold of a reported position greater than ten.
+
+Check `coverage.status`, `sampleOnly`, `observedRows` and `hidden` in JSON, the agent brief and CSV. On an empty read the result is unavailable. With observed input and no qualifying rows the result can be complete. A complete response still reflects the queries the property disclosed. The first 5,000 rows are requested by default. Use up to 10,000 with `maxRows`. That input cap differs from `limit`, the number of entries to display.
+
+| Report | What can still be used in a sample? | What does hidden count? |
+| --- | --- | --- |
+| `search.forum-queries` | Review wording and the leading observed URL. Withhold automatic weak community findings until the read has no gaps. | Matching query groups beyond the displayed list. |
+| `search.striking-distance` | An exact query and page pair can still meet the thresholds. Verify other landing pages before choosing a target. | Eligible pairs beyond the displayed list. |
+| `search.local-queries` | Review supplied and inferred place labels separately. The words give no visitor location. | Matching queries beyond the displayed list. |
+| `search.prompt-drafts` | Edit a wording template. Intent counts use the displayed drafts only. | Observed query rows that received no draft due to the display limit. |
+
+To replay the two-page example offline, run `node --test test/query-scope.test.mjs` in a built checkout. For keyword lists, consult the [local recovery guide](local-recovery.md) before using an incomplete inventory. Rank tracking and share of voice check the saved terms before reading Google.
+
 ## Copy this prompt into an agent
 
 ```text

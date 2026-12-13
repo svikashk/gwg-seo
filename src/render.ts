@@ -61,6 +61,37 @@ function mainTable(r: Report): {
 } {
   const d = fields(r)
   if (
+    [
+      'search.local-queries',
+      'search.forum-queries',
+      'search.striking-distance',
+      'search.prompt-drafts',
+    ].includes(r.id) &&
+    typeof d.sampleOnly === 'boolean'
+  ) {
+    const key = r.id === 'search.prompt-drafts' ? 'byIntent' : 'rows'
+    const context = {
+      coverage: r.coverage.status,
+      sampleOnly: d.sampleOnly,
+      observedRows: d.observedRows,
+      hidden: d.hidden,
+    }
+    const items = d[key]
+    if (rows(items))
+      return { key, items: items.map((item) => ({ ...item, ...context })) }
+    return { key: 'summary', items: [{ site: d.site, ...context, shown: 0 }] }
+  }
+  if (
+    r.id === 'keywords.lists' &&
+    d.action === 'list' &&
+    typeof d.unreadable === 'number'
+  ) {
+    const context = { coverage: r.coverage.status, unreadable: d.unreadable }
+    return rows(d.lists)
+      ? { key: 'lists', items: d.lists.map((row) => ({ ...row, ...context })) }
+      : { key: 'summary', items: [{ ...context, shown: 0 }] }
+  }
+  if (
     r.id === 'search.ai-features' &&
     record(d.pageExport) &&
     Array.isArray(d.pageEvidence)

@@ -18,7 +18,13 @@ before(async () => {
     if (req.url === '/gone') res.writeHead(404).end()
     else res.writeHead(200).end()
   })
-  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
   base = `http://127.0.0.1:${server.address().port}`
 })
 after(async () => {

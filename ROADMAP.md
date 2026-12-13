@@ -4,6 +4,8 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 
 ## 01 / Protect decisions from weak evidence
 
+- [x] Reproduce and remove a false weak community signal on a truncated query. Distinguish source coverage and display limits across four query reports. Guard saved keyword reads and mutations, including downstream rank tracking and share of voice. See [local recovery](docs/local-recovery.md).
+
 - [x] Reconcile daily and weekly traffic scope and withhold historical action estimates. Compare first choices at base, half and standard commercial bonus using seven [offline scenarios](docs/commercial-priority.md#does-the-first-choice-depend-on-the-bonus). Independent validation of real commercial outcomes remains open.
 
 - [x] Require one supported product before attributing a log entry to a vendor across combined logs, edge exports, the browser and sitemap coverage. Test ambiguous labels inside a fixture vendor range.

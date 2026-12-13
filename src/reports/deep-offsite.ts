@@ -35,6 +35,7 @@ import {
   nameKey,
   ownsHost,
 } from './entity-mentions.js'
+import { readList } from './keywords-saved.js'
 import { cmp, fetchRows } from './search-lib.js'
 import {
   addDays,
@@ -1099,18 +1100,7 @@ const shareOfVoice = define({
     for (const g of input.groups) {
       let keywords = g.keywords ?? []
       if (g.list) {
-        const saved = await store.read<{ keywords?: string[] }>(
-          `keywords-${g.list}`,
-        )
-        if (
-          !saved ||
-          !Array.isArray(saved.keywords) ||
-          saved.keywords.some((k) => typeof k !== 'string')
-        )
-          throw new GwgError(
-            'KEYWORDS_MISSING',
-            `No saved keyword list named ${g.list}.`,
-          )
+        const saved = await readList(store, g.list, 'KEYWORDS_MISSING')
         keywords = [...keywords, ...saved.keywords]
       }
       groups.push({

@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { parse } from 'csv-parse/sync'
+import {
+  briefReport,
+  LocalStore,
+  renderReport,
+  runReport,
+} from '../dist/index.js'
+
+const site = 'https://cycle.example/'
+const dates = { startDate: '2026-11-08', endDate: '2026-11-12' }
+const term = 'bike tours reviews near me'
+const sample = [
+  [term, 'guide', 3, 120, 14],
+  [term, 'tours', 2, 900, 2],
+  ['bike hire forum near me', 'hire', 1, 80, 13],
+]
+const run = (id, rows, extra = {}) =>
+  runReport(
+    'search.' + id,
+    { site, ...dates, ...extra },
+    {
+      now: new Date('2026-12-13T12:00:00Z'),
+      env: {},
+      google: {
+        accessToken: 'fixture',
+        fetch: async (_, init) => {
+          const { startRow, rowLimit, dimensions } = JSON.parse(init.body)
+          const data = rows.slice(startRow, startRow + rowLimit)
+          return Response.json({
+            rows: data.map(([query, slug, clicks, impressions, position]) => ({
+              keys: dimensions.map((dim) =>
+                dim === 'page' ? site + slug : query,
+              ),
+              clicks,
+              impressions,
+              position,
+              ctr: clicks / impressions,
+            })),
+          })
+        },
+      },
+    },
+  )
+const table = (r) =>
+  parse(renderReport(r, 'csv'), { columns: true, skip_empty_lines: true })
+
+test('forum rankings withhold weak evidence when the missing page reverses the decision', async () => {
+  const pair = sample.slice(0, 2)
+  const partial = await run('forum-queries', pair, { maxRows: 1 })
+  const complete = await run('forum-queries', pair)
+  assert.equal(partial.data.rows[0].position, 14)
+  assert.equal(partial.data.rows[0].topPage, site + 'guide')
+  assert.equal(partial.coverage.status, 'partial')
+  assert.match(partial.coverage.reasons.join(' '), /withheld/)
+  assert.equal(complete.data.rows[0].position, 3.41)
+  assert.equal(complete.data.rows[0].topPage, site + 'tours')
+  assert.equal(complete.coverage.status, 'complete')
+  assert.deepEqual(partial.findings, [])
+  assert.deepEqual(complete.findings, [])
+  const limited = await run('forum-queries', sample, { limit: 1 })
+  assert.deepEqual(
+    limited.findings.map((f) => f.url),
+    [site + 'hire'],
+  )
+  assert.deepEqual(
+    [limited.data.observedRows, limited.data.hidden, limited.data.sampleOnly],
+    [3, 1, false],
+  )
+  assert.equal(limited.data.rows.length, 1)
+  const duplicate = await run('forum-queries', [...sample, sample[1]])
+  assert.equal(duplicate.data.observedRows, 2)
+  assert.equal(duplicate.data.sampleOnly, true)
+  assert.match(duplicate.coverage.reasons.join(' '), /repeated/)
+  assert.deepEqual(duplicate.findings, [])
+})
+test('four query reports retain sample scope in CSV, brief, Markdown and HTML without conflating display limits', async () => {
+  for (const name of [
+    'forum-queries',
+    'striking-distance',
+    'local-queries',
+    'prompt-drafts',
+  ]) {
+    const input = [sample[0], sample[2]]
+    const partial = await run(name, input, { maxRows: 1 })
+    const display = await run(name, input, { limit: 1 })
+    const empty = await run(name, [])
+    for (const [result, status, count, hidden] of [
+      [partial, 'partial', 1, 0],
+      [display, 'complete', 2, 1],
+      [empty, 'unavailable', 0, 0],
+    ]) {
+      const short = status !== 'complete'
+      assert.equal(result.coverage.status, status, name)
+      const fields = { observedRows: count, hidden, sampleOnly: short }
+      const evidence = briefReport(result).evidence
+      const csv = table(result)
+      assert.equal(csv.length, 1)
+      assert.equal(csv[0].coverage, status)
+      for (const [key, v] of Object.entries(fields)) {
+        assert.equal(result.data[key], v, key)
+        assert.equal(csv[0][key], String(v), name + ' ' + key)
+        assert.equal(
+          evidence.find((x) => x.ref === '/data/' + key)?.value,
+          v,
+          key,
+        )
+      }
+      for (const format of ['markdown', 'html'])
+        assert.match(renderReport(result, format), /sampleOnly/)
+    }
+    if (name === 'striking-distance') {
+      assert.equal(partial.findings.length, 1)
+      assert.equal(partial.findings[0].url, site + 'guide')
+      assert.equal(partial.data.rows[0].position, 14)
+    } else assert.deepEqual(partial.findings, [])
+    if (name === 'prompt-drafts')
+      assert.equal(partial.data.byIntent[0].prompts[0].origin, 'query-template')
+  }
+})
+test('a damaged keyword list cannot leak data or reach Google through rank tracking or share of voice', async (t) => {
+  const store = new LocalStore(
+    await mkdtemp(join(tmpdir(), 'gwg-recovery-queries-')),
+  )
+  const root = store.root
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const secret = 'private-term@example.org'
+  const damaged = { name: 'wrong', keywords: [secret] }
+  await store.write('keywords-local', damaged)
+  let calls = 0
+  const ctx = {
+    store,
+    env: {},
+    google: {
+      accessToken: 'fixture',
+      fetch: async () => {
+        calls++
+        throw Error('Unexpected request')
+      },
+    },
+  }
+  for (const [id, extra] of [
+    ['search.rank-tracking', { list: 'local', ...dates }],
+    [
+      'reporting.share-of-voice',
+      { groups: [{ name: 'bikes', list: 'local' }] },
+    ],
+  ]) {
+    await assert.rejects(
+      runReport(id, { site, ...extra }, ctx),
+      (e) => e.code === 'LIST_INVALID' && !e.message.includes(secret),
+    )
+  }
+  assert.equal(calls, 0)
+  assert.deepEqual(await store.read('keywords-local'), damaged)
+  for (const valid of [false, true]) {
+    if (valid)
+      await runReport(
+        'keywords.lists',
+        { action: 'add', list: 'verified', keywords: ['bike'] },
+        ctx,
+      )
+    const report = await runReport('keywords.lists', { action: 'list' }, ctx)
+    const csv = table(report)
+    assert.equal(csv[0].coverage, valid ? 'partial' : 'unavailable')
+    assert.equal(csv[0].unreadable, '1')
+    assert.ok(!JSON.stringify(report).includes(secret))
+    assert.equal(report.data.lists.length, Number(valid))
+  }
+})

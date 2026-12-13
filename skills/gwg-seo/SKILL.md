@@ -237,6 +237,8 @@ is not proof of a fix if acquisition coverage changed. Use `--format html` with
 ## Check a reported change
 
 Use the same domain, search surface and sample before explaining any movement.
+For search.forum-queries, search.local-queries, search.striking-distance and search.prompt-drafts distinguish sampleOnly and observedRows from hidden display rows. Keep page pairs separate from query totals. Suppress weak community conclusions from an incomplete sample. Keep templates separate from observed answers.
+Check keywords.lists with action list and inspect unreadable before relying on the inventory. Never recreate or overwrite a damaged list from partial records. Ask before a recovery write.
 For reporting.share-of-voice, use domain for local history. Supplying site adds
 a Search Console read. Check comparableToPrevious, trackedKeywords, aiAnswers
 and citationSamples. Show the two components separately. Missing scores,

@@ -221,6 +221,8 @@ I also tested the HubSpot reader on an authorized small cohort. The contact sear
 - [Find a report and request a compact agent response](docs/mcp-evidence.md)
 - [Interpret daily inspections and weekly summaries](docs/scheduled-evidence.md)
 - [How to check search coverage and missing comparisons](docs/search-coverage.md)
+- [Inspect a partial query sample](docs/search-analysis.md#how-much-of-the-query-list-did-i-see)
+- [Recover a saved keyword list](docs/local-recovery.md)
 - [When commercial evidence changes today's ranking](docs/priority-scope.md)
 - [Citations, missing samples and GA4 referrals](docs/citation-ledger.md)
 - [Disclosed searches, missing attempts and repeated phrases](docs/query-traces.md)
