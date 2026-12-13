@@ -265,6 +265,32 @@ try {
     [cli, 'skill', 'install', '--to', join(temp, 'agent-skills')],
     consumer,
   )
+  // Traverse the installed skill, including links between guides, outside
+  // the source checkout. Only read package-local Markdown filenames.
+  const skillDir = join(temp, 'agent-skills', 'gwg-seo')
+  const skillText = await readFile(join(skillDir, 'SKILL.md'), 'utf8')
+  const guides = new Set(
+    Array.from(
+      skillText.matchAll(/\bdocs\/([a-z0-9-]+\.md)\b/g),
+      (match) => match[1],
+    ),
+  )
+  assert.ok(
+    guides.has('project-safety.md') && guides.has('competitive-research.md'),
+  )
+  for (const guide of guides) {
+    const content = await readFile(join(skillDir, 'docs', guide), 'utf8')
+    assert.equal(
+      content,
+      await readFile(join(dirname(cli), '../docs', guide), 'utf8'),
+    )
+    for (const [, href] of content.matchAll(/\]\(([^)]+)\)/g)) {
+      if (/^(?:https?:\/\/|#)/.test(href)) continue
+      const [name] = href.split('#')
+      assert.match(name, /^[a-z0-9-]+\.md$/)
+      guides.add(name)
+    }
+  }
   await run(
     process.execPath,
     [
@@ -327,10 +353,7 @@ try {
     )
     assert.equal(status.data.mode, 'local')
     assert.equal(status.data.setup.project, 'missing')
-    assert.match(
-      await readFile(join(temp, 'agent-skills', 'gwg-seo', 'SKILL.md'), 'utf8'),
-      /gwg-seo:\/\/help\/implementation/,
-    )
+    assert.match(skillText, /gwg-seo:\/\/help\/implementation/)
     const reply = await client.callTool({
       name: 'seo_reports',
       arguments: { view: 'brief', query: 'GA4 analytics.conversions' },

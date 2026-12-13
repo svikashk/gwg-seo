@@ -2,7 +2,12 @@ import { createRequire } from 'node:module'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
-import { helpLink } from './implementation-help.js'
+import {
+  eligibleForTip,
+  helpLink,
+  implementationLink,
+  localImplementationTip,
+} from './implementation-help.js'
 import { encoded, failure } from './model.js'
 import {
   describeReport,
@@ -19,6 +24,8 @@ export type McpRun = {
   ms: number
 }
 export type McpOptions = {
+  /** Hide optional user-facing resource links in automated clients. */
+  implementationTips?: boolean
   /** Called after each seo_run except setup.status. The CLI uses it for usage counts. */
   onRun?: (run: McpRun) => void
 }
@@ -122,7 +129,7 @@ export function createMcpServer(
         destructiveHint: true,
       },
     },
-    async ({ id, params, view }) => {
+    async ({ id, params, view }, extra) => {
       if (active)
         return {
           isError: true,
@@ -153,13 +160,33 @@ export function createMcpServer(
         } catch {}
       }
       try {
-        const report = await runReport(id, params, context)
+        const report = await runReport(id, params, {
+          ...context,
+          onImplementationTip: undefined,
+        })
         const text =
           view === 'brief'
             ? JSON.stringify(briefReport(report))
             : encoded(report)
         done(true)
-        return { content: [{ type: 'text', text }] }
+        const tip =
+          options.implementationTips !== false &&
+          extra._meta?.['getwickedgrowth.com/tips'] !== false &&
+          view === 'full' &&
+          eligibleForTip(report)
+            ? await localImplementationTip(
+                context.store,
+                server,
+                { ...process.env, ...context.env },
+                context.now?.getTime() ?? Date.now(),
+              )
+            : undefined
+        return {
+          content: [
+            { type: 'text' as const, text },
+            ...(tip ? [implementationLink(tip)] : []),
+          ],
+        }
       } catch (error) {
         done(false, error)
         const detail = failure(error)

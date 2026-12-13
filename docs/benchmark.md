@@ -42,7 +42,7 @@ npm run build
 npm install --no-save --package-lock=false playwright@1.65.2
 npx --no-install playwright install chromium
 node scripts/benchmark/run.mjs --baseline /absolute/path/to/baseline/dist/index.js > local-results.json
-node scripts/benchmark/verify.mjs local-results.json --require-observations --require-http --candidate-dist dist --baseline-dist /absolute/path/to/baseline/dist
+node scripts/benchmark/verify.mjs local-results.json --require-observations --require-http --require-integrity --candidate-dist dist --baseline-dist /absolute/path/to/baseline/dist
 ```
 
 To check against local builds, the verifier reads compiled JavaScript without running it. Omit `--baseline-dist` for a candidate-only run. The checks cover file paths and contents. They exclude installed dependencies, the browser driver and machine state. If a digest differs, rebuild and rerun on the intended version.
@@ -92,13 +92,37 @@ instead of `offers.price /reviews/1`, the total still reads ten. The first
 page in the fixture has a mismatch and the second has matching prices. The
 verifier recomputes the two sets and rejects the claimed perfect score.
 
-Use `--require-observations --require-http` for a new run. The default also reads earlier
+Use `--require-observations --require-http --require-integrity` for a new run. The default also reads earlier
 unversioned summaries, marks their limits and checks the available evidence.
 It cannot reconstruct all individual paths, rule responses or CLI trials from
 those summaries. A successful check establishes consistency with the fixture.
 It cannot authenticate the origin of an arbitrary file, establish real-world
 accuracy or judge the quality of a recommendation. Keep original outputs and
 review their provenance before making comparisons.
+
+### What additional evidence does version 4 require?
+
+I changed a copy of an earlier run to move all 4,000 verified Google hits
+into the unknown column. I also tried shifting a finding between reports,
+duplicating a scored path and replacing the verification advice with spaces.
+Each change passed the earlier check. The new runner records which report
+emitted each scored path, the codes of other findings and a separate replay
+of crawler verification for all six addresses. The verifier checks each
+report count and reconciles both verdicts and hit totals by family. The
+candidate must classify the positive controls as verified. Baseline mistakes
+remain visible. Each timed trial needs a nonblank step about indexing.
+
+For example, French and x-default target the same page on each of three
+sources. Six return annotations can yield three scored source URLs. Repeating
+the French observation twice would keep the same totals while losing the
+x-default check. The verifier rejects that substitution.
+
+Use `--require-integrity` on newly collected evidence. Versions 2 and 3
+remain readable without it, but lack per-report and per-address detail.
+With `--candidate-dist` or `--baseline-dist`, version 4 also checks the
+adjacent package name and version against the recorded build. Retain the
+original checkout for each side. A matching file digest cannot prove the
+data came from an independent operator.
 
 ## T1. Which defects did the audit find?
 
@@ -216,7 +240,7 @@ Use the local @getwickedgrowth/seo source checkout. Review scripts/benchmark
 and docs/benchmark.md. Run the fixture harness against my built candidate,
 with a separate trusted local GWG SEO baseline only if I provide one. Save
 the new JSON to a fresh file and run scripts/benchmark/verify.mjs against it
-with --require-observations --require-http. Explain any failed reconciliation before scoring.
+with --require-observations --require-http --require-integrity. Explain any failed reconciliation before scoring.
 Report missed cases and false positives by report code, the measured CLI
 times and any missing browser coverage. Separate policy from HTTP behavior.
 Do not call paid APIs, connect accounts, modify production or publish results.

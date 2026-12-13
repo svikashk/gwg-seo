@@ -14,10 +14,21 @@ An approved `customerFit` list and minimum stage are visible in the local projec
 and environment presence flags. They skip Google, site requests and usage
 reporting. Connected `setup.status` also skips usage reporting.
 
-The optional terminal tip stores only `ready` or `shown` in
-`implementation-tip.json` in the local data directory. Set `GWG_SEO_TIPS=0`
-to suppress the tip and these writes. The tip and MCP help resource display a
-plain link. Neither sends a request to that page or attaches user data.
+The interactive CLI and local MCP share `implementation-tip.json` in
+the local data directory. It holds a capped check count, the last reminder's
+UTC day and the next message index. Earlier `ready` and `shown` markers are
+read on upgrade. Set `GWG_SEO_TIPS=0` to suppress reminders and these writes.
+Node callers must opt in with a callback. Without a store the count lives
+only for that server or callback's lifetime.
+
+The hosted MCP server uses a hashed account key and the same three values
+in its regional cache with a 90-day expiry after an eligible check. Cache
+eviction, regional changes or concurrent instances can change the timing.
+Use `getwickedgrowth.com/tips: false` in request `_meta` to skip a check.
+Browser tools store those values or an opt-out flag locally. The hosted
+server and browser tools respect Do Not Track and Global Privacy Control.
+No reminder includes a site, query, report data, account or tracking code.
+The toolkit displays a plain link and does not request the destination.
 
 ## Anonymous usage counts
 

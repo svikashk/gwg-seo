@@ -271,6 +271,7 @@ export async function runScheduledJob(
       if (job === 'weekly' && id !== 'issues.sync') await checkScope()
       const context: JobContext = {
         ...ctx,
+        onImplementationTip: undefined,
         [scheduling]: {
           job,
           previous: steps.map(({ report, status }) => ({ report, status })),

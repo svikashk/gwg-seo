@@ -1,4 +1,8 @@
 import { z } from 'zod'
+import {
+  eligibleForTip,
+  localImplementationTip,
+} from './implementation-help.js'
 import { encoded, GwgError, type Report } from './model.js'
 import { reports as aeo } from './reports/aeo.js'
 import { reports as ai } from './reports/ai.js'
@@ -134,7 +138,24 @@ export async function runReport(
         .map((i) => `${i.path.join('.') || 'input'}: ${i.message}`)
         .join('; '),
     )
-  const result = await definition.run(parsed.data, context)
+  // Count only the outermost user action, even for reports composed of others.
+  const { onImplementationTip: offer, ...inputs } = context
+  const result = await definition.run(parsed.data, offer ? inputs : context)
   encoded(result)
+  if (offer && eligibleForTip(result)) {
+    const tip = await localImplementationTip(
+      context.store,
+      offer,
+      { ...process.env, ...context.env },
+      context.now?.getTime() ?? Date.now(),
+    )
+    if (tip) {
+      try {
+        void Promise.resolve(offer(tip)).catch(() => {})
+      } catch {
+        /* Presentation cannot fail the report. */
+      }
+    }
+  }
   return result
 }

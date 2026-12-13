@@ -691,7 +691,10 @@ the `command` and `args` values. Regenerate the entry if you move the installati
 `mcp serve` reserves stdout for JSON-RPC. Its three tools are `seo_reports`,
 `seo_describe`, and `seo_run`. Calls share the same engine and schemas as the CLI.
 The server runs one report at a time and rejects overlapping calls as busy. The
-packaged skill explains evidence interpretation and tool use. Its installer
+packaged skill explains evidence interpretation and tool use. The installer
+puts `SKILL.md` and its linked guides together in `gwg-seo/`. The agent can
+read `docs/project-safety.md` and `docs/competitive-research.md` relative
+to the installed skill, even outside the source checkout. Installation
 refuses to replace an existing `gwg-seo` skill directory.
 
 ## Implementation help
@@ -700,10 +703,33 @@ To automate a recurring check, start with one scheduled report, a reviewer
 and a rule for when to act. For hands-on help, [Get Wicked Growth](https://www.getwickedgrowth.com/work-with-me/)
 builds AI-native systems for marketing and sales teams. This is an optional paid service.
 
-The CLI shows a one-time tip after a second complete interactive check
-with `start`, `audit`, `crawl` or `project today` using default display options.
-Set `GWG_SEO_TIPS=0` to hide it. MCP clients can open
-`gwg-seo://help/implementation` separately. Reports and exports stay unchanged.
+A short invitation appears after two eligible completed checks. Each repeat
+needs eight more checks and seven UTC calendar days. Three messages rotate.
+
+- Interactive CLI, including npm and npx, writes to stderr with default display
+  settings for `start`, `audit`, `crawl`, `reports run` and `project today`.
+  Pipes, CI, brief views, saved output and exports stay quiet.
+- Local MCP shares the CLI counter when using the same data directory. A
+  full `seo_run` can append a user-facing `resource_link` after the JSON.
+  Some clients hide links. Open `gwg-seo://help/implementation` on demand.
+  Set `GWG_SEO_TIPS=0` for local clients or pass
+  `{ "getwickedgrowth.com/tips": false }` in MCP request `_meta` on either server.
+  Embedders can set `implementationTips: false` in the server options.
+- The hosted server counts eligible runs separately in its regional cache.
+  Browser tools use this browser's storage and offer **Don't show again**.
+- In Node.js the library stays silent by default. Pass the same callback
+  across interactive runs, or supply a LocalStore to persist the count.
+  Keep the callback outside automated jobs.
+
+```js
+import { runReport } from '@getwickedgrowth/seo'
+const context = {
+  onImplementationTip({ message, url }) {
+    console.error(message, url)
+  }
+}
+const report = await runReport('site.finding-guide', { code: 'audit-titles' }, context)
+```
 
 ## Anonymous usage counts
 

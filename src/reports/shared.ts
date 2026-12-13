@@ -33,6 +33,10 @@ export type Category =
   | 'reporting'
 
 export type RunContext = {
+  /** Opt in for human-facing Node apps. Called outside report data on eligible completions. */
+  onImplementationTip?: (
+    tip: import('../implementation-help.js').ImplementationTip,
+  ) => void
   network?: NetworkOptions
   google?: GoogleContext
   /** Local storage for snapshots and saved keyword lists. */

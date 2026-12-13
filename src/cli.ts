@@ -16,7 +16,10 @@ import { parseArgs } from 'node:util'
 import { configureCheckpoints } from './checkpoint-setup.js'
 import { configureConversions } from './conversion-setup.js'
 import { loginGoogle } from './google.js'
-import { offerImplementationHelp } from './implementation-help.js'
+import {
+  eligibleForTip,
+  offerImplementationHelp,
+} from './implementation-help.js'
 import { importSearchCsv } from './import.js'
 import { installSkill, mcpConfig, packageVersion } from './install.js'
 import { serveMcp } from './mcp.js'
@@ -86,7 +89,7 @@ Report options:
 Reports are JSON by default. Errors are JSON on stderr with a nonzero exit.
 --save stores a local snapshot. Output files are created without overwriting.
 Google calls need configured credentials. Website audits need none.
-GWG_SEO_TIPS=0 hides the one-time implementation tip in interactive terminals.
+GWG_SEO_TIPS=0 hides occasional implementation tips in interactive terminals.
 Report runs except setup.status send anonymous usage counts (report ID, version, OS, outcome),
 never URLs, keywords, or output. Disable: gwg-seo telemetry off,
 GWG_SEO_TELEMETRY=0, or DO_NOT_TRACK=1.
@@ -320,16 +323,14 @@ async function main() {
       (command === 'start' ||
         command === 'audit' ||
         command === 'crawl' ||
+        (command === 'reports' && action === 'run') ||
         (command === 'project' && action === 'today')) &&
       !flags.output &&
       !flags.save &&
       !flags.format &&
       !flags.view &&
-      !flags.params &&
       !flags['params-stdin'] &&
-      (value as Report).coverage.status === 'complete' &&
-      ((value as Report).id !== 'page.audit' ||
-        (value as Report<{ status: number }>).data.status === 200)
+      eligibleForTip(value as Report)
     )
       await offerImplementationHelp(store)
   }

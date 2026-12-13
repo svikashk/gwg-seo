@@ -120,6 +120,15 @@ async function audit(engine, origin) {
       ms: duration(t),
       status: result.coverage.status,
       findings: result.findings.length,
+      // Preserve which report emitted each observation, including findings
+      // outside the scored set. The two hreflang annotations share a path.
+      evidence: result.findings.map(({ code, url, observation }) => ({
+        code,
+        ...(codes.includes(code) ? { path: new URL(url).pathname } : {}),
+        ...(code === 'hreflang-no-return' && codes.includes(code)
+          ? { language: observation.match(/\((fr|x-default)\)/)?.[1] }
+          : {}),
+      })),
       failures: result.data.failures?.length ?? 0,
     })
     return result
@@ -381,7 +390,7 @@ async function spoofing(engine) {
   const file = join(engine.target, 'synthetic.log')
   const { populations, text } = logFixture()
   await writeFile(file, text)
-  const { setDnsResolver } = await import(
+  const { setDnsResolver, verifyCrawlers } = await import(
     pathToFileURL(join(engine.folder, 'reports/deep-render-verify.js'))
   )
   setDnsResolver(dns)
@@ -390,6 +399,23 @@ async function spoofing(engine) {
       'site.access-logs',
       { verify: true, file },
       { allowFiles: true },
+    )
+    // The report lists only spoofed addresses. Replay its verification
+    // function on all six claimed identities without giving it the labels.
+    const claims = new Map()
+    for (const [agent, ip] of populations) {
+      if (agent === 'Mozilla') continue
+      const family = agent === 'Googlebot' ? 'Google' : 'OpenAI GPTBot'
+      if (!claims.has(family)) claims.set(family, new Set())
+      claims.get(family).add(ip)
+    }
+    const { verdicts } = await verifyCrawlers(claims, { fetch: provider })
+    const identities = [...claims].flatMap(([family, ips]) =>
+      [...ips].map((ip) => ({
+        family,
+        ip,
+        verdict: verdicts.get(family)?.get(ip),
+      })),
     )
     const found = r.data.crawlers.flatMap((c) =>
       c.verification.spoofedIps.map((x) => ({ family: c.family, ...x })),
@@ -419,6 +445,7 @@ async function spoofing(engine) {
       ...metrics(tp, fp, 500 - tp),
       ms: duration(start),
       parsed: r.data.parsed,
+      identities,
       found,
       crawlers: r.data.crawlers.map((c) => ({
         family: c.family,
@@ -494,7 +521,8 @@ async function firstAudit(engine, origin) {
       (f) =>
         f.code === 'indexing-directive' &&
         f.url === origin + item(13) &&
-        f.verify.length > 20,
+        f.verify.trim().length > 20 &&
+        /index/i.test(f.verify),
     )
     assert(hit)
     assert.equal(r.data.status, 200)
@@ -540,7 +568,7 @@ async function main() {
       ),
     )
     const result = {
-      evidenceVersion: 3,
+      evidenceVersion: 4,
       capturedAt: new Date().toISOString(),
       fixtureTime,
       playwright: await readFile(

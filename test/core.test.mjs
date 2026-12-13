@@ -257,7 +257,22 @@ test('skill install is standalone and will not overwrite existing content', asyn
     await readFile(join(r.installed, 'SKILL.md'), 'utf8'),
     /name: gwg-seo/,
   )
+  for (const name of [
+    'project-safety.md',
+    'competitive-research.md',
+    'conversions.md',
+    'scheduled-evidence.md',
+  ]) {
+    const guide = join(r.installed, 'docs', name)
+    assert.equal(
+      await readFile(guide, 'utf8'),
+      await readFile(new URL(`../docs/${name}`, import.meta.url), 'utf8'),
+    )
+  }
+  const saved = join(r.installed, 'docs', 'project-safety.md')
+  await writeFile(saved, 'local edits')
   await assert.rejects(installSkill(parent), { code: 'SKILL_EXISTS' })
+  assert.equal(await readFile(saved, 'utf8'), 'local edits')
 })
 test('HTML export escapes untrusted text and prohibits external resources', () => {
   const r = report(

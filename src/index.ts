@@ -30,6 +30,11 @@ export {
 } from './google.js'
 export type { Page } from './html.js'
 export { inspectHtml } from './html.js'
+export {
+  advanceImplementationTip,
+  type ImplementationTip,
+  implementationLink,
+} from './implementation-help.js'
 export { importSearchCsv } from './import.js'
 export { installSkill, mcpConfig } from './install.js'
 export type {

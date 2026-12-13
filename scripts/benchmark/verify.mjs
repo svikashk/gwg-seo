@@ -52,20 +52,113 @@ function score(row, truth, observations, name) {
 function fromDifferences(truth, row) {
   return [...truth.filter((k) => !row.missing.includes(k)), ...row.extra]
 }
-const reports = [
-  'site.crawl',
-  'site.template-audit',
-  'site.canonicals',
-  'site.hreflang',
-  'site.internal-links',
-  'site.schema-validate',
-  'site.freshness',
-  'site.redirects',
-  'site.schema-match',
-  'site.bot-access',
-  'ai.llms-coverage',
-  'site.render-compare',
-]
+const reportCodes = {
+  'site.crawl': ['duplicate-title', 'indexing-directive'],
+  'site.template-audit': ['thin-page'],
+  'site.canonicals': ['canonical-loop'],
+  'site.hreflang': ['hreflang-no-return'],
+  'site.internal-links': ['orphan-page'],
+  'site.schema-validate': ['schema-invalid-json'],
+  'site.freshness': ['content-stale'],
+  'site.redirects': ['redirect-chain'],
+  'site.schema-match': ['schema-price-mismatch'],
+  'site.bot-access': ['ai-crawler-blocked'],
+  'ai.llms-coverage': ['llms-dead-link'],
+  'site.render-compare': ['js-only-links'],
+}
+const reports = Object.keys(reportCodes)
+
+// Verify the crosswalk independently of the runner. Preserve both language
+// annotations while counting one defect for each affected page.
+function reportEvidence(t, label) {
+  const extra = new Map()
+  for (const r of t.runs) {
+    const keys = reportCodes[r.reportId]
+    assert.equal(r.evidence.length, r.findings, 'T1 report evidence count')
+    const scored = new Set()
+    for (const item of r.evidence) {
+      const { code, path, language } = item
+      assert.match(code, /^[a-z][a-z0-9-]+$/)
+      if (!keys.includes(code)) {
+        assert.deepEqual(item, { code }, 'T1 unscored evidence')
+        extra.set(code, (extra.get(code) ?? 0) + 1)
+        continue
+      }
+      assert.match(path, /^\//)
+      const isLanguage = code === 'hreflang-no-return'
+      if (isLanguage)
+        assert(['fr', 'x-default'].includes(language), 'T1 language')
+      else assert.equal(language, undefined, 'Unexpected T1 language')
+      const key = JSON.stringify([code, path, language])
+      assert(!scored.has(key), 'T1 duplicate evidence')
+      scored.add(key)
+    }
+    if (label === 'candidate' && r.reportId === 'site.hreflang') {
+      for (const path of new Set(t.byCode['hreflang-no-return'].observed))
+        for (const language of ['fr', 'x-default'])
+          assert(
+            scored.has(JSON.stringify(['hreflang-no-return', path, language])),
+            'T1 missing return annotation',
+          )
+    }
+    for (const code of keys) {
+      const paths = r.evidence
+        .filter((item) => item.code === code)
+        .map((item) => item.path)
+      assert.deepEqual(
+        paths.sort(),
+        [...t.byCode[code].observed].sort(),
+        `T1 ${r.reportId} ${code}`,
+      )
+    }
+  }
+  assert.deepEqual(
+    Object.fromEntries(extra),
+    t.unscoredFindings,
+    'T1 unscored totals',
+  )
+}
+function identityEvidence(t, label) {
+  const claims = logFixture().populations.filter(([name]) => name !== 'Mozilla')
+  sameKeys(
+    t.identities.map((row) => row.ip),
+    claims.map((row) => row[1]),
+    'T5 IPs',
+  )
+  for (const crawler of t.crawlers) {
+    const total = { verified: 0, spoofed: 0, unverifiable: 0 }
+    for (const [agent, ip, hits, spoofed] of claims) {
+      const family = agent === 'Googlebot' ? 'Google' : 'OpenAI GPTBot'
+      if (family !== crawler.family) continue
+      const row = t.identities.find((item) => item.ip === ip)
+      assert.equal(row.family, family, 'T5 IP family')
+      assert(Object.hasOwn(total, row.verdict), 'T5 verdict')
+      total[row.verdict] += hits
+      const flag = t.found.find((item) => item.ip === ip)
+      assert.equal(
+        flag?.hits ?? 0,
+        row.verdict === 'spoofed' ? hits : 0,
+        'T5 address hits',
+      )
+      if (label === 'candidate')
+        assert.equal(
+          row.verdict,
+          spoofed ? 'spoofed' : 'verified',
+          'T5 fixture verdict',
+        )
+    }
+    assert.deepEqual(
+      crawler,
+      { family: crawler.family, ...total },
+      'T5 verdict totals',
+    )
+  }
+}
+
+export function verifyIntegrity(engine) {
+  reportEvidence(engine.T1, engine.label)
+  identityEvidence(engine.T5, engine.label)
+}
 function audit(t, full) {
   for (const k of ['expectedPages', 'crawled', 'sitemapSeeds'])
     assert.equal(t[k], inventory.length, `T1 ${k}`)
@@ -93,6 +186,17 @@ function audit(t, full) {
       Array.isArray(observations) &&
         observations.every((p) => typeof p === 'string' && p.startsWith('/')),
     )
+    if (full) {
+      const frequencies = new Map()
+      for (const path of observations) {
+        const n = (frequencies.get(path) ?? 0) + 1
+        assert(
+          n <= (code === 'hreflang-no-return' ? 2 : 1),
+          'T1 duplicate scored path',
+        )
+        frequencies.set(path, n)
+      }
+    }
     score(row, truth, observations, `T1 ${code}`)
     matched += observations.length
     fp += row.fp
@@ -365,7 +469,12 @@ function onboarding(t, full) {
       assert.equal(row.id, 'page.audit')
       assert.equal(row.code, 'indexing-directive')
       assert.equal(row.path, '/products/13')
-      assert(row.verify.length > 20 && typeof row.verify === 'string')
+      assert(
+        typeof row.verify === 'string' &&
+          row.verify.trim().length > 20 &&
+          /index/i.test(row.verify),
+        'T12 indexing verification step',
+      )
       count(row.bytes, 'T12 response bytes')
       assert(row.bytes > 0)
     }
@@ -376,10 +485,14 @@ export function verify(
   recorded,
   requireObservations = false,
   requireHttp = false,
+  requireIntegrity = false,
 ) {
-  const hasHttp = recorded.evidenceVersion === 3
+  const detailed = recorded.evidenceVersion === 4
+  if (requireIntegrity)
+    assert(detailed, 'Expected evidenceVersion 4 report and crawler details')
+  const hasHttp = recorded.evidenceVersion === 3 || detailed
   if (requireHttp)
-    assert(hasHttp, 'Expected evidenceVersion 3 HTTP observations')
+    assert(hasHttp, 'Expected evidenceVersion 3 or 4 HTTP observations')
   const full = recorded.evidenceVersion === 2 || hasHttp
   if (!full)
     for (const e of recorded.engines) {
@@ -391,7 +504,7 @@ export function verify(
       )
     }
   if (requireObservations || recorded.evidenceVersion !== undefined)
-    assert(full, 'Expected evidenceVersion 2 or 3 observations')
+    assert(full, 'Expected evidenceVersion 2, 3 or 4 observations')
   assert.equal(recorded.providerCostUsd, 0)
   assert.equal(recorded.fixtureTime, '2026-12-13T12:00:00Z')
   assert.deepEqual(
@@ -406,12 +519,21 @@ export function verify(
     logs(e.T5)
     schema(e.T11)
     onboarding(e.T12, full)
+    if (detailed) verifyIntegrity(e)
+    else
+      assert(
+        !('identities' in e.T5) &&
+          e.T1.runs.every((run) => !('evidence' in run)),
+        'Unexpected details before evidenceVersion 4',
+      )
   }
   const candidate = recorded.engines.at(-1)
   for (const id of ['T1', 'T5', 'T11']) {
     assert.equal(candidate[id].fp, 0, `${id}: unexpected positives`)
     assert.equal(candidate[id].fn, 0, `${id}: missed cases`)
   }
+  for (const c of candidate.T5.crawlers)
+    assert.equal(c.unverifiable, 0, 'T5 unverified candidate controls')
   assert.equal(candidate.T4.correct, 360)
   assert.equal(candidate.T4.llmsRight, 20)
   return full
@@ -425,6 +547,17 @@ export async function assertBuild(recorded, label, folder) {
     build.digest,
     `${label} digest mismatch. Rerun the comparison on the selected builds.`,
   )
+  if (recorded.evidenceVersion === 4) {
+    const pkg = JSON.parse(
+      await readFile(resolve(folder, '../package.json'), 'utf8'),
+    )
+    assert.equal(pkg.name, '@getwickedgrowth/seo', 'Wrong benchmark package')
+    assert.equal(
+      pkg.version,
+      build.version,
+      `${label} package version mismatch`,
+    )
+  }
 }
 
 if (import.meta.main) {
@@ -432,6 +565,7 @@ if (import.meta.main) {
     options: {
       'require-observations': { type: 'boolean' },
       'require-http': { type: 'boolean' },
+      'require-integrity': { type: 'boolean' },
       'candidate-dist': { type: 'string' },
       'baseline-dist': { type: 'string' },
     },
@@ -446,8 +580,13 @@ if (import.meta.main) {
     recorded,
     values['require-observations'],
     values['require-http'],
+    values['require-integrity'],
   )
-  if (recorded.evidenceVersion === 3) {
+  if (recorded.evidenceVersion === 4)
+    console.log(
+      'Reconciled per-report T1 evidence and individual T5 identity verdicts.',
+    )
+  if (recorded.evidenceVersion >= 3) {
     const t = recorded.engines.at(-1).T4
     console.log(
       `Verified ${t.httpVerdictsFromEngine} candidate fixture responses, including ${t.httpAllowedButDeniedFromEngine} HTTP denials on allowed paths.`,

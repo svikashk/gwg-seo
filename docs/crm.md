@@ -155,7 +155,7 @@ The guide also appeared under `migration-tools` because the fictional export exp
 
 ## 04 / Choose one CRM source
 
-For Salesforce, see the [read-only setup and field mapping guide](salesforce.md). Select `provider: "salesforce"` explicitly. For HubSpot use `provider: "hubspot"` or the existing default. Supply `offline` for a provider-free run. Use [GA4 event discovery](conversions.md) separately if your question concerns measured actions on the site.
+For HubSpot use `provider: "hubspot"` or the existing default. Supply `offline` for a provider-free run. Use [GA4 event discovery](conversions.md) separately if your question concerns measured actions on the site.
 
 ### Prepare an export or an authorized HubSpot read
 
