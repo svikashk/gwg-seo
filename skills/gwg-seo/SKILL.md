@@ -179,6 +179,12 @@ in local `seo_run`. Inspect omissions, redactions and coverage before relying
 on the first finding. A reference identifies its location in the full report.
 When a snapshot exists, read that first. Use `--format evidence-csv` for
 typed values and limits. Verify the destination and contents before sharing.
+For daily canonical reviews, read issues.list with canonicalReviews true,
+without status. Match IDs, crawl dates and intended destinations. Both
+verdicts passed. Never count a review as a lost page. A manual issues.sync
+with watchCanonicals true uses quota and advances the same local history.
+Get approval before running it or notifying any webhook.
+
 For scheduled steps, check source statuses and missing evidence before
 counting alerts. A changed audit sample makes a release gate inconclusive.
 

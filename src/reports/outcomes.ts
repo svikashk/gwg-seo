@@ -23,6 +23,12 @@ import { type AuditData, auditSampleKey } from '../sample.js'
 import { scheduledEvidence } from '../schedule.js'
 import { LocalStore, type Project } from '../store.js'
 import {
+  canonicalHistory,
+  canonicalScope,
+  type Inspection,
+  trackCanonicals,
+} from './canonical-watch.js'
+import {
   type CommercialInput,
   commercialInput,
   type PriorityRow,
@@ -906,6 +912,7 @@ async function syncReport(
   input: {
     project: string
     sources?: (typeof SOURCES)[number][]
+    watchCanonicals?: boolean
     snapshots?: string[]
     maxPages?: number
     notify?: boolean
@@ -932,6 +939,15 @@ async function syncReport(
           ...(convUrls.length ? ['index.inspect' as const] : []),
         ]
       : ['site.seo-audit']
+  const watch = daily || input.watchCanonicals
+  if (input.watchCanonicals && !sources.includes('index.inspect'))
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Use watchCanonicals with index.inspect and a configured Search Console property.',
+    )
+  let canonicalWatch:
+    | Awaited<ReturnType<typeof trackCanonicals>>['watch']
+    | undefined
   const existing = await loadIssues(store, input.project)
   const priorById = new Map(existing.map((i) => [i.id, i]))
   const scope: SyncScope = new Map()
@@ -1044,12 +1060,45 @@ async function syncReport(
     if (id === 'index.inspect') {
       const rows = (
         r.data as {
-          results: { url: string; verdict: string; lastCrawlTime?: string }[]
+          results: Inspection[]
         }
       ).results
+      let skipped = new Set<string>()
+      if (watch && site) {
+        try {
+          const result = await trackCanonicals(
+            store,
+            canonicalScope(input.project, project.url, site),
+            targets,
+            rows,
+            at,
+          )
+          canonicalWatch = result.watch
+          skipped = result.skipped
+          if (canonicalWatch.stale)
+            reasons.push(
+              'A crawl was invalid, older, in the future or conflicted at the same timestamp. The daily check left those pages unchanged.',
+            )
+          if (result.missingPrior)
+            reasons.push(
+              'An earlier Google canonical had no comparable selection this time. Its baseline was retained.',
+            )
+          notes.push(
+            'The canonical comparison uses dated passing verdicts. Missing selections cannot establish a change. Reviews are stored separately from issues. Use issues.list with canonicalReviews true for the saved evidence.',
+          )
+        } catch {
+          reasons.push(
+            'Could not read or save the local canonical history. Check storage access and restore the property history if damaged. Canonical changes are unknown. Index verdicts were checked separately.',
+          )
+        }
+      }
       const observedUrls = new Set(
         rows
-          .filter((x) => ['PASS', 'FAIL', 'NEUTRAL'].includes(x.verdict))
+          .filter(
+            (x) =>
+              !skipped.has(x.url) &&
+              ['PASS', 'FAIL', 'NEUTRAL'].includes(x.verdict),
+          )
           .map((x) => x.url),
       )
       obs = obs.filter((o) => {
@@ -1070,7 +1119,9 @@ async function syncReport(
         (issue) =>
           issue.urls.length > 0 &&
           issue.urls.every((u) => {
-            const row = rows.find((x) => x.url === u && x.verdict === 'PASS')
+            const row = rows.find(
+              (x) => !skipped.has(u) && x.url === u && x.verdict === 'PASS',
+            )
             if (!row) return false
             if (freshInspection(row.lastCrawlTime, issue, false, at))
               return true
@@ -1224,18 +1275,20 @@ async function syncReport(
         message: `New error: ${i.code}`,
       })),
   ]
+  const reviews = canonicalWatch?.reviews ?? []
+  const shouldNotify = alerts.length > 0 || reviews.length > 0
   const alertFile = await recordAlerts(store, input.project, alerts)
   let webhook: Awaited<ReturnType<typeof postWebhook>> | undefined
   if (
     input.notify &&
     profile.webhookUrl &&
-    alerts.length &&
+    shouldNotify &&
     !(await webhookAllowed(ctx, input.project, profile.webhookUrl))
   )
     reasons.push(
       'Notification settings changed during the run. No alert was sent.',
     )
-  else if (input.notify && profile.webhookUrl && alerts.length)
+  else if (input.notify && profile.webhookUrl && shouldNotify)
     webhook = await postWebhook(
       profile.webhookUrl,
       {
@@ -1247,6 +1300,14 @@ async function syncReport(
           false,
           'Review issues.sync source coverage and recheck each finding locally.',
         ),
+        ...(reviews.length
+          ? {
+              canonicalReviews: reviews.map(({ id }) => ({
+                id,
+                code: 'google-canonical-changed',
+              })),
+            }
+          : {}),
         alerts: alerts.map((a) => ({
           ...a,
           code: safeCode(a.code),
@@ -1271,9 +1332,11 @@ async function syncReport(
   const usableSources = ran.filter(
     (x) => x.status === 'complete' || x.status === 'partial',
   ).length
-  const summary = !usableSources
+  let summary = !usableSources
     ? 'No usable sources. The ledger was left unchanged. Review source coverage before retrying.'
     : `${reasons.length ? 'Partial coverage. ' : ''}Synced ${input.project}: ${observed.length} findings from ${usableSources} sources. ${changes.opened.length} new, ${changes.resolved.length} no longer reported, ${changes.verified.length} verified, ${changes.regressed.length} regressed, ${alerts.length} alerts. Open now: ${(counts.open ?? 0) + (counts.accepted ?? 0) + (counts.regressed ?? 0)}.`
+  if (canonicalWatch)
+    summary += ` Google canonical checks recorded ${canonicalWatch.baselines} baselines, ${canonicalWatch.compared} newer comparisons, ${canonicalWatch.unchangedCrawl} unchanged crawl times, ${canonicalWatch.missing} missing observations, ${canonicalWatch.stale} rejected observations and ${reviews.length} reviews.`
   const findings: Finding[] = alerts.map((a) =>
     finding(
       a.type === 'regressed' ? 'issue-regressed' : 'issue-new-error',
@@ -1283,6 +1346,15 @@ async function syncReport(
       'error',
     ),
   )
+  for (const c of reviews)
+    findings.push(
+      finding(
+        'google-canonical-changed',
+        c.url,
+        `Google's selected canonical changed between ${c.previousCrawl} and ${c.currentCrawl}. Both verdicts passed. Review ${c.id}.`,
+        'Use issues.list with canonicalReviews true. Inspect the URL and the selected page, then compare the declared canonical, redirects, internal links and sitemap with the intended destination.',
+      ),
+    )
   const result = report(
     'issues.sync',
     render(
@@ -1293,6 +1365,7 @@ async function syncReport(
         counts,
         changes,
         alerts,
+        ...(canonicalWatch ? { canonicalWatch } : {}),
         alertsFile: alertFile ?? null,
         webhook: webhook ?? null,
         summary,
@@ -1313,6 +1386,7 @@ async function syncReport(
 async function listReport(
   input: {
     project: string
+    canonicalReviews?: boolean
     status?: IssueStatus[]
     limit?: number
     format?: 'json' | 'markdown' | 'csv'
@@ -1320,7 +1394,66 @@ async function listReport(
   ctx: RunContext,
 ) {
   const store = storeOf(ctx)
-  await store.project(input.project)
+  const project = await store.project(input.project)
+  if (input.canonicalReviews) {
+    if (input.status)
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Canonical reviews are observations without issue status. Omit status for this view.',
+      )
+    if (!project.searchConsoleSite)
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Select the saved Search Console property for the canonical history.',
+      )
+    const history = await canonicalHistory(
+      store,
+      canonicalScope(input.project, project.url, project.searchConsoleSite),
+    )
+    const reviews = history.reviews.slice(0, input.limit ?? 200)
+    const tracked = history.pages.filter((p) => p.selected !== null).length
+    const summary = `${reviews.length} of ${history.reviews.length} retained canonical reviews for ${input.project}. ${tracked} saved selections. Each review requires two passing verdicts. ${history.expired} older reviews expired.`
+    const reasons = []
+    if (!tracked && !reviews.length)
+      reasons.push(
+        'No dated canonical history for this project and property. Run the daily job with exact pages first.',
+      )
+    if (reviews.length < history.reviews.length)
+      reasons.push('Increase limit to see all retained reviews.')
+    const result = report(
+      'issues.list',
+      render(
+        {
+          project: input.project,
+          total: history.reviews.length,
+          tracked,
+          expired: history.expired,
+          reviews,
+          summary,
+        },
+        input.format,
+        reviews,
+        [
+          'id',
+          'at',
+          'url',
+          'before',
+          'after',
+          'previousCrawl',
+          'currentCrawl',
+          'hiddenDifference',
+        ],
+        summary,
+      ),
+      reasons,
+      [],
+      [
+        'Up to 500 reviews are kept for this project and property. URL labels hide query values and sensitive paths. A hidden difference means the labels look alike. Inspect the original URL in Search Console before making changes.',
+      ],
+    )
+    if (!tracked && !reviews.length) result.coverage.status = 'unavailable'
+    return result
+  }
   const all = await loadIssues(store, input.project)
   const want = input.status ? new Set(input.status) : undefined
   const issues = all
@@ -2479,6 +2612,12 @@ export const reports = [
         .describe(
           'Default: the audit, plus the action list and index checks with Search Console',
         ),
+      watchCanonicals: z
+        .boolean()
+        .optional()
+        .describe(
+          'Compare Google canonical selections during index.inspect. Automatic in the scheduled daily job. No additional inspections.',
+        ),
       snapshots: z
         .array(z.string().regex(/^snapshot-[a-z0-9-]{1,70}$/))
         .max(10)
@@ -2509,6 +2648,12 @@ export const reports = [
       'List issues in a project ledger, optionally filtered by status, with their evidence, change and history.',
     schema: z.strictObject({
       project: projectName,
+      canonicalReviews: z
+        .boolean()
+        .optional()
+        .describe(
+          'List Google canonical changes with two passing verdicts instead of ledger issues. Omit status.',
+        ),
       status: z.array(z.enum(STATUSES)).min(1).max(7).optional(),
       limit: z.number().int().min(1).max(1000).optional(),
       format,

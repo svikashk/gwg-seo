@@ -263,6 +263,15 @@ export async function runScheduledJob(
       const d = r.data as {
         sources?: { id: string; status: string }[]
         webhook?: { delivered: boolean }
+        canonicalWatch?: {
+          baselines: number
+          compared: number
+          missing: number
+          stale: number
+          unchangedCrawl: number
+          interrupted: number
+          reviews: { id: string }[]
+        }
         alerts?: { id: string; type: string; code: string }[]
         activity?: { shipped: number; verified: number; regressed: number }
         issues?: { newCheckpoints?: { retry?: boolean }[] }[]
@@ -287,6 +296,14 @@ export async function runScheduledJob(
         if (sources)
           information.push(...sources.map((s) => `${s.id} ${s.status}.`))
         information.push(`${d.alerts?.length ?? 0} recorded issue alerts.`)
+        const watch = d.canonicalWatch
+        if (watch) {
+          const count = (n: number) =>
+            Number.isSafeInteger(n) && n >= 0 ? n : 'unknown'
+          information.push(
+            `Google canonical checks recorded ${count(watch.baselines)} baselines, ${count(watch.compared)} newer comparisons, ${count(watch.unchangedCrawl)} unchanged crawl times, ${count(watch.missing)} missing observations, ${count(watch.stale)} rejected observations, ${count(watch.interrupted)} non-passing verdicts and ${count(watch.reviews.length)} reviews.`,
+          )
+        }
       } else if (id === 'issues.outcomes' && d.issues) {
         const checkpoints = d.issues.flatMap((i) => i.newCheckpoints ?? [])
         information.push(
@@ -307,6 +324,11 @@ export async function runScheduledJob(
       if (d.webhook && !d.webhook.delivered)
         messages.push(`${id}: webhook delivery failed`)
       if (status !== 'unavailable') {
+        for (const item of d.canonicalWatch?.reviews ?? [])
+          if (typeof item.id === 'string' && /^[a-f0-9]{12}$/.test(item.id))
+            messages.push(
+              `Canonical review ${item.id} (google-canonical-changed). Use issues.list with canonicalReviews true.`,
+            )
         for (const a of d.alerts ?? [])
           if (
             /^[a-f0-9]{12}$/.test(a.id) &&

@@ -148,7 +148,10 @@ to compare this base ranking with one confirmed GA4 event or one organic
 CRM measure. Missing evidence leaves the affected positions unchanged. `issues.outcomes` reports a checkpoint only once
 its after-window is complete in Search Console. The scheduled weekly job runs
 `issues.sync`, `issues.outcomes` and `reporting.progress`; the daily job runs
-URL Inspection on conversion pages. Regressions and new error findings go to
+URL Inspection on exact conversion and high-value pages. A different Google
+canonical across two dated passing inspections creates a [separate review](docs/scheduled-evidence.md).
+Read it locally with `gwg-seo reports run issues.list --project example --params '{"canonicalReviews":true}'`.
+Regressions and new error findings go to
 `alerts-<project>.json` and `alerts-<project>.log` in the storage directory and
 to stderr. A profile `webhookUrl` (HTTPS) receives alerts and the weekly summary
 as JSON only when a run sets `notify` (scheduled delivery requires scheduledNotifications in the profile). `--format csv`

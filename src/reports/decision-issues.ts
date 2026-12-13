@@ -38,6 +38,13 @@ export const issues: IssueEntry[] = [
     'A broad referral category can legitimately include assistant traffic. Campaign tags alone cannot verify an assistant visit.',
   ),
   entry(
+    'google-canonical-changed',
+    'Google selected a different canonical on a later reported crawl. Both inspection verdicts passed.',
+    'Search signals may consolidate on a different page. This selection alone gives no evidence of a lost index verdict.',
+    'Use issues.list with canonicalReviews true to find the two crawl times and selected URLs. Compare both URLs in Search Console and check redirects, declared canonicals, sitemap and internal links.',
+    'An intended migration or consolidation can change the selection. Redacted paths and query differences can have identical display labels.',
+  ),
+  entry(
     'issue-regressed',
     'A previously cleared finding appeared again.',
     'A shared component change can undo several fixes at once.',

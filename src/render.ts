@@ -20,6 +20,21 @@ function mainTable(r: Report): {
   columns?: string[]
 } {
   const d = fields(r)
+  if (r.id === 'issues.list' && Array.isArray(d.reviews))
+    return {
+      key: 'reviews',
+      items: d.reviews,
+      columns: [
+        'id',
+        'at',
+        'url',
+        'before',
+        'after',
+        'previousCrawl',
+        'currentCrawl',
+        'hiddenDifference',
+      ],
+    }
   if (r.id === 'issues.next') {
     const picks = [
       d.today,

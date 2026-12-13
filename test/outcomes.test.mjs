@@ -1181,6 +1181,14 @@ test('scheduled daily monitoring and weekly runs carry a fix through days 7, 28,
       accessToken: 'fixture',
       fetch: async (url, init) => {
         const body = JSON.parse(init.body)
+        // The first report runs on November 1. The shared fixture's
+        // November 9 crawl belongs only to the later verification.
+        if (day === '2026-11-01' && url.includes('urlInspection')) {
+          const baseline = await (await googleFetch(url, init)).json()
+          baseline.inspectionResult.indexStatusResult.lastCrawlTime =
+            '2026-11-01T06:00:00Z'
+          return Response.json(baseline)
+        }
         if (stale && url.includes('urlInspection'))
           return Response.json({
             inspectionResult: {

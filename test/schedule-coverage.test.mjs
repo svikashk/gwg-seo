@@ -46,6 +46,7 @@ async function setup(t, { search = true } = {}) {
           return Response.json({
             inspectionResult: {
               indexStatusResult: {
+                googleCanonical: state.googleCanonical,
                 verdict: state.verdict,
                 lastCrawlTime: state.lastCrawlTime,
                 coverageState: 'private-provider-text',
@@ -162,7 +163,7 @@ test('quota failures stop inspection without erasing already observed issues or 
   const { daily, profile, ctx, state } = await setup(t)
   await profile({
     conversionPages: Array.from({ length: 100 }, (_, i) => ({
-      match: '/pricing/' + i,
+      match: `/pricing/${i}`,
     })),
     highValuePages: [{ match: '/extra' }],
   })
@@ -330,4 +331,96 @@ test('equal-sized audit samples with different URLs withhold a score delta, and 
   path = null
   await run('issues.sync', 8)
   assert.equal((await run('reporting.progress', 9)).data.baseline.now, null)
+})
+
+test('canonical webhook sends only review identifiers with prior consent. Local review data remains available without network reads', async (t) => {
+  const { profile, ctx, state, daily } = await setup(t)
+  const { webhookUrl, bodies } = await receiver(t)
+  await profile({ conversionPages: [{ match: '/pricing' }], webhookUrl })
+  state.googleCanonical = `${site}original`
+  await daily()
+  ctx.now = day(5)
+  state.lastCrawlTime = day(4).toISOString()
+  state.googleCanonical = `${site}first`
+  const muted = await daily()
+  assert.equal(muted.alerts.length, 1)
+  assert.equal(bodies.length, 0)
+  await profile({ scheduledNotifications: true })
+  ctx.now = day(7)
+  state.lastCrawlTime = day(6).toISOString()
+  state.googleCanonical = `${site}second?token=private`
+  const changed = await daily()
+  assert.equal(changed.alerts.length, 1)
+  assert.equal(bodies.length, 1)
+  assert.deepEqual(bodies[0].alerts, [])
+  const [review] = bodies[0].canonicalReviews
+  assert.deepEqual(Object.keys(review).sort(), ['code', 'id'])
+  assert.equal(review.code, 'google-canonical-changed')
+  assert.match(changed.alerts[0], new RegExp(review.id))
+  assert.doesNotMatch(
+    JSON.stringify(bodies),
+    /private|pricing|example|original|second/,
+  )
+  await daily()
+  assert.equal(bodies.length, 1)
+  const list = (extra = {}) =>
+    runReport(
+      'issues.list',
+      { project, canonicalReviews: true, ...extra },
+      { store: ctx.store, env: {} },
+    )
+  const history = await list({ format: 'csv', limit: 1 })
+  assert.equal(history.coverage.status, 'partial')
+  assert.equal(history.data.total, 2)
+  assert.equal(history.data.reviews[0].id, review.id)
+  assert.match(history.data.rendered, /before,after,previousCrawl/)
+  assert.doesNotMatch(JSON.stringify(history), /private|token=/)
+  assert.match((await list({ format: 'markdown' })).data.rendered, /original/)
+  await assert.rejects(list({ status: ['open'] }), /Omit status/)
+  assert.equal(state.seen.length, 4)
+})
+
+test('manual sync leaves daily baselines alone unless explicitly enabled and stale verdicts never undo newer incomplete selections', async (t) => {
+  const { profile, ctx, state, daily } = await setup(t)
+  await profile({ conversionPages: [{ match: '/pricing' }] })
+  state.googleCanonical = url
+  const sync = (extra = {}) =>
+    runReport(
+      'issues.sync',
+      { project, sources: ['index.inspect'], ...extra },
+      ctx,
+    )
+  assert.equal((await sync()).data.canonicalWatch, undefined)
+  assert.equal(
+    (await sync({ watchCanonicals: true })).data.canonicalWatch.baselines,
+    1,
+  )
+  ctx.now = day(7)
+  state.lastCrawlTime = day(6).toISOString()
+  state.googleCanonical = ''
+  assert.equal((await daily()).status, 'partial')
+  state.verdict = 'NEUTRAL'
+  state.lastCrawlTime = day(4).toISOString()
+  const stale = await sync({ watchCanonicals: true })
+  assert.equal(stale.data.canonicalWatch.stale, 1)
+  assert.deepEqual(stale.data.alerts, [])
+  assert.equal((await runReport('issues.list', { project }, ctx)).data.total, 0)
+  state.googleCanonical = `${site}new`
+  state.verdict = 'PASS'
+  state.lastCrawlTime = day(6).toISOString()
+  const later = await sync({ watchCanonicals: true })
+  assert.equal(later.findings[0].severity, 'review')
+  assert.equal(later.findings[0].code, 'google-canonical-changed')
+  assert.equal(
+    later.data.canonicalWatch.reviews[0].previousCrawl,
+    day(2).toISOString(),
+  )
+  assert.equal(
+    later.data.canonicalWatch.reviews[0].currentCrawl,
+    day(6).toISOString(),
+  )
+  await assert.rejects(
+    sync({ sources: ['site.seo-audit'], watchCanonicals: true }),
+    /index.inspect/,
+  )
 })

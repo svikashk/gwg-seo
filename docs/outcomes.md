@@ -129,6 +129,8 @@ gwg-seo schedule --project example
 
 This previews launchd files on macOS or crontab lines elsewhere. Review the executable, store root, local time and permissions. Installation requires a separate `--install` action. The daily job checks index status for exact conversion and high-value URLs when a Google property is available. The weekly job syncs the ledger, checks due outcomes and prepares a progress summary. If you miss a date, the next run checks outstanding windows. A later verification describes the site at recheck time.
 
+A Google-selected canonical can change between passing inspections. I kept those [daily reviews](scheduled-evidence.md) separate from the error ledger. Read them with issues.list and canonicalReviews set to true. A webhook can carry only canonical review IDs and codes alongside an empty issue alerts array.
+
 Manual webhooks require `notify: true` on `issues.sync` or `reporting.progress`. Scheduled notifications default to off. Enable them separately through `project.profile` with `scheduledNotifications: true` after reviewing the endpoint and data recipients. A changed endpoint resets that permission unless explicitly granted again. Set `webhookUrl` to null to remove the destination. The report hides the URL. The local profile still stores it, so restrict access to the storage directory and backups.
 
 Alerts can disclose page paths and issue codes. Weekly JSON also includes activity, baseline totals, priorities and scores. Query strings and fragments are removed from outbound page links. Use only an authorized HTTPS destination. The sender refuses redirects and retries a transient failure once. A failed notification leaves the local ledger intact.
