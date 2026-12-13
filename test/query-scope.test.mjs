@@ -172,3 +172,68 @@ test('a damaged keyword list cannot leak data or reach Google through rank track
     assert.equal(report.data.lists.length, Number(valid))
   }
 })
+
+test('CTR, split pages and clusters keep provider gaps distinct from display cuts across exports', async () => {
+  const pairs = Array.from({ length: 10 }, (_, i) => [
+    'cycle shop ' + Math.floor(i / 2),
+    'bike' + i,
+    i,
+    100,
+    5,
+  ])
+  const queries = Array.from({ length: 10 }, (_, i) => [
+    (i % 2 ? 'bikes' : 'tours') + ' town' + i,
+    'a',
+    1,
+    100,
+    3,
+  ])
+  for (const [name, rows, sampled, hidden] of [
+    ['quick-wins', pairs, 4, 4],
+    ['ctr-gaps', pairs, 2, 2],
+    ['cannibalization', pairs, 4, 4],
+    ['query-clusters', queries, 2, 1],
+  ]) {
+    for (const [values, options, status, count, omitted, shown] of [
+      [rows, { maxRows: 8 }, 'partial', 8, 0, sampled],
+      [rows, { limit: 1 }, 'complete', 10, hidden, 1],
+      [
+        rows,
+        name === 'query-clusters'
+          ? { minQueries: 15 }
+          : { minImpressions: 500 },
+        'complete',
+        10,
+        0,
+        0,
+      ],
+      [[], {}, 'unavailable', 0, 0, 0],
+    ]) {
+      const r = await run(name, values, options)
+      assert.equal(r.coverage.status, status, name)
+      if (status !== 'complete') assert.deepEqual(r.findings, [])
+      const csv = table(r)
+      assert.equal(csv.length, Math.max(1, shown), name)
+      if (!shown) assert.equal(csv[0].shown, '0')
+      const brief = briefReport(r)
+      for (const [key, v] of Object.entries({
+        observedRows: count,
+        hidden: omitted,
+        sampleOnly: status !== 'complete',
+      })) {
+        assert.equal(r.data[key], v, key)
+        assert.equal(
+          brief.evidence.find((x) => x.ref === '/data/' + key)?.value,
+          v,
+          name + ' ' + key,
+        )
+        for (const row of csv) {
+          assert.equal(row.coverage, status)
+          assert.equal(row[key], String(v))
+        }
+      }
+      for (const format of ['markdown', 'html'])
+        assert.match(renderReport(r, format), /sampleOnly/)
+    }
+  }
+})

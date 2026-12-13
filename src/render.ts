@@ -62,6 +62,10 @@ function mainTable(r: Report): {
   const d = fields(r)
   if (
     [
+      'search.quick-wins',
+      'search.ctr-gaps',
+      'search.cannibalization',
+      'search.query-clusters',
       'search.local-queries',
       'search.forum-queries',
       'search.striking-distance',

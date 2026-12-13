@@ -1171,7 +1171,7 @@ const definitions = [
         'search.quick-wins',
         {
           site: input.site,
-          sampleOnly: Boolean(f.gaps.length),
+          ...querySlice(f, q.total, q.rows.length),
           window: windowMeta(w),
           ctrCurve: curveTable(q.curve),
           total: q.total,
@@ -1394,7 +1394,7 @@ const definitions = [
         'search.ctr-gaps',
         {
           site: input.site,
-          sampleOnly: Boolean(f.gaps.length),
+          ...querySlice(f, g.total, g.rows.length),
           window: windowMeta(w),
           ctrCurve: curveTable(g.curve),
           total: g.total,
@@ -1453,7 +1453,7 @@ const definitions = [
         'search.cannibalization',
         {
           site: input.site,
-          sampleOnly: Boolean(f.gaps.length),
+          ...querySlice(f, c.total, c.rows.length),
           window: windowMeta(w),
           total: c.total,
           rows: c.rows,
@@ -1671,6 +1671,7 @@ const definitions = [
           site: input.site,
           window: windowMeta(w),
           clusters: rows.length,
+          ...querySlice(f, rows.length, input.limit ?? 100),
           rows: rows.slice(0, input.limit ?? 100),
         },
         evidence(

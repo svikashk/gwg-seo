@@ -301,10 +301,15 @@ Check `coverage.status`, `sampleOnly`, `observedRows` and `hidden` in JSON, the 
 
 | Report | What can still be used in a sample? | What does hidden count? |
 | --- | --- | --- |
+| `search.quick-wins` and `search.ctr-gaps` | Inspect the observed median. Missing pairs can shift it, so automatic findings wait for a complete read. | Qualifying pairs beyond the displayed list. |
+| `search.cannibalization` | Review the observed URLs. Missing pages change the denominator for impression shares. | Qualifying queries beyond the displayed list. |
+| `search.query-clusters` | Check shared terms. Another query can change which word is most frequent and move a query into another group. | Eligible groups beyond the displayed list. Each group previews up to ten queries. |
 | `search.forum-queries` | Review wording and the leading observed URL. Withhold automatic weak community findings until the read has no gaps. | Matching query groups beyond the displayed list. |
 | `search.striking-distance` | An exact query and page pair can still meet the thresholds. Verify other landing pages before choosing a target. | Eligible pairs beyond the displayed list. |
 | `search.local-queries` | Review supplied and inferred place labels separately. The words give no visitor location. | Matching queries beyond the displayed list. |
 | `search.prompt-drafts` | Edit a wording template. Intent counts use the displayed drafts only. | Observed query rows that received no draft due to the display limit. |
+
+I tried a fictional export with ten query and page pairs. I limited the provider read to eight pairs and found four quick wins. The four CSV rows each showed `sampleOnly=true`, `observedRows=8` and `hidden=0`. A second read returned all ten pairs, but I chose to display one result. That CSV showed `sampleOnly=false`, `observedRows=10` and `hidden=4`. I could expand the second list by changing `limit`. Only a larger provider read could address the missing inputs in the first. When no rows qualify, the CSV carries a summary row with `shown=0`.
 
 To replay the two-page example offline, run `node --test test/query-scope.test.mjs` in a built checkout. For keyword lists, consult the [local recovery guide](local-recovery.md) before using an incomplete inventory. Rank tracking and share of voice check the saved terms before reading Google.
 
