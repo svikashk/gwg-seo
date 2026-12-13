@@ -200,3 +200,239 @@ test('evaluates crawler rules for the requested path even when the root allows s
   assert.doesNotMatch(search.evidence, /Bingbot/)
   assert.ok(report.coverage.reasons.some((r) => r.includes('advisory')))
 })
+
+test('unseen checks never earn credit and a missing page cannot establish HTTPS', () => {
+  const empty = scoreSeoAudit({
+    start: 'https://example.test/',
+    pages: [],
+    robotsFound: false,
+    sitemap: { url: null, urls: 0 },
+    crawlers: [],
+  })
+  assert.equal(empty.score, null)
+  assert.deepEqual(
+    empty.checks.filter((c) => c.status === 'pass'),
+    [],
+  )
+  for (const area of empty.areas.filter((a) => a.id !== 'indexing'))
+    assert.equal(area.score, null, area.id)
+  assert.equal(empty.points.earned, 0)
+  assert.equal(empty.points.possible, 16)
+})
+
+test('the audit reports sample counts, exact exceptions and the score denominator', async () => {
+  const { data } = await runReport(
+    'site.seo-audit',
+    { url: `${base}/`, maxPages: 10 },
+    ctx(),
+  )
+  assert.deepEqual(data.sample, {
+    attempted: 4,
+    returned: 4,
+    usable: 3,
+    failures: 0,
+    truncated: 0,
+    limit: 10,
+  })
+  assert.deepEqual(data.failures, [])
+  const map = Object.fromEntries(data.checks.map((c) => [c.id, c.affectedUrls]))
+  assert.deepEqual(map.titles, [`${base}/pricing`])
+  assert.deepEqual(map.status, [`${base}/gone`])
+  assert.deepEqual(map['image-alt'], [`${base}/`])
+  assert.deepEqual(map['schema-valid'], [`${base}/guide`])
+  assert.deepEqual(map['unique-titles'], [`${base}/`, `${base}/guide`])
+  assert.equal(data.pages[0].images, 1)
+  assert.equal(data.pages[0].schemaBlocks, 1)
+  assert.equal(
+    data.points.possible,
+    data.checks
+      .filter((c) => c.status !== 'skip')
+      .reduce((n, c) => n + c.max, 0),
+  )
+  assert.equal(
+    data.score,
+    Math.round((100 * data.points.earned) / data.points.possible),
+  )
+})
+
+test('a passing grade retains the exceptional page and truncated JSON-LD cannot prove absence', async () => {
+  const { inspectHtml } = await import('../dist/html.js')
+  const start = `${base}/batch-0`
+  const sample = Array.from({ length: 10 }, (_, i) => {
+    const body = page(
+      i === 7 ? 'Short' : `A detailed page title number ${i}`,
+      '',
+    )
+    return inspectHtml({
+      url: `${base}/batch-${i}`,
+      status: 200,
+      headers: {},
+      redirects: [],
+      body,
+      bytes: body.length,
+    })
+  })
+  const input = {
+    start,
+    pages: sample,
+    robotsFound: true,
+    sitemap: { url: `${base}/map`, urls: 10 },
+    crawlers: [{ agent: 'Googlebot', purpose: 'search', allowed: true }],
+  }
+  const check = (id) => scoreSeoAudit(input).checks.find((row) => row.id === id)
+  assert.equal(check('titles').status, 'pass')
+  assert.deepEqual(check('titles').affectedUrls, [`${base}/batch-7`])
+  assert.equal(check('answer-crawlers').status, 'skip')
+  assert.equal(check('search-crawlers').status, 'pass')
+  assert.doesNotMatch(check('search-crawlers').evidence, /Bingbot/)
+  assert.equal(check('schema-valid').status, 'skip')
+  assert.equal(check('schema-coverage').status, 'fail')
+  const graph = Array.from({ length: 51 }, (_, i) => ({
+    '@type': i === 50 ? 'Organization' : 'Article',
+  }))
+  const body = page(
+    'One long graph example',
+    '',
+    `<script type="application/ld+json">${JSON.stringify({ '@graph': graph })}</script>`,
+  )
+  sample[0] = inspectHtml({
+    url: start,
+    status: 200,
+    headers: {},
+    redirects: [],
+    body,
+    bytes: body.length,
+  })
+  assert.equal(check('schema-home').status, 'skip')
+  assert.equal(check('schema-valid').status, 'pass')
+})
+
+test('audit keeps HTTP refusals, malformed locations, capped evidence and a missing file separate', async (t) => {
+  let robots = 403,
+    sitemap = 503
+  const local = createServer((req, res) => {
+    if (req.url === '/robots.txt') {
+      res.writeHead(robots)
+      return res.end('')
+    }
+    if (req.url === '/sitemap.xml') {
+      res.writeHead(sitemap, { 'Content-Type': 'application/xml' })
+      return res.end('<urlset><url><loc>/invalid</loc></url></urlset>')
+    }
+    if (req.url === '/file.pdf') {
+      res.writeHead(200, { 'Content-Type': 'application/pdf' })
+      return res.end('fixture')
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html' })
+    res.end(
+      page(
+        'Audited store catalog example',
+        '<a href="/file.pdf">Catalog download</a>',
+        `${'<meta name="robots" content="index">'.repeat(20)}<meta name="robots" content="noindex">${'<script type="application/ld+json">{}</script>'.repeat(31)}`,
+      ),
+    )
+  })
+  await new Promise((resolve) => local.listen(0, '127.0.0.1', resolve))
+  t.after(() => local.close())
+  const url = `http://127.0.0.1:${local.address().port}/`
+  const run = async () => {
+    const r = await runReport('site.seo-audit', { url, maxPages: 2 }, ctx())
+    const checks = Object.fromEntries(
+      r.data.checks.map((c) => [c.id, c.status]),
+    )
+    return { r, checks }
+  }
+  const { r, checks } = await run()
+  assert.deepEqual(r.data.sample, {
+    attempted: 2,
+    returned: 1,
+    usable: 1,
+    failures: 1,
+    truncated: 1,
+    limit: 2,
+  })
+  assert.equal(r.data.pages[0].indexable, null)
+  assert.deepEqual(r.data.failures, [
+    { url: `${url}file.pdf`, code: 'NOT_HTML' },
+  ])
+  for (const id of [
+    'search-crawlers',
+    'answer-crawlers',
+    'sitemap',
+    'start-indexable',
+    'schema-home',
+    'schema-valid',
+  ])
+    assert.equal(checks[id], 'skip', id)
+  assert.ok(!r.findings.some((f) => f.code === 'audit-sitemap'))
+  assert.equal(r.coverage.status, 'partial')
+  robots = 404
+  sitemap = 404
+  const missing = await run()
+  assert.equal(missing.checks['search-crawlers'], 'pass')
+  assert.equal(missing.checks.sitemap, 'fail')
+  sitemap = 200
+  const malformed = await run()
+  assert.equal(malformed.checks.sitemap, 'warn')
+  assert.equal(malformed.r.data.sitemap.retained, 0)
+  assert.equal(malformed.r.data.sitemap.invalid, true)
+  const inspect = await runReport(
+    'site.sitemap',
+    { url: `${url}sitemap.xml` },
+    ctx(),
+  )
+  assert.equal(inspect.data.invalidLocations, 1)
+  assert.equal(inspect.data.entries.length, 0)
+  const policy = await runReport('site.robots', { url }, ctx())
+  assert.equal(policy.data.allowed, true)
+  assert.match(policy.coverage.reasons.join(' '), /404/)
+})
+
+test('the ten-page audit lesson reproduces raw deductions, areas and the skipped-image denominator', async () => {
+  const { inspectHtml } = await import('../dist/html.js')
+  const start = 'https://example.test/0'
+  const pages = Array.from({ length: 10 }, (_, i) => {
+    const url = `https://example.test/${i}`
+    const title =
+      i < 2 ? `Tiny ${i}` : `Long product page title number ${i === 3 ? 2 : i}`
+    const schema = i === 4 ? '{' : '{"@type":"Organization"}'
+    const body = page(
+      title,
+      i === 6 ? '<img src="/product.png">' : '<img src="/logo.png" alt="">',
+      `<link rel="canonical" href="${url}"><script type="application/ld+json">${schema}</script>`,
+    )
+    return inspectHtml({
+      url,
+      status: 200,
+      headers: {},
+      redirects: [],
+      body,
+      bytes: body.length,
+    })
+  })
+  const run = () =>
+    scoreSeoAudit({
+      start,
+      pages,
+      robotsFound: true,
+      sitemap: { url: 'https://example.test/sitemap.xml', urls: 10 },
+      crawlers: [
+        { agent: 'Googlebot', purpose: 'search', allowed: true },
+        { agent: 'OAI-SearchBot', purpose: 'ai-search', allowed: true },
+      ],
+    })
+  const scored = run()
+  assert.equal(scored.score, 90)
+  assert.deepEqual(scored.points, { earned: 99, possible: 110, skipped: 0 })
+  assert.equal(scored.areas.find((a) => a.id === 'on-page').score, 79)
+  assert.equal(scored.areas.find((a) => a.id === 'structured-data').score, 67)
+  assert.deepEqual(
+    scored.checks.find((c) => c.id === 'image-alt').affectedUrls,
+    [pages[6].url],
+  )
+  pages[0].title = 'A complete title for the first product'
+  assert.equal(run().score, 94)
+  for (const p of pages) p.images = { total: 0, missingAlt: 0 }
+  assert.deepEqual(run().points, { earned: 100, possible: 107, skipped: 1 })
+  assert.equal(run().score, 93)
+})

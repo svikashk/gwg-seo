@@ -90,12 +90,24 @@ export function inspectHtml(
     const url = absolute(a.getAttribute('href'))
     return url ? [{ language: text(a.getAttribute('hreflang'), 40), url }] : []
   })
+  const directive = (value: string | null) => {
+    const normalized = (value ?? '').replace(/\s+/g, ' ').trim()
+    if (
+      normalized.length > 500 &&
+      !truncated.includes('Robots directive limited to 500 characters')
+    )
+      truncated.push('Robots directive limited to 500 characters')
+    // Do not turn a partial token or unfinished agent group into a directive.
+    return normalized.length > 500
+      ? normalized.slice(0, 500).replace(/[^,]*$/, '')
+      : normalized
+  }
   const robots = collect(
     'meta[name="robots" i],meta[name="googlebot" i]',
     20,
-  ).map((a) => text(a.getAttribute('content')))
+  ).map((a) => directive(a.getAttribute('content')))
   if (response.headers['x-robots-tag'])
-    robots.push(text(response.headers['x-robots-tag']))
+    robots.push(directive(response.headers['x-robots-tag']))
   const structuredData = { types: [] as string[], invalidBlocks: 0, blocks: 0 }
   const jsonLd: unknown[] = []
   let jsonLdBytes = 0
@@ -108,21 +120,31 @@ export function inspectHtml(
         jsonLd.push(data)
         jsonLdBytes += raw.length
       }
+      let incomplete = false
       const queue: unknown[] = [data]
       let visited = 0
       while (queue.length && visited++ < 1000) {
         const value = queue.shift()
-        if (Array.isArray(value)) queue.push(...value.slice(0, 50))
-        else if (value && typeof value === 'object') {
+        if (Array.isArray(value)) {
+          if (value.length > 50) incomplete = true
+          queue.push(...value.slice(0, 50))
+        } else if (value && typeof value === 'object') {
           const obj = value as Record<string, unknown>
           const t = obj['@type']
           for (const x of Array.isArray(t) ? t : [t])
-            if (typeof x === 'string' && structuredData.types.length < 50)
-              structuredData.types.push(x.slice(0, 100))
+            if (typeof x === 'string') {
+              if (structuredData.types.length < 50)
+                structuredData.types.push(x.slice(0, 100))
+              else incomplete = true
+            }
           if (obj['@graph']) queue.push(obj['@graph'])
         }
       }
-      if (queue.length) truncated.push('Structured data traversal capped')
+      if (
+        (incomplete || queue.length) &&
+        !truncated.includes('Structured data traversal capped')
+      )
+        truncated.push('Structured data traversal capped')
     } catch {
       structuredData.invalidBlocks++
     }

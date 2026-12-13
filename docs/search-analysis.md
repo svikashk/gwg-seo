@@ -5,7 +5,8 @@ demand followed last year's pattern and how much that landing page matters
 to your business. A drop of 80 clicks can warrant less work than a drop of 20
 if the second page consistently attracts people who start a trial.
 
-The numbers here come from synthetic fixtures in `test/search-diagnostics.test.mjs`.
+The numbers here come from synthetic fixtures in `test/search-diagnostics.test.mjs`,
+`test/search-coverage.test.mjs` and `test/search-events.test.mjs`.
 No example claims a customer result. Use a verified Search Console property and
 replace the example dates and URLs before running the commands. From a built
 checkout you can substitute `node dist/cli.js` for `gwg-seo`. Use `gwg-seo auth login`
@@ -132,6 +133,31 @@ changes of at least 10% when measured against positive prior clicks. A recent
 rollout can shorten both windows equally. Compare deploy logs, tracking,
 seasonality and competing pages before attributing a change to Google.
 
+### Check missing dates before diagnosing a device or page
+
+In a second fixture November 7, 8 and 9 each contributed 20 clicks. Replacing
+November 9 with another November 8 row worth 500 clicks still leaves three
+rows. The report discards both copies of November 8 and records only 20
+observed clicks. Inspect `daysObserved.before` and `missingDays.before`. The
+latter lists both November 8 and 9. A returned row with zero clicks still
+counts as an observation. Check the actual window boundaries on recent
+events, since the available days can shorten both periods.
+
+When `dailyComplete` is false, the impact report withholds the change,
+click drivers, device comparisons and findings. Daily rows during the
+rollout can still appear for context. If those are the only rows, coverage
+is unavailable. A completed read of a device breakdown can omit labels.
+Check `devicesOneWindowOnly` before making a device claim. A temporary
+failure of one device request leaves its `deviceReadAvailable` flag false.
+Daily totals can survive that failure. Check property permissions if the
+request stops on an access error.
+
+The winners report checks the property’s daily series for the selected
+search type. A gap withholds the rankings, segment changes, patterns and
+loss findings. It still reports the observed matched-page totals. The
+property-level date check cannot verify each page on every date. For a
+specific deployment, narrow the comparison to the affected URLs.
+
 ## Forecast clicks for an individual page or query
 
 ```sh
@@ -187,10 +213,42 @@ priority points. The refresh queue takes the larger of clicks lost and CTR
 shortfall. Striking-distance impressions break ties. Review overlapping
 actions together before assigning work.
 
-After a deployment, run `search.before-after` with `changeDate` and `urls`.
-The report sends escaped URL filters to Google before applying the row limit.
-It compares only pages present on both sides. Inspect `oneWindowOnly` and
-`unseenUrls` separately. Recheck after 7, 28, 56 and 90 days where data permits.
+### Verify a deployed change on a fixed list of pages
+
+```sh
+gwg-seo reports run search.before-after --params '{"site":"sc-domain:shop.example","changeDate":"2026-11-23","days":14,"urls":["https://shop.example/integrations/inventory/","https://shop.example/integrations/dispatch/"]}'
+```
+
+The report excludes the change day and sends escaped page filters to Google
+before the row limit. A supplied `pageRegex` and `urls` list both apply when
+present. Each filter batch gets a daily read across both windows and two
+page reads. The report uses up to 32 batches and stops on both sides when
+either page budget runs out. Keep the URL list small and use public addresses
+without credentials. Compare `filterBatches.checked` with the requested count.
+
+Only pages with a unique row on both sides enter the matched totals.
+`oneWindowOnly` lists up to 500 pages with usable evidence on just one side.
+`unseenUrls` lists requested pages absent from the checked batches.
+`uncheckedUrls` identifies skipped batches. Never treat these missing pages
+as having lost all their clicks. If `matchedPages` is zero, there is no
+comparable sample. A daily gap in a checked batch withholds the page deltas
+and combined change. The displayed dates must be present across every
+checked batch. Run a single URL separately to investigate a sparse cohort.
+
+For both page reports, `rowsAtLimit` means a page read reached its cap.
+Matched rows can still be compared when their daily scope is complete.
+Their changes describe that sample only. Automatic loser findings stay
+off at the cap. For example, if the first page went from 50 clicks to a
+reported zero and a second page had 31 clicks only in the first period,
+the matched decline is 50 clicks. Counting 81 lost clicks would invent a
+zero on that second page. Narrow the selection or raise `maxRows` and
+check again after 7, 28, 56 and 90 days where data permits.
+
+For these three release comparisons, an empty cohort has null totals.
+A returned row with zero clicks remains a measured zero. Without impressions,
+the total CTR and position are unknown. The 10% impact threshold uses the
+underlying click counts. Losing 299 clicks out of 3,000 rounds to 10.0% on
+display but falls short of 300 clicks, so it produces no finding.
 
 ## Copy this prompt into an agent
 

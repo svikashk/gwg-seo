@@ -1,9 +1,10 @@
 import { z } from 'zod'
-import { ga4Rows, type SearchFilter } from '../google.js'
+import { ga4Rows, googleErrorStatus, type SearchFilter } from '../google.js'
 import { type Finding, GwgError, type Report, report } from '../model.js'
 import { LocalStore } from '../store.js'
 import { assistant } from './ai-sources.js'
 import { withAudienceInput } from './deep-search-audience.js'
+import { classifyIntent, toPrompt } from './query-prompts.js'
 import {
   cannibalization,
   ctrGaps,
@@ -155,6 +156,208 @@ function eventWindows(
       startDate: addDays(endDate, 1),
       endDate: addDays(endDate, days),
     },
+  }
+}
+type EventWindows = ReturnType<typeof eventWindows>
+type EventScope = { site: string; searchType?: z.infer<typeof searchType> }
+
+// Read the whole calendar once, including the rollout for context. Only a
+// single valid daily observation can count toward a comparison window.
+async function eventTimeline(
+  ctx: RunContext,
+  input: EventScope,
+  e: EventWindows,
+  filters?: SearchFilter[],
+) {
+  const window = { startDate: e.before.startDate, endDate: e.after.endDate }
+  const daily = await fetchRows(ctx, {
+    ...input,
+    window,
+    dimensions: ['date'],
+    maxRows: 400,
+    filters,
+  })
+  const reasons = [...daily.reasons]
+  const unique = new Map<string, Row | null>()
+  for (const row of daily.rows) {
+    const date = row.date
+    if (
+      !date ||
+      date < window.startDate ||
+      date > window.endDate ||
+      !z.iso.date().safeParse(date).success
+    )
+      continue
+    unique.set(date, unique.has(date) ? null : row)
+  }
+  const rows = [...unique.values()].filter((r): r is Row => r !== null)
+  if (rows.length !== daily.rows.length)
+    reasons.push(
+      'Repeated, invalid or out-of-range daily observations were excluded, including every copy of a repeated date.',
+    )
+  const sample = (win: Window) =>
+    rows.filter(
+      (r) => r.date && r.date >= win.startDate && r.date <= win.endDate,
+    )
+  const before = sample(e.before),
+    after = sample(e.after)
+  const missing = (win: Window) =>
+    Array.from({ length: e.days }, (_, i) => addDays(win.startDate, i)).filter(
+      (day) => !unique.get(day),
+    )
+  const missingDays = { before: missing(e.before), after: missing(e.after) }
+  const complete =
+    before.length === e.days &&
+    after.length === e.days &&
+    daily.rows.length < 400
+  if (!complete)
+    reasons.push(
+      'Incomplete daily series. Comparisons and findings are withheld until each day in both windows has one observation and the daily read is below its row limit.',
+    )
+  return { rows, before, after, missingDays, complete, reasons }
+}
+
+// An empty cohort has no observed count. Keep a measured zero but do
+// not assign a position or a click-through rate without impressions.
+function eventTotals(rows: Row[]) {
+  if (!rows.length)
+    return { clicks: null, impressions: null, ctr: null, position: null }
+  const t = totals(rows)
+  return t.impressions ? t : { ...t, ctr: null, position: null }
+}
+function eventChange(before: Row[], after: Row[]) {
+  const a = totals(before),
+    b = totals(after)
+  const delta = change(a, b)
+  return a.impressions && b.impressions
+    ? delta
+    : { ...delta, ctr: null, position: null }
+}
+// Each page or device should occur once in a window-level dimension read.
+// Exclude ambiguous keys rather than summing repeated provider rows.
+function eventKeys(rows: Row[], key: 'page' | 'device', reasons: string[]) {
+  const unique = new Map<string, Row | null>()
+  for (const r of rows) {
+    const value = r[key]
+    if (!value?.trim()) continue
+    unique.set(value, unique.has(value) ? null : r)
+  }
+  const kept = [...unique.values()].filter((r): r is Row => r !== null)
+  if (kept.length !== rows.length)
+    reasons.push(
+      `Empty or repeated ${key} keys were excluded from the affected window.`,
+    )
+  return kept
+}
+
+type PageScope = { filters: SearchFilter[]; urls?: Set<string> }
+async function eventPages(
+  ctx: RunContext,
+  input: EventScope & { maxRows?: number },
+  e: EventWindows,
+  scopes: PageScope[],
+) {
+  const cap = input.maxRows ?? 5000
+  const reasons = [...e.reasons, MATCHED, NOT_CAUSAL]
+  const missingBefore = new Set<string>(),
+    missingAfter = new Set<string>()
+  const before: Row[] = [],
+    after: Row[] = []
+  let complete = true,
+    readBefore = 0,
+    readAfter = 0,
+    checked = 0,
+    atLimit = false
+  for (const scope of scopes) {
+    if (readBefore >= cap || readAfter >= cap) break
+    const pageRead = (window: Window, remaining: number) =>
+      fetchRows(ctx, {
+        ...input,
+        window,
+        filters: scope.filters,
+        dimensions: ['page'],
+        maxRows: remaining,
+      })
+    const [timeline, b, a] = await Promise.all([
+      eventTimeline(ctx, input, e, scope.filters),
+      pageRead(e.before, cap - readBefore),
+      pageRead(e.after, cap - readAfter),
+    ])
+    checked++
+    reasons.push(...timeline.reasons, ...b.reasons, ...a.reasons)
+    complete &&= timeline.complete
+    for (const day of timeline.missingDays.before) missingBefore.add(day)
+    for (const day of timeline.missingDays.after) missingAfter.add(day)
+    readBefore += b.rows.length
+    readAfter += a.rows.length
+    atLimit ||= readBefore >= cap || readAfter >= cap
+    const keep = (r: Row) => !scope.urls || scope.urls.has(r.page ?? '')
+    const scopedBefore = b.rows.filter(keep),
+      scopedAfter = a.rows.filter(keep)
+    if (
+      scopedBefore.length !== b.rows.length ||
+      scopedAfter.length !== a.rows.length
+    ) {
+      reasons.push(
+        'Unexpected URLs outside the requested filter batch were excluded. Its daily coverage could not be confirmed.',
+      )
+      complete = false
+    }
+    before.push(...scopedBefore)
+    after.push(...scopedAfter)
+  }
+  if (atLimit)
+    reasons.push(
+      'Page row limit reached. Totals and movement describe only the matched sample. Use fewer URLs or increase maxRows before prioritizing losses.',
+    )
+  if (checked < scopes.length)
+    reasons.push(
+      'Row limit reached before all URL filters were checked. Later batches were skipped on both sides.',
+    )
+  reasons.push(
+    'Daily checks cover the requested scope in each checked batch. A complete scope cannot establish daily observations for every individual page.',
+  )
+  const bb = eventKeys(before, 'page', reasons),
+    aa = eventKeys(after, 'page', reasons)
+  const matchedPages = compare(bb, aa, (r) => r.page)
+  const matched = new Set(matchedPages.map((row) => row.key))
+  const seen = new Set(
+    [...before, ...after].flatMap((r) => (r.page ? [r.page] : [])),
+  )
+  const oneWindowOnly = [
+    ...new Set([...bb, ...aa].map((r) => r.page as string)),
+  ]
+    .filter((u) => !matched.has(u))
+    .sort()
+  if (oneWindowOnly.length)
+    reasons.push(
+      `${oneWindowOnly.length} pages had a usable row in only one window. They are excluded from both matched totals.`,
+    )
+  if (oneWindowOnly.length > 500)
+    reasons.push('Only the first 500 one-sided page addresses are shown.')
+  const data = {
+    matchedPages: matched.size,
+    oneWindowOnly: oneWindowOnly.slice(0, 500),
+    oneWindowOnlyCount: oneWindowOnly.length,
+    rowsAtLimit: atLimit,
+    filterBatches: { checked, requested: scopes.length },
+    daysObserved: {
+      before: e.days - missingBefore.size,
+      after: e.days - missingAfter.size,
+    },
+    missingDays: {
+      before: [...missingBefore].sort(),
+      after: [...missingAfter].sort(),
+    },
+    dailyComplete: complete,
+  }
+  return {
+    pages: complete ? matchedPages : [],
+    data,
+    reasons,
+    seen,
+    before: bb.filter((r) => matched.has(r.page ?? '')),
+    after: aa.filter((r) => matched.has(r.page ?? '')),
   }
 }
 function done(
@@ -421,54 +624,7 @@ const LOCAL_MODIFIERS: [string, RegExp][] = [
   ],
 ]
 
-export function classifyIntent(q: string) {
-  if (/\s(vs\.?|versus)\s/i.test(` ${q} `)) return 'comparison'
-  if (/\b(best|top|alternatives?)\b/i.test(q)) return 'shortlist'
-  if (/\b(price|pricing|cost|costs|cheap|buy|discount|plans?)\b/i.test(q))
-    return 'commercial'
-  if (
-    /^(how|what|why|when|where|who|which|can|does|do|is|are|should)\b/i.test(q)
-  )
-    return 'question'
-  if (/\b(template|examples?|checklist|guide|tutorial)\b/i.test(q))
-    return 'how-to'
-  return 'explore'
-}
-export function toPrompt(q: string, intent: string) {
-  const clean = q.trim().replace(/\s+/g, ' ')
-  // Price and comparison vocabulary can determine the intent even when
-  // the query is already a complete question. Preserve its constraints.
-  if (
-    intent === 'question' ||
-    clean.endsWith('?') ||
-    /^(how|what|why|when|where|who|which|can|does|do|is|are|should|could|would|will)\b/i.test(
-      clean,
-    )
-  ) {
-    const sentence = clean.replace(/[.?!]+$/, '').replace(/\bi\b/g, 'I')
-    return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}?`
-  }
-  switch (intent) {
-    case 'comparison': {
-      const choices = clean.split(/\s+(?:vs\.?|versus)\s+/i)
-      if (choices.length < 2 || choices.some((choice) => !choice))
-        return `Compare the options for ${clean} and explain the trade-offs.`
-      const options =
-        choices.length === 2
-          ? choices.join(' and ')
-          : `${choices.slice(0, -1).join(', ')}, and ${choices.at(-1)}`
-      return `Compare ${options}. Which should I choose for my situation, and why?`
-    }
-    case 'shortlist':
-      return `Which options fit my search for “${clean}”? Give me a short list with pros, cons, and who each is for.`
-    case 'commercial':
-      return `I'm looking into “${clean}”. What should I expect to pay, and which fees or terms should I check?`
-    case 'how-to':
-      return `Show me a practical example for “${clean}” and walk me through it step by step.`
-    default:
-      return `I'm researching ${clean}. What should I know, and which sources do you trust on it?`
-  }
-}
+export { classifyIntent, toPrompt } from './query-prompts.js'
 
 /* ------------------------------ templates -------------------------- */
 
@@ -1614,88 +1770,86 @@ const definitions = [
           ]
         : []
       const set = input.urls ? new Set(input.urls) : undefined
+      for (const url of set ?? []) {
+        const parsed = new URL(url)
+        if (
+          !['http:', 'https:'].includes(parsed.protocol) ||
+          parsed.username ||
+          parsed.password
+        )
+          throw new GwgError(
+            'INVALID_INPUT',
+            'Use HTTP or HTTPS page URLs without credentials.',
+          )
+      }
       // Push exact URLs to Search Console before its click-ordered limit.
       // Split escaped expressions conservatively and bound the request count.
-      const scopes: SearchFilter[][] = []
+      const scopes: PageScope[] = []
+      let batch = new Set<string>()
       let terms: string[] = []
       const flush = () => {
         if (!terms.length) return
-        scopes.push([
-          ...filters,
-          {
-            dimension: 'page',
-            operator: 'includingRegex',
-            expression: `^(${terms.join('|')})$`,
-          },
-        ])
+        scopes.push({
+          urls: batch,
+          filters: [
+            ...filters,
+            {
+              dimension: 'page',
+              operator: 'includingRegex',
+              expression: `^(${terms.join('|')})$`,
+            },
+          ],
+        })
+        batch = new Set<string>()
         terms = []
       }
       for (const url of set ?? []) {
         const term = url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
         if (term.length > 3900) {
           flush()
-          scopes.push([
-            ...filters,
-            { dimension: 'page', operator: 'equals', expression: url },
-          ])
+          scopes.push({
+            urls: new Set([url]),
+            filters: [
+              ...filters,
+              { dimension: 'page', operator: 'equals', expression: url },
+            ],
+          })
           continue
         }
         if (terms.join('|').length + term.length > 3900) flush()
         terms.push(term)
+        batch.add(url)
       }
       flush()
-      if (!scopes.length) scopes.push(filters)
+      if (!scopes.length) scopes.push({ filters })
       if (scopes.length > 32)
         throw new GwgError(
           'INVALID_INPUT',
           'Split long URL lists into smaller runs to stay within 32 filter batches.',
         )
-      const load = async (window: Window) => {
-        const rows: Row[] = [],
-          reasons: string[] = []
-        for (const filters of scopes) {
-          const remaining = (input.maxRows ?? 5000) - rows.length
-          if (remaining <= 0) {
-            reasons.push(
-              'Row limit reached before all URL filters were checked.',
-            )
-            break
-          }
-          const result = await fetchRows(ctx, {
-            ...input,
-            window,
-            dimensions: ['page'],
-            filters,
-            maxRows: remaining,
-          })
-          rows.push(...result.rows)
-          reasons.push(...result.reasons)
-        }
-        return { rows, reasons }
-      }
-      const [b, a] = await Promise.all([load(e.before), load(e.after)])
-      const keep = (rows: Row[]) =>
-        set ? rows.filter((r) => set.has(r.page ?? '')) : rows
-      const bb = keep(b.rows),
-        aa = keep(a.rows)
-      const pages = compare(bb, aa, (r) => r.page)
-      const matched = new Set(pages.map((row) => row.key))
-      const t = {
-        before: totals(bb.filter((r) => matched.has(r.page ?? ''))),
-        after: totals(aa.filter((r) => matched.has(r.page ?? ''))),
-      }
-      const seen = new Set([...bb, ...aa].map((r) => r.page))
-      const unseen = set ? [...set].filter((u) => !seen.has(u)).sort() : []
-      const reasons = [
-        ...b.reasons,
-        ...a.reasons,
-        ...e.reasons,
-        MATCHED,
-        NOT_CAUSAL,
-      ]
+      const { pages, data, before, after, reasons, seen } = await eventPages(
+        ctx,
+        input,
+        e,
+        scopes,
+      )
+      const t = { before: eventTotals(before), after: eventTotals(after) }
+      const uncheckedUrls = scopes
+        .slice(data.filterBatches.checked)
+        .flatMap((scope) => [...(scope.urls ?? [])])
+        .sort()
+      const unseen = set
+        ? [...set]
+            .filter((u) => !seen.has(u) && !uncheckedUrls.includes(u))
+            .sort()
+        : []
       if (unseen.length)
         reasons.push(
-          `${unseen.length} URLs had no rows in either window (no impressions, or not exact matches).`,
+          `${unseen.length} requested URLs had no returned rows. Check exact spelling, supplied filters, coverage and skipped batches before interpreting these gaps.`,
+        )
+      if (pages.length > 500)
+        reasons.push(
+          'Only the first 500 matched page changes are shown. Totals include all matched pages.',
         )
       return done(
         'search.before-after',
@@ -1706,19 +1860,16 @@ const definitions = [
           after: windowMeta(e.after),
           totals: {
             ...t,
-            change: pages.length ? change(t.before, t.after) : null,
+            change: pages.length ? eventChange(before, after) : null,
           },
-          matchedPages: pages.length,
+          ...data,
           pages: pages.slice(0, 500),
           unseenUrls: unseen,
-          oneWindowOnly: [...seen]
-            .filter((u) => u && !matched.has(u))
-            .sort()
-            .slice(0, 500),
+          uncheckedUrls,
         },
         reasons,
         [],
-        !pages.length,
+        !data.matchedPages,
       )
     },
   }),
@@ -1763,32 +1914,69 @@ const definitions = [
         update.end,
       )
       const o = { site: input.site, searchType: input.searchType }
+      const readDevices = async (window: Window) => {
+        try {
+          return {
+            ...(await fetchRows(ctx, { ...o, window, dimensions: ['device'] })),
+            available: true,
+          }
+        } catch (error) {
+          const status = googleErrorStatus(error)
+          if (
+            !(
+              status === 408 ||
+              status === 429 ||
+              (status && status >= 500) ||
+              error instanceof TypeError ||
+              (error instanceof Error &&
+                ['TimeoutError', 'AbortError'].includes(error.name)) ||
+              (error instanceof GwgError &&
+                ['GOOGLE_RESPONSE', 'GOOGLE_LIMIT'].includes(error.code))
+            )
+          )
+            throw error
+          return {
+            available: false,
+            rows: [],
+            reasons: [
+              `Device breakdown unavailable for ${window.startDate} through ${window.endDate}. Retry after checking the provider response and quota. Daily totals are independent.`,
+            ],
+          }
+        }
+      }
       const [daily, db, da] = await Promise.all([
-        fetchRows(ctx, {
-          ...o,
-          window: { startDate: e.before.startDate, endDate: e.after.endDate },
-          dimensions: ['date'],
-          maxRows: 400,
-        }),
-        fetchRows(ctx, { ...o, window: e.before, dimensions: ['device'] }),
-        fetchRows(ctx, { ...o, window: e.after, dimensions: ['device'] }),
+        eventTimeline(ctx, o, e),
+        readDevices(e.before),
+        readDevices(e.after),
       ])
-      const sampled = (win: Window) =>
-        daily.rows.filter(
-          (r) => r.date && r.date >= win.startDate && r.date <= win.endDate,
-        )
-      const before = sampled(e.before),
-        after = sampled(e.after)
+      const { before, after, complete } = daily
       const pre = totals(before),
         post = totals(after)
-      const complete = [before, after].every(
-        (list) =>
-          list.length === e.days &&
-          new Set(list.map((r) => r.date)).size === e.days,
+      const devicesBefore = eventKeys(db.rows, 'device', e.reasons)
+      const devicesAfter = eventKeys(da.rows, 'device', e.reasons)
+      const deviceChanges = compare(
+        devicesBefore,
+        devicesAfter,
+        (r) => r.device,
       )
-      if (!complete)
+      const compared = new Set(deviceChanges.map((d) => d.key))
+      const devicesOneWindowOnly =
+        db.available && da.available
+          ? [
+              ...new Set(
+                [...devicesBefore, ...devicesAfter].flatMap((r) =>
+                  r.device && !compared.has(r.device) ? [r.device] : [],
+                ),
+              ),
+            ].sort()
+          : []
+      if (devicesOneWindowOnly.length)
         e.reasons.push(
-          'Incomplete daily series. Comparison and impact findings are withheld until each day in both windows has one observation.',
+          'Devices observed in only one window have no comparable change. See devicesOneWindowOnly.',
+        )
+      if (complete && (!pre.impressions || !post.impressions))
+        e.reasons.push(
+          'At least one window has no observed impressions. Rate and position comparisons are withheld.',
         )
       const c =
         complete && pre.impressions && post.impressions
@@ -1805,17 +1993,25 @@ const definitions = [
             source: update.source,
           },
           daysObserved: { before: before.length, after: after.length },
+          missingDays: daily.missingDays,
+          dailyComplete: complete,
+          devicesOneWindowOnly,
+          deviceReadAvailable: { before: db.available, after: da.available },
           drivers: c ? clickDrivers(pre, post) : null,
           before: windowMeta(e.before),
           after: windowMeta(e.after),
-          totals: { before: pre, after: post, change: c },
-          devices: compare(db.rows, da.rows, (r) => r.device),
+          totals: {
+            before: eventTotals(before),
+            after: eventTotals(after),
+            change: c,
+          },
+          devices: c ? deviceChanges : [],
           daily: daily.rows
             .map((r) => ({
               date: r.date ?? '',
               clicks: r.clicks,
               impressions: r.impressions,
-              position: round(r.position, 2),
+              position: r.impressions ? round(r.position, 2) : null,
             }))
             .sort((x, y) => cmp(x.date, y.date)),
         },
@@ -1830,7 +2026,9 @@ const definitions = [
             ? 'The Google status feed identifies this completed ranking update in Pacific time. Other updates can overlap the comparison windows.'
             : 'User-supplied rollout dates have no independent verification here.',
         ],
-        c && c.clicksPct !== null && Math.abs(c.clicksPct) >= 10
+        c &&
+          c.clicksPct !== null &&
+          Math.abs(post.clicks - pre.clicks) * 10 >= pre.clicks
           ? [
               finding(
                 c.clicks < 0 ? 'update-loss' : 'update-gain',
@@ -1840,7 +2038,7 @@ const definitions = [
               ),
             ]
           : [],
-        !daily.rows.length,
+        !before.length && !after.length,
       )
     },
   }),
@@ -1869,18 +2067,18 @@ const definitions = [
         'update',
         input.updateEndDate,
       )
-      const [b, a] = await Promise.all([
-        fetchRows(ctx, { ...input, window: e.before, dimensions: ['page'] }),
-        fetchRows(ctx, { ...input, window: e.after, dimensions: ['page'] }),
-      ])
-      const pages = compare(b.rows, a.rows, (r) => r.page)
-      const matched = new Set(pages.map((row) => row.key))
+      const { pages, data, reasons, before, after } = await eventPages(
+        ctx,
+        input,
+        e,
+        [{ filters: [] }],
+      )
       const max = input.limit ?? 25
       const up = pages.filter((x) => x.change.clicks > 0)
       const down = pages.filter((x) => x.change.clicks < 0)
       const band = (pos: number) =>
         pos === 0
-          ? 'not ranking before'
+          ? 'unknown starting position'
           : pos <= 3
             ? '1-3'
             : pos <= 10
@@ -1918,31 +2116,31 @@ const definitions = [
           before: windowMeta(e.before),
           after: windowMeta(e.after),
           totals: {
-            before: totals(b.rows.filter((r) => matched.has(r.page ?? ''))),
-            after: totals(a.rows.filter((r) => matched.has(r.page ?? ''))),
+            before: eventTotals(before),
+            after: eventTotals(after),
           },
-          matchedPages: pages.length,
-          segments: compare(
-            b.rows.filter((r) => matched.has(r.page ?? '')),
-            a.rows.filter((r) => matched.has(r.page ?? '')),
-            (r) => seg(r.page),
-          ),
+          ...data,
+          segments: data.dailyComplete
+            ? compare(before, after, (r) => seg(r.page))
+            : [],
           winners: up.slice(0, max),
           losers: down.slice(0, max),
           patterns: { winners: patterns(up), losers: patterns(down) },
         },
-        [...b.reasons, ...a.reasons, ...e.reasons, MATCHED, NOT_CAUSAL],
-        down
-          .slice(0, 10)
-          .map((x) =>
-            finding(
-              'update-loser',
-              x.key,
-              `Clicks ${x.before.clicks} to ${x.after.clicks}, position ${x.before.position} to ${x.after.position}.`,
-              'Compare this page with the pages that replaced it for its main queries.',
-            ),
-          ),
-        !pages.length,
+        reasons,
+        data.rowsAtLimit
+          ? []
+          : down
+              .slice(0, 10)
+              .map((x) =>
+                finding(
+                  'update-loser',
+                  x.key,
+                  `Clicks ${x.before.clicks} to ${x.after.clicks}, position ${x.before.position} to ${x.after.position}.`,
+                  'Compare this page with the pages that replaced it for its main queries.',
+                ),
+              ),
+        !data.matchedPages,
       )
     },
   }),

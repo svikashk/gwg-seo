@@ -280,6 +280,12 @@ export async function inspectRobots(options: CrawlOptions) {
     ],
   )
 }
+export class SitemapHttpError extends GwgError {
+  constructor(public status: number) {
+    super('SITEMAP_HTTP', `Sitemap returned HTTP ${status}.`)
+  }
+}
+
 export async function inspectSitemap(
   options: CrawlOptions & { maxUrls?: number },
 ) {
@@ -287,12 +293,11 @@ export async function inspectSitemap(
     maxUrls = integer(options.maxUrls, 1000, 10000, 'maxUrls')
   const network = new Network(options),
     response = await network.get(url, 4_000_000)
-  if (response.status !== 200)
-    throw new GwgError(
-      'SITEMAP_HTTP',
-      `Sitemap returned HTTP ${response.status}.`,
-    )
-  const { entries, reasons, total, root } = parseSitemap(response.body, maxUrls)
+  if (response.status !== 200) throw new SitemapHttpError(response.status)
+  const { entries, reasons, total, root, invalidLocations } = parseSitemap(
+    response.body,
+    maxUrls,
+  )
   if (total > maxUrls)
     reasons.push(`Retained at most ${maxUrls} of ${total} entries.`)
   if (root === 'sitemapindex')
@@ -300,7 +305,7 @@ export async function inspectSitemap(
   reasons.push('Listed URLs were not fetched or checked for indexing.')
   return report(
     'site.sitemap',
-    { url: response.url, type: root, total, entries },
+    { url: response.url, type: root, total, entries, invalidLocations },
     reasons,
   )
 }
@@ -313,6 +318,7 @@ export function parseSitemap(body: string, maxUrls: number) {
   let value = '',
     root = '',
     collecting = false,
+    invalidLocations = 0,
     total = 0
   parser.on('doctype', () => {
     throw new GwgError(
@@ -355,7 +361,7 @@ export function parseSitemap(body: string, maxUrls: number) {
             kind: root === 'sitemapindex' ? 'sitemap' : 'page',
           })
         } catch {
-          reasons.push('Invalid URL entries were omitted.')
+          invalidLocations++
         }
       }
     }
@@ -373,7 +379,8 @@ export function parseSitemap(body: string, maxUrls: number) {
       'SITEMAP_FORMAT',
       'Expected a urlset or sitemapindex root element.',
     )
-  return { entries, reasons, total, root }
+  if (invalidLocations) reasons.push('Invalid URL entries were omitted.')
+  return { entries, reasons, total, root, invalidLocations }
 }
 
 /**

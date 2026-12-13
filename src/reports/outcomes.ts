@@ -455,8 +455,54 @@ const conversionUrls = (profile: Profile, project: Project) =>
     ),
   ].slice(0, 100)
 
-// A score can pass with one bad page in ten. Absence from a finding list
-// alone is insufficient. Require a clean check and every original URL.
+type AuditData = {
+  url: string
+  score: number
+  checks: {
+    id: string
+    status: string
+    evidence: string
+    affectedUrls?: string[]
+  }[]
+  pages: {
+    url: string
+    status: number
+    truncated?: string[]
+    images?: number
+    schemaBlocks?: number
+    indexable?: boolean | null
+    titleLength?: number
+  }[]
+  failures?: { url: string; code: string }[]
+  sample?: {
+    attempted: number
+    returned: number
+    usable: number
+    failures: number
+    truncated: number
+  }
+}
+
+const checkFor = (audit: AuditData, code: string) =>
+  audit.checks.find((c) => `audit-${c.id}` === code)
+
+// Description strings can elide URLs or contain commas inside a path. Prefer
+// structured targets, retaining the original parser for historical snapshots.
+function auditObservations(r: Report): Observed[] {
+  const data = r.data as AuditData
+  const rows = observe(r)
+  if (!Array.isArray(data?.checks)) return rows
+  return rows.flatMap((o) => {
+    const check = checkFor(data, o.code)
+    if (!check || !['warn', 'fail'].includes(check.status)) return []
+    if (!check.affectedUrls) return [o]
+    const urls = [...new Set(check.affectedUrls)]
+    return urls.length ? [{ ...o, urls }] : []
+  })
+}
+
+// A score can pass with one bad page in ten. A deployment needs a clean
+// check on the original URLs. A warning elsewhere cannot disprove it either.
 function auditDeployment(
   r: Report | undefined,
   issue: Issue,
@@ -467,42 +513,91 @@ function auditDeployment(
   })
   if (!r || r.coverage.status === 'unavailable')
     return unknown('Audit unavailable. Retry when the site is reachable.')
-  const data = r.data as {
-    url: string
-    checks: { id: string; status: string; evidence: string }[]
-    pages: { url: string; status: number }[]
-  }
-  const check = data.checks.find((c) => `audit-${c.id}` === issue.code)
-  if (!check || check.status === 'skip' || data.url !== issue.url)
-    return unknown('Audit scope changed or this check was skipped.')
-  const current = observe(r).find((o) => o.id === issue.id)
-  if (current && !current.urls.some((u) => issue.urls.includes(u)))
+  const data = r.data as AuditData
+  const check = checkFor(data, issue.code)
+  if (
+    !check ||
+    check.status === 'skip' ||
+    !check.evidence?.trim() ||
+    data.url !== issue.url
+  )
+    return unknown('Audit scope changed or this check lacked evidence.')
+  if (issue.code === 'audit-redirects')
     return unknown(
-      'The current warning concerns other URLs. Check the original URLs directly.',
+      'The audit lists final destinations only. Verify the original redirect chain separately.',
     )
-  if (current)
+  const current = auditObservations(r).find((o) => o.id === issue.id)
+  if (current) {
+    const matching = current.urls.filter((u) => issue.urls.includes(u))
+    if (!matching.length)
+      return unknown(
+        'The current warning concerns other URLs. Check the original URLs directly.',
+      )
+    const confirmed = matching.filter((u) =>
+      data.pages.some(
+        (p) =>
+          p.url === u &&
+          !p.truncated?.length &&
+          (issue.code === 'audit-status'
+            ? p.status > 0 && p.status !== 200
+            : p.status === 200),
+      ),
+    )
+    if (!confirmed.length)
+      return unknown(
+        'The affected pages were unavailable or truncated. Repeat the check on complete responses.',
+      )
     return {
       status: 'fix-not-deployed',
-      detail: `The audit still reports the same check. Review the affected pages: ${current.evidence.observation.slice(0, 300)}`,
+      detail: `The audit reproduced this check on ${confirmed.length} tracked URL(s), including ${confirmed[0]?.slice(0, 300)}.`,
     }
-  const valid = new Set(
-    data.pages.filter((p) => p.status === 200).map((p) => p.url),
+  }
+  const sample = data.sample
+  if (
+    data.failures?.length ||
+    data.pages.some((p) => p.truncated?.length) ||
+    (sample &&
+      (sample.failures ||
+        sample.truncated ||
+        sample.attempted !== sample.returned ||
+        sample.returned !== data.pages.length ||
+        sample.usable !== sample.returned))
+  )
+    return unknown(
+      'The audit sample had failed, unusable or truncated responses. Retry with a complete sample.',
+    )
+  const valid = new Map(
+    data.pages.filter((p) => p.status === 200).map((p) => [p.url, p]),
   )
   if (!issue.urls.length || !issue.urls.every((u) => valid.has(u)))
     return unknown(
       'At least one original URL was outside this sample or did not return 200. Increase maxPages or check it directly.',
     )
+  // The sample can include some markup or images while a specific tracked
+  // page no longer exposes anything to test. Keep that page unverified.
+  if (
+    issue.urls.some((u) => {
+      const p = valid.get(u)
+      if (issue.code === 'audit-image-alt') return !(p?.images && p.images > 0)
+      if (issue.code === 'audit-schema-valid')
+        return !(p?.schemaBlocks && p.schemaBlocks > 0)
+      if (issue.code === 'audit-unique-titles')
+        return !(p?.titleLength && p.titleLength > 0)
+      if (issue.code === 'audit-start-indexable') return p?.indexable !== true
+      return false
+    })
+  )
+    return unknown(
+      'The check lacked applicable evidence on at least one tracked page. Inspect those pages before verifying this change.',
+    )
   if (
     check.status !== 'pass' ||
+    check.affectedUrls?.length ||
     /^\d+ of \d+ pages/.test(check.evidence) ||
     /^[1-9]\d* of \d+ images/.test(check.evidence)
   )
     return unknown(
       'The sample still contains exceptions. A passing aggregate score alone is insufficient.',
-    )
-  if (issue.code === 'audit-redirects')
-    return unknown(
-      'The audit lists final destinations only. Verify the original redirect chain separately.',
     )
   return {
     status: 'deployed',
@@ -788,19 +883,20 @@ async function syncReport(
   const reasons: string[] = []
   const at = nowOf(ctx)
   const convUrls = conversionUrls(profile, project)
-  const sources =
-    input.sources ??
-    (site
+  const sources = input.sources
+    ? [...new Set(input.sources)]
+    : site
       ? [
           'site.seo-audit',
           'reporting.action-list',
           ...(convUrls.length ? ['index.inspect' as const] : []),
         ]
-      : ['site.seo-audit'])
+      : ['site.seo-audit']
   const existing = await loadIssues(store, input.project)
   const priorById = new Map(existing.map((i) => [i.id, i]))
   const scope: SyncScope = new Map()
   const observed: Observed[] = []
+  const outsideShipment: { id: string; code: string; urls: string[] }[] = []
   const ran: {
     id: string
     status: string
@@ -849,7 +945,7 @@ async function syncReport(
       reasons.push(`${id} returned no data; its issues were left unchanged.`)
       continue
     }
-    let obs = observe(r)
+    let obs = id === 'site.seo-audit' ? auditObservations(r) : observe(r)
     if (id === 'index.inspect') {
       const rows = (
         r.data as {
@@ -889,10 +985,45 @@ async function syncReport(
         reasons.push(
           'Some inspected pages lack usable verdicts. Their issues were left unchanged.',
         )
-    } else if (id === 'site.seo-audit')
-      scope.set(id, (issue) => auditDeployment(r, issue).status === 'deployed')
-    if (id === 'site.seo-audit') {
-      const audit = r.data as { score: number; url: string }
+    } else if (id === 'site.seo-audit') {
+      scope.set(id, (issue) => {
+        const deployment = auditDeployment(r, issue)
+        if (
+          deployment.status === 'not-checked' &&
+          ['open', 'accepted', 'regressed', 'shipped'].includes(issue.status)
+        )
+          reasons.push(
+            `${issue.code} (${issue.id}) stays pending. ${deployment.detail}`,
+          )
+        return deployment.status === 'deployed'
+      })
+      const audit = r.data as AuditData
+      obs = obs.flatMap((o) => {
+        const prior = priorById.get(o.id)
+        if (!prior) return [o]
+        if (['shipped', 'verified', 'regressed'].includes(prior.status)) {
+          // One ID can group several URLs. A different page must never
+          // redefine the before/after cohort or create a regression alert.
+          const other = o.urls.filter((u) => !prior.urls.includes(u))
+          if (other.length) {
+            outsideShipment.push({ id: o.id, code: o.code, urls: other })
+            reasons.push(
+              `${o.code} also appeared outside the shipped URLs. Review outsideShipment separately.`,
+            )
+          }
+          const state = auditDeployment(r, prior)
+          if (state.status !== 'fix-not-deployed') {
+            reasons.push(
+              `${prior.code} (${prior.id}) was not reconfirmed. ${state.detail}`,
+            )
+            return []
+          }
+          return [{ ...o, urls: prior.urls }]
+        }
+        if (prior.status === 'open' || prior.status === 'accepted')
+          return [{ ...o, urls: [...new Set([...prior.urls, ...o.urls])] }]
+        return [o]
+      })
       profile.lastAudit = {
         at,
         score: audit.score,
@@ -920,7 +1051,8 @@ async function syncReport(
       reasons.push(`Snapshot ${sid} has no usable evidence.`)
       continue
     }
-    const historical = observe(s)
+    const historical =
+      s.id === 'site.seo-audit' ? auditObservations(s) : observe(s)
     const existingIds = new Set([
       ...priorById.keys(),
       ...observed.map((o) => o.id),
@@ -1020,6 +1152,7 @@ async function syncReport(
       {
         project: input.project,
         sources: ran,
+        ...(outsideShipment.length ? { outsideShipment } : {}),
         counts,
         changes,
         alerts,
@@ -1427,12 +1560,10 @@ async function outcomesReport(
     }
     if (issue.source === 'site.seo-audit')
       deployment = auditDeployment(await auditOnce(), issue)
-    else if (
-      issue.source === 'index.inspect' &&
-      issue.code === 'not-indexed' &&
-      site
-    ) {
-      const r = await inspectOnce(indexUrls)
+    else if (issue.source === 'index.inspect' && issue.code === 'not-indexed') {
+      const inspection = await inspectOnce(indexUrls)
+      const r =
+        inspection?.coverage.status === 'unavailable' ? undefined : inspection
       const results =
         (
           r?.data as
@@ -1464,8 +1595,9 @@ async function outcomesReport(
       )
         deployment = {
           status: 'not-checked',
-          detail:
-            'Inspection lacked a usable verdict for some URLs or predates shipment. Retry after a recrawl.',
+          detail: site
+            ? 'Inspection lacked a usable verdict for some URLs or predates shipment. Retry after a recrawl.'
+            : 'No Search Console property on the project. Restore the matching property before checking index status.',
         }
       else
         deployment = {

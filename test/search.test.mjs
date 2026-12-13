@@ -309,7 +309,14 @@ test('segments, measure change, update correlation and postmortem', async () => 
   )
   const u = await run('search.update-impact', { updateDate: '2026-11-20' })
   assert.equal(u.data.before.endDate, '2026-11-19')
-  assert.ok(u.findings.length >= 0)
+  assert.deepEqual(u.data.daysObserved, { before: 14, after: 14 })
+  assert.equal(u.data.totals.before.clicks, 1413)
+  assert.equal(u.data.totals.after.clicks, 1712)
+  assert.equal(u.data.totals.change.clicksPct, 21.2)
+  assert.deepEqual(
+    u.findings.map((f) => f.code),
+    ['update-gain'],
+  )
   const pm = await run('search.update-winners-losers', {
     updateDate: '2026-11-20',
   })

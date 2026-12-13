@@ -235,12 +235,14 @@ test('before-after escapes URL filters before the cap and excludes one-sided row
     { changeDate: '2026-11-10', days: 7, urls: [requested, second] },
     (b) => {
       filters.push(b.dimensionFilterGroups[0].filters[0])
+      if (b.dimensions[0] === 'date') return daily(b, () => 5)
       return b.startDate < '2026-11-10'
         ? [row(requested, 35), row(second, 55)]
         : [row(requested, 75)]
     },
   )
-  assert.equal(filters.length, 2)
+  assert.equal(filters.length, 3)
+  assert.deepEqual(filters, [filters[0], filters[0], filters[0]])
   const expression = new RegExp(filters[0].expression)
   assert(expression.test(requested))
   assert(!expression.test(`${requested}1`))

@@ -68,3 +68,43 @@ gwg-seo reports run site.access-logs --params '{"file":"./traffic.log","maxBytes
 * [Cloudflare HTTP requests](https://developers.cloudflare.com/logs/reference/log-fields/zone/http_requests/) use one JSON object per line with ClientIP, ClientRequestURI or ClientRequestPath, ClientRequestUserAgent, EdgeResponseStatus and EdgeStartTimestamp as an ISO time or Unix nanoseconds.
 
 Malformed rows, clipped final records and lines over 65,536 characters are skipped with a coverage count. Reconcile that count with the export before reporting bot activity. A request does not prove indexing, citation or a human referral.
+
+## Read the sample before approving a fix
+
+Run `gwg-seo reports run site.seo-audit --params '{"url":"https://example.com/","maxPages":10}'`
+on the intended public host. The score measures a sample of fetched HTML.
+It cannot establish ranking impact, index inclusion or the behavior of an AI provider.
+
+1. Inspect `data.sample`. The limit applies to attempts. Two requested paths can
+   end at the same URL. Returned pages include HTML error responses. Usable
+   pages returned HTTP 200. A failed request has a URL and code in `data.failures`.
+   A truncated page is already among the returned pages. Its `truncated` list
+   identifies which extraction limits applied.
+2. Check each area's observed coverage. A failed start leaves the overall score
+   null. A score of zero is a measured result. A check marked `skip` contributes
+   neither earned nor possible points. No JSON-LD means the syntax check has
+   nothing to parse. The coverage check can still flag missing markup.
+3. Divide `data.points.earned` by `possible` and round to the nearest percent
+   only when the report supplies an overall score. A warning earns half of the
+   check's weight rounded down. Do not average area percentages.
+4. Inspect `checks[].affectedUrls` for page-level exceptions. The human summary
+   gives only a few examples. A passing title check can still have a short
+   title on one of ten pages. Recheck the URL you actually fixed.
+5. Confirm the same eligibility, scope and tested URLs before comparing scores.
+   A robots refusal or temporary sitemap failure leaves the affected check
+   unverified. A sitemap index counts child maps. A sitemap URL count does
+   not establish that the pages are reachable or indexed.
+
+The ten-page fictional example in `test/site-audit.test.mjs` earns 99 out of
+110 points. Two short titles cost four, a duplicate pair costs three and one
+malformed JSON-LD block costs four. The missing alt attribute on one of ten
+images passes the ratio while remaining in the affected URL list. Correcting
+one title raises the result to 103/110. Removing every image changes the
+denominator, leaving 100/107. Check why an item disappeared before claiming
+a repair or regression.
+
+> Use @getwickedgrowth/seo to audit [approved public URL] with maxPages 10.
+> Give me attempts, response counts, the skipped checks and the score fraction.
+> Name the exact affected pages, including exceptions on passing checks.
+> Suggest one change and a verification step on the same URLs. Leave missing
+> evidence unknown. Wait for my approval before editing files or posting alerts.

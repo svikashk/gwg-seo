@@ -36,7 +36,11 @@ gwg-seo reports run issues.next --project example --format markdown
 
 Sync runs a small `site.seo-audit`. With a Search Console property it also runs `reporting.action-list` and, when exact pages are configured, `index.inspect`. Supply `sources` to restrict the run. Pass `snapshots` to add findings from other saved reports. Historical snapshots can introduce new issues only. They cannot verify or reopen an existing issue.
 
-An issue ID combines the source, finding code and reported URL. Some audit findings cover a sample of pages under one ID. Read the affected URLs and the evidence before assigning a sitewide task. A larger crawl can change the sample.
+An issue ID combines the source, finding code and reported URL. Some audit findings cover a sample of pages under one ID. Read the affected URLs and the evidence before assigning a sitewide task. Page checks can list more affected addresses in `checks[].affectedUrls` than the short observation shows. Sync uses the structured list where available. An older snapshot may only have examples, so check the saved scope before relying on it.
+
+I ran two fictional pages through the crawler using in-memory responses. The first audit saw a missing description on `/guide,one`. I changed the homepage links so the second crawl reached only `/guide-two`, which had the same problem. The ledger kept both URLs. When I supplied a good description for the second guide, the issue stayed open. A later crawl reached both guides with complete descriptions and the issue moved to `resolved-observed`.
+
+Open and accepted issues retain earlier affected URLs as later warnings arrive. Once you record a shipment, its URL list stays fixed for outcome comparisons. If the same check warns on a different page, inspect `issues.sync` output under `data.outsideShipment`. Each row lists the related issue ID, check code and additional URLs. A warning on a different URL alone cannot establish a regression or a failed deployment. Review those pages separately before deciding whether the same change applies. The report groups the check under one issue ID and does not create a second ticket for those additional URLs.
 
 ### How a page gets to the top
 
@@ -71,7 +75,18 @@ gwg-seo reports run issues.update --project example --params '{"id":"abc123def45
 
 Use an actual deployment date in YYYY-MM-DD form. Include a public or access-controlled commit URL if helpful. Do not include credentials. To suppress an intentional exception, use `action: "dismiss"` with a reason. Use `action: "reopen"` before shipping a dismissed issue. A new shipment archives earlier checkpoints in `previousShipments`.
 
-A passing sample with residual exceptions cannot verify a fix. Audit verification requires a matching check and HTTP 200 for all tracked URLs. For index findings the tracker requires a usable inspection with a crawl date after the shipment day. That verifies Google's reported index state. It cannot verify the source of a code change. Redirect-chain findings only identify final URLs, so inspect the original redirect separately.
+A passing sample with residual exceptions cannot verify a fix. The aggregate audit can award full points when nine of ten pages pass. Verification requires the same start URL, an observed check with no remaining exceptions and HTTP 200 for every tracked URL. The audit can change its other sampled URLs as long as it still covers the original targets and returns a complete sample for review.
+
+| What changed | Why the issue stays pending | What to check |
+| --- | --- | --- |
+| A sampled request failed or returned an unusable response | The result cannot establish a clean sample. | Compare attempted, returned and usable counts under `data.sample` in the audit. Inspect `data.failures` and rerun. |
+| A page hit a parser limit | A truncated robots directive can hide a later noindex. | Read `pages[].truncated` and the full response. Check both long directives and excess meta tags. |
+| A page lost every image or JSON-LD block | A different page can still earn a passing alt or schema grade. | Confirm the intended image or JSON-LD still appears on the affected page. If you deliberately removed it, record that decision. |
+| A check shows `skip`, or an original URL fell outside the crawl | The tracker lacks a repeat observation. | Restore access and check the original URLs. Raise `maxPages` to at most 50. If the set cannot fit, verify it separately and document your decision. |
+
+A failed or truncated sample can leave a checkpoint at `not-checked` with `retry: true`. A later usable run replaces the pending checkpoint. A fresh warning on a complete tracked page can still establish that the same problem persists. Redirect-chain findings identify final URLs, so check the original redirect separately. The tracker cannot certify that chain from the destination alone.
+
+For index findings the tracker requires a usable inspection with a crawl date after the shipment day. A missing Search Console property keeps the checkpoint pending. Reconnect the matching property before rerunning. A fresh inspection verifies Google's reported index state. It cannot verify the source of a code change.
 
 **Copy this prompt**
 

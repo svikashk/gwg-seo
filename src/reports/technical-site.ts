@@ -135,6 +135,7 @@ export async function crawlerRules(
     'site.bot-access',
     {
       robots: endpoint,
+      robotsStatus: response.status,
       declaredGroups: [...groups].sort(),
       sitemaps: policy.getSitemaps().slice(0, 50),
       crawlers,

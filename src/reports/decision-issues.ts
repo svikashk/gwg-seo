@@ -165,7 +165,7 @@ export const issues: IssueEntry[] = [
   ),
   entry(
     'audit-sitemap',
-    'The tested sitemap could not be read or contained no entries.',
+    'The tested sitemap was missing, malformed, empty or contained invalid locations.',
     'The audit could not confirm this route to discovering pages.',
     'Check the Sitemap lines in robots.txt. Request each advertised file and inspect its root and a few listed URLs.',
     'An alternate sitemap can work even if the first one fails. A small linked site may have none.',
@@ -221,7 +221,7 @@ export const issues: IssueEntry[] = [
   ),
   entry(
     'audit-status',
-    'A sampled URL returned HTTP 400 or higher.',
+    'A sampled URL returned a final response other than HTTP 200.',
     'A visitor following that route may be unable to finish the task.',
     'Follow the exact link from the source page. Record the final status and retry transient failures before changing the link.',
     'A private account link may work only after sign-in.',

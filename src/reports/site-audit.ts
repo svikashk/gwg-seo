@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { crawlCore, inspectSitemap } from '../crawl.js'
+import { crawlCore, inspectSitemap, SitemapHttpError } from '../crawl.js'
 import type { Page } from '../html.js'
-import { type Finding, report, webUrl } from '../model.js'
+import { type Finding, GwgError, report, webUrl } from '../model.js'
 import { googleNoindex } from '../robots-directives.js'
 import { define, type RunContext } from './shared.js'
 import { crawlerRules } from './technical-site.js'
@@ -23,12 +23,22 @@ export type AuditCheck = {
   max: number
   evidence: string
   fix: string
+  /** Exact observed exceptions, even if a ratio-based check passes overall. */
+  affectedUrls?: string[]
 }
 export type SeoAuditInput = {
   start: string
   pages: Page[]
   robotsFound: boolean
-  sitemap: { url: string | null; urls: number; error?: string | null }
+  sitemap: {
+    url: string | null
+    urls: number
+    error?: string | null
+    unknown?: boolean
+    retained?: number
+    kind?: string
+    invalid?: boolean
+  }
   crawlers: { agent: string; purpose: string; allowed: boolean }[]
   /** False when robots.txt could not be evaluated: access checks are skipped. */
   robotsChecked?: boolean
@@ -42,7 +52,14 @@ const AREAS: Record<AuditCheck['area'], string> = {
   'ai-access': 'AI and search crawler access',
 }
 
-const indexable = (p: Page) => p.status === 200 && !googleNoindex(p.robots)
+const limited = (page: Page, prefix: string) =>
+  page.truncated.some((reason) => reason.startsWith(prefix))
+const indexable = (p: Page) => {
+  if (p.status !== 200 || googleNoindex(p.robots)) return false
+  if (limited(p, 'meta[name="robots"') || limited(p, 'Robots directive'))
+    return null
+  return true
+}
 const share = (n: number, d: number) => (d ? n / d : 0)
 const list = (urls: string[], max = 3) =>
   urls.slice(0, max).join(', ') +
@@ -63,8 +80,10 @@ export function scoreSeoAudit(input: SeoAuditInput) {
     status: AuditStatus,
     evidence: string,
     fix: string,
+    affected?: Page[],
   ) =>
     checks.push({
+      ...(affected ? { affectedUrls: affected.map((p) => p.url) } : {}),
       id,
       area,
       title,
@@ -105,6 +124,7 @@ export function scoreSeoAudit(input: SeoAuditInput) {
         ? `${bad.length} of ${of.length} pages ${what}: ${list(bad.map((p) => p.url))}.`
         : `All ${of.length} pages checked pass.`,
       fix,
+      bad,
     )
   }
 
@@ -133,12 +153,14 @@ export function scoreSeoAudit(input: SeoAuditInput) {
     add(
       'start-indexable',
       'indexing',
-      'Start page can be indexed',
+      'Start page permits indexing in the inspected directives',
       8,
-      indexable(home) ? 'pass' : 'fail',
-      indexable(home)
-        ? 'No noindex directive in meta robots or X-Robots-Tag.'
-        : `Indexing directive found: ${home.robots.join('; ')}.`,
+      indexable(home) === null ? 'skip' : indexable(home) ? 'pass' : 'fail',
+      indexable(home) === null
+        ? 'Robots meta tags were truncated. Check every directive in the response.'
+        : indexable(home)
+          ? 'No noindex directive in meta robots or X-Robots-Tag.'
+          : `Indexing directive found: ${home.robots.join('; ')}.`,
       'Remove noindex from pages that should appear in search.',
     )
   graded(
@@ -156,13 +178,17 @@ export function scoreSeoAudit(input: SeoAuditInput) {
     'indexing',
     'XML sitemap is readable',
     6,
-    input.sitemap.url && !input.sitemap.error && input.sitemap.urls > 0
-      ? 'pass'
-      : input.sitemap.url && !input.sitemap.error
-        ? 'warn'
-        : 'fail',
+    input.sitemap.unknown
+      ? 'skip'
+      : input.sitemap.url && !input.sitemap.error && input.sitemap.urls > 0
+        ? input.sitemap.invalid
+          ? 'warn'
+          : 'pass'
+        : input.sitemap.url && !input.sitemap.error
+          ? 'warn'
+          : 'fail',
     input.sitemap.url && !input.sitemap.error
-      ? `${input.sitemap.url} lists ${input.sitemap.urls} entries.`
+      ? `${input.sitemap.url} lists ${input.sitemap.urls} entries.${input.sitemap.kind === 'sitemapindex' ? ' These are child maps, not page counts.' : ''}${input.sitemap.invalid ? ' Invalid locations were omitted. Review the XML.' : ''}`
       : input.sitemap.error
         ? `Sitemap could not be read: ${input.sitemap.error}`
         : 'No sitemap declared in robots.txt and none at /sitemap.xml.',
@@ -242,6 +268,7 @@ export function scoreSeoAudit(input: SeoAuditInput) {
       ? `${noAlt} of ${images} images have no alt attribute.`
       : 'No images found.',
     'Add alt text to meaningful images and an empty alt to decorative ones.',
+    ok.filter((p) => p.images.missingAlt > 0),
   )
   graded(
     'lang',
@@ -255,7 +282,7 @@ export function scoreSeoAudit(input: SeoAuditInput) {
   )
 
   // Technical
-  const errors = input.pages.filter((p) => p.status >= 400)
+  const errors = input.pages.filter((p) => p.status !== 200)
   add(
     'status',
     'technical',
@@ -268,10 +295,13 @@ export function scoreSeoAudit(input: SeoAuditInput) {
         : share(errors.length, input.pages.length) <= 0.1
           ? 'warn'
           : 'fail',
-    errors.length
-      ? `${errors.length} linked pages return an error: ${list(errors.map((p) => `${p.url} (${p.status})`))}.`
-      : `All ${input.pages.length} crawled pages load.`,
-    'Fix or redirect internal links that lead to error pages.',
+    !input.pages.length
+      ? 'No page response to inspect.'
+      : errors.length
+        ? `${errors.length} sampled pages did not return HTTP 200: ${list(errors.map((p) => `${p.url} (${p.status})`))}.`
+        : `All ${input.pages.length} crawled pages load.`,
+    'Check the response and correct links that lead to error pages.',
+    errors,
   )
   const chained = input.pages.filter((p) => p.redirects.length > 1)
   add(
@@ -279,21 +309,26 @@ export function scoreSeoAudit(input: SeoAuditInput) {
     'technical',
     'No redirect chains',
     4,
-    chained.length ? 'warn' : 'pass',
-    chained.length
-      ? `${chained.length} pages are reached through 2 or more redirects: ${list(chained.map((p) => p.url))}.`
-      : 'No page was reached through more than one redirect.',
+    !input.pages.length ? 'skip' : chained.length ? 'warn' : 'pass',
+    !input.pages.length
+      ? 'No redirect path was observed.'
+      : chained.length
+        ? `${chained.length} pages are reached through 2 or more redirects: ${list(chained.map((p) => p.url))}.`
+        : 'No page was reached through more than one redirect.',
     'Link straight to the final URL and collapse chains into a single 301.',
+    chained,
   )
   add(
     'https',
     'technical',
     'Served over HTTPS',
     5,
-    input.start.startsWith('https://') ? 'pass' : 'fail',
-    input.start.startsWith('https://')
-      ? 'The site resolves to HTTPS.'
-      : 'The site is served over plain HTTP.',
+    !home ? 'skip' : home.url.startsWith('https://') ? 'pass' : 'fail',
+    !home
+      ? 'No final response was available to check the scheme.'
+      : home.url.startsWith('https://')
+        ? 'The start page responded over HTTPS.'
+        : 'The start page responded over plain HTTP.',
     'Serve every page over HTTPS and 301 HTTP to HTTPS.',
   )
   const heavy = ok.filter((p) => p.bytes > 1_500_000)
@@ -311,6 +346,9 @@ export function scoreSeoAudit(input: SeoAuditInput) {
   // Structured data
   if (home?.status === 200) {
     const t = home.structuredData.types
+    const identityIncomplete =
+      limited(home, 'script[type="application/ld+json"]') ||
+      limited(home, 'Structured data')
     add(
       'schema-home',
       'structured-data',
@@ -318,26 +356,37 @@ export function scoreSeoAudit(input: SeoAuditInput) {
       5,
       t.some((x) => /^(Organization|Corporation|LocalBusiness|Person)$/.test(x))
         ? 'pass'
-        : home.structuredData.blocks
-          ? 'warn'
-          : 'fail',
+        : identityIncomplete
+          ? 'skip'
+          : home.structuredData.blocks
+            ? 'warn'
+            : 'fail',
       home.structuredData.blocks
-        ? `JSON-LD types on the start page: ${t.join(', ') || 'none recognised'}.`
+        ? `JSON-LD types on the start page: ${t.join(', ') || 'none recognised'}.${identityIncomplete ? ' Some structured data was omitted.' : ''}`
         : 'No JSON-LD on the start page.',
       'Add Organization (or Person) and WebSite JSON-LD with name, url, logo and sameAs profiles that match the visible page.',
     )
   }
+  const blocks = ok.reduce((sum, p) => sum + p.structuredData.blocks, 0)
+  const omittedBlocks = ok.some((p) =>
+    limited(p, 'script[type="application/ld+json"]'),
+  )
   const invalid = ok.filter((p) => p.structuredData.invalidBlocks > 0)
   add(
     'schema-valid',
     'structured-data',
     'Structured data parses',
     4,
-    invalid.length ? 'fail' : 'pass',
+    invalid.length ? 'fail' : !blocks || omittedBlocks ? 'skip' : 'pass',
     invalid.length
       ? `${invalid.length} pages have JSON-LD that is not valid JSON: ${list(invalid.map((p) => p.url))}.`
-      : 'Every JSON-LD block found parses as JSON.',
-    'Fix the JSON syntax; invalid blocks are ignored by search engines.',
+      : !blocks
+        ? 'No JSON-LD blocks were available to parse.'
+        : omittedBlocks
+          ? 'Some JSON-LD blocks exceeded the inspection limit.'
+          : `All ${blocks} inspected JSON-LD blocks parsed as JSON.`,
+    'Fix the JSON syntax and retest the affected pages.',
+    invalid,
   )
   graded(
     'schema-coverage',
@@ -351,48 +400,39 @@ export function scoreSeoAudit(input: SeoAuditInput) {
   )
 
   // Crawler access
-  const blocked = (purpose: string) =>
-    input.crawlers.filter((c) => c.purpose === purpose && !c.allowed)
-  if (input.robotsChecked === false) {
-    for (const [id, title, max] of [
-      ['search-crawlers', 'Search crawlers are allowed', 10],
-      ['answer-crawlers', 'AI search and assistant fetchers are allowed', 5],
-    ] as const)
-      add(
-        id,
-        'ai-access',
-        title,
-        max,
-        'skip',
-        'robots.txt could not be evaluated.',
-        'Open /robots.txt in a browser; it should return HTTP 200 or 404, not a server error.',
-      )
-  } else {
-    const search = blocked('search')
-    add(
-      'search-crawlers',
-      'ai-access',
-      'Search crawlers are allowed',
-      10,
-      search.length ? 'fail' : 'pass',
-      search.length
-        ? `robots.txt blocks ${search.map((c) => c.agent).join(', ')} from the start page.`
-        : input.robotsFound
-          ? 'Googlebot, Bingbot and Applebot may fetch the start page.'
-          : 'No rules available. The evaluator assumes no crawl restrictions.',
-      'Check the intended policy before changing any rule that matches this path.',
+  for (const [id, title, max] of [
+    ['search-crawlers', 'Search crawlers are allowed', 10],
+    ['answer-crawlers', 'AI search and assistant fetchers are allowed', 5],
+  ] as const) {
+    const agents = input.crawlers.filter((c) =>
+      id === 'search-crawlers'
+        ? c.purpose === 'search'
+        : c.purpose === 'ai-search' || c.purpose === 'ai-user',
     )
-    const answer = [...blocked('ai-search'), ...blocked('ai-user')]
+    const unavailable = input.robotsChecked === false || !agents.length
+    const blocked = agents.filter((c) => !c.allowed)
     add(
-      'answer-crawlers',
+      id,
       'ai-access',
-      'AI search and assistant fetchers are allowed',
-      5,
-      answer.length ? 'warn' : 'pass',
-      answer.length
-        ? `robots.txt blocks ${answer.map((c) => c.agent).join(', ')}, which fetch pages for ChatGPT, Claude, Perplexity or Amazon answers.`
-        : 'The evaluator found no rule blocking the tested assistant fetchers on this path.',
-      'Check the rule against the intended policy. A disallow rule alone cannot establish whether an assistant mentions or cites this page.',
+      title,
+      max,
+      unavailable
+        ? 'skip'
+        : blocked.length
+          ? id === 'search-crawlers'
+            ? 'fail'
+            : 'warn'
+          : 'pass',
+      unavailable
+        ? 'No usable policy evaluation for this crawler group.'
+        : blocked.length
+          ? `robots.txt blocks ${blocked.map((c) => c.agent).join(', ')} from the start page.`
+          : input.robotsFound
+            ? `No rule blocked ${agents.map((c) => c.agent).join(', ')} on the tested path.`
+            : 'No robots.txt rules were available. The evaluator assumes no restrictions.',
+      unavailable
+        ? 'Check the robots.txt response for this origin and retry.'
+        : 'Check the intended policy for this path. Verify actual fetches, indexing and citations separately.',
     )
   }
 
@@ -424,6 +464,11 @@ export function scoreSeoAudit(input: SeoAuditInput) {
     }))
   return {
     score,
+    points: {
+      earned: got,
+      possible: max,
+      skipped: checks.filter((c) => c.status === 'skip').length,
+    },
     areas,
     checks,
     topFixes: findings.slice(0, 3).map((f) => f.verify),
@@ -448,15 +493,21 @@ export async function seoAudit(
     maxPages,
     maxDepth: 2,
   })
-  const pages = (crawl.result.data as { pages: Page[] }).pages
+  const { pages, attempted, failures } = crawl.result.data
   reasons.push(...crawl.result.coverage.reasons)
   const startUrl = pages[0]?.url ?? start
   let crawlers: SeoAuditInput['crawlers'] = []
   let robotsFound = false
+  let robotsChecked = false
   let declared: string[] = []
   try {
     const rules = await crawlerRules({ url: startUrl, paths: [startUrl] }, ctx)
-    robotsFound = !rules.coverage.reasons.some((r) => /No robots\.txt/.test(r))
+    robotsFound = rules.data.robotsStatus === 200
+    robotsChecked = robotsFound || [404, 410].includes(rules.data.robotsStatus)
+    if (!robotsChecked)
+      reasons.push(
+        'The robots response did not establish the published policy. Access checks were skipped.',
+      )
     reasons.push(...rules.coverage.reasons)
     declared = rules.data.sitemaps
     crawlers = rules.data.crawlers.map((c) => ({
@@ -477,10 +528,31 @@ export async function seoAudit(
       url: sitemapUrl,
       maxUrls: 5000,
     })
-    sitemap.urls = (s.data as { total: number }).total
+    sitemap.urls = s.data.total
+    sitemap.retained = s.data.entries.length
+    sitemap.kind = s.data.type
+    sitemap.invalid = s.data.invalidLocations > 0
+    if (sitemap.invalid || sitemap.retained < sitemap.urls)
+      reasons.push(...s.coverage.reasons)
   } catch (e) {
-    if (!declared.length) sitemap.url = null
-    else sitemap.error = e instanceof Error ? e.message : 'unreadable'
+    const absent =
+      e instanceof SitemapHttpError && [404, 410].includes(e.status)
+    const invalid =
+      e instanceof GwgError &&
+      ['SITEMAP_FORMAT', 'XML_INVALID', 'XML_DOCTYPE'].includes(e.code)
+    sitemap.unknown =
+      !invalid && (!absent || (!declared.length && !robotsChecked))
+    sitemap.error =
+      e instanceof SitemapHttpError
+        ? e.message
+        : e instanceof GwgError
+          ? e.code
+          : 'unreadable'
+    if (sitemap.unknown)
+      reasons.push(
+        'Sitemap availability could not be established. Retry the request before inferring a missing file.',
+      )
+    if (absent && !declared.length && robotsChecked) sitemap.url = null
   }
   const a = scoreSeoAudit({
     start: startUrl,
@@ -488,24 +560,37 @@ export async function seoAudit(
     robotsFound,
     sitemap,
     crawlers,
-    robotsChecked: crawlers.length > 0,
+    robotsChecked,
   })
   const r = report(
     'site.seo-audit',
     {
       url: startUrl,
       score: a.score,
+      points: a.points,
+      sample: {
+        attempted,
+        returned: pages.length,
+        usable: pages.filter((p) => p.status === 200).length,
+        failures: failures.length,
+        truncated: pages.filter((p) => p.truncated.length).length,
+        limit: maxPages,
+      },
+      failures: failures.map(({ url, code }) => ({ url, code })),
       areas: a.areas,
       checks: a.checks,
       topFixes: a.topFixes,
       pages: pages.map((p) => ({
         url: p.url,
         status: p.status,
+        truncated: p.truncated,
         title: p.title,
         titleLength: p.title.length,
         descriptionLength: p.description.length,
         h1: p.headings.length,
         words: p.wordCount,
+        images: p.images.total,
+        schemaBlocks: p.structuredData.blocks,
         canonical: p.canonicals[0] ?? null,
         indexable: indexable(p),
         schemaTypes: p.structuredData.types,
