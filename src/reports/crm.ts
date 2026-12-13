@@ -163,7 +163,9 @@ const schema = z.strictObject({
   compareRankings: z
     .boolean()
     .optional()
-    .describe('Request prior Search Console window as well when using site.'),
+    .describe(
+      'Request the immediately preceding equal Search Console window when using site. Check exposureReview for coverage and credited organic open pipeline on declining pages.',
+    ),
   minClicks: z
     .number()
     .int()
@@ -445,6 +447,10 @@ async function run(
       'Ranking comparisons need site without pages or both pages and previousPages.',
     )
   const reasons = [...LIMITS]
+  if (input.previousPages && !aiOnly)
+    reasons.push(
+      'Supplied search rows are assumed to describe the requested dates and the immediately preceding equal period. The exports do not verify dates, property, device, filters or completeness. Compare like for like.',
+    )
   if (
     input.conversionPageProperty ||
     input.salesforceFields?.conversionPage ||
@@ -496,14 +502,28 @@ async function run(
       })
       reasons.push(...result.reasons)
       if (
+        result.gaps.length ||
         !result.rows.length ||
         result.rows.length >= 10000 ||
         dates.endDate > addDays(today, -3)
       ) {
         incompleteSearch = true
         reasons.push(
-          'Search coverage is empty, recent or capped. Ratios and exposure comparisons are withheld.',
+          'Search coverage is incomplete, empty, recent or capped. Ratios and exposure comparisons are withheld.',
         )
+      }
+      const identities = new Set<string>()
+      for (const row of result.rows) {
+        const identity = new URL(row.page ?? '')
+        identity.hash = ''
+        if (identities.has(identity.href)) {
+          incompleteSearch = true
+          reasons.push(
+            'Overlapping page identities in Search Console. Check URL variants. This search window was withheld.',
+          )
+          return
+        }
+        identities.add(identity.href)
       }
       return result.rows.map((r) => ({
         page: r.page ?? '',
@@ -539,6 +559,7 @@ async function run(
     ...cohort,
     clicks,
     previousPages,
+    comparisonRequested: input.compareRankings,
     aiOnly,
     incompleteSearch,
     organicOnly: input.organicOnly,
@@ -591,7 +612,7 @@ export const reports = [
     category: 'reporting',
     requires: ['hubspot', 'salesforce', 'google-search-console'],
     description:
-      'Compare CRM source and landing page cohorts from HubSpot, Salesforce or an offline export. Filter to organic search, count contacts meeting both industry and stage criteria, and review pipeline alongside optional Search Console ranking losses.',
+      'Compare CRM source and landing page cohorts from HubSpot, Salesforce or an offline export. Filter to organic search, count contacts meeting both industry and stage criteria, and compare qualified open pipeline with declines in Search Console clicks and average position. Each shared deal gets one credit.',
     schema,
     run: (input, ctx) => run('crm.organic-pipeline', input, ctx),
   }),

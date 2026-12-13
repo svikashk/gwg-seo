@@ -14,7 +14,7 @@ const fields = `
   basis currency attribution qualifiedStage confidence sample limits
   status score points allowed actionable counts evidenceCoverage previousCoverage controlSummary
   oldCount newCount samples samplingStats providers models trafficScope
-  contactsRead contactsAnalyzed evidence totals customerFit conversionGoal learning commercial today next
+  contactsRead contactsAnalyzed exposureReview evidence totals customerFit conversionGoal learning commercial today next
   summary triggerCheck nextCheck nextStep interpretation criteria requests attempted
   discovered remaining bytes total count clicks impressions ctr position wordCount
   months conversion highestPositiveContribution notes dailyAverages matchedQueries hiddenQueries
@@ -28,7 +28,7 @@ const fields = `
   .split(/\s+/)
 const tables = `
   calls pairs events byChannel rows actions results pages issues checks runs byAssistant
-  landingPages byLandingPage byConversionPage topFixes failures
+  rankingExposure landingPages byLandingPage byConversionPage topFixes failures
   crawlers templates traces topPages domains anchors keywords groups linkChecks
   suggestions periods metrics crawls icons cells plan changes broken entries
 `
@@ -342,7 +342,13 @@ export function briefReport(report: Report) {
     if (value === undefined) continue
     const ref = `/data/${key}`
     const decision = key === 'today' || key === 'next'
-    if (append(brief.evidence, { ref, value }, decision ? 2600 : 1300)) {
+    if (
+      append(
+        brief.evidence,
+        { ref, value },
+        decision ? 2600 : key === 'exposureReview' ? 2300 : 1300,
+      )
+    ) {
       omitted.dataFields--
       if (Array.isArray(value)) omitted.rows -= value.length
     } else if (decision && value && typeof value === 'object') {
@@ -360,7 +366,7 @@ export function briefReport(report: Report) {
           append(
             brief.evidence,
             { ref: `${ref}/${field}`, value: v },
-            field === 'commercialEvidence' ? 1000 : 500,
+            field === 'commercialEvidence' ? 1800 : 500,
           )
       }
     }

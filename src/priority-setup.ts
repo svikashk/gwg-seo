@@ -23,6 +23,7 @@ const metrics = [
   'qualified-open-pipeline',
   'won-revenue',
   'qualified-icp',
+  'declining-pipeline',
 ] as const
 
 /** No implicit network reads. Without a terminal or a deliberate selection,
@@ -66,6 +67,7 @@ export async function today(
         '4  Qualified open pipeline from a saved organic CRM report',
         '5  Closed-won value from a saved organic CRM report',
         '6  Qualified contacts in your target industries from a saved organic CRM report',
+        '7  Qualified organic open pipeline on pages losing clicks and average position',
         'Choose a number [1] ',
       ].join('\n'),
     )
@@ -163,7 +165,7 @@ export async function today(
       )
     }
     commercial = { metric: 'organic-events', snapshot, singleOrigin: origin }
-  } else if (/^[3456]$/.test(choice)) {
+  } else if (/^[34567]$/.test(choice)) {
     const metric = metrics[Number(choice) - 3]
     if (metric === 'qualified-icp') {
       approvedRule = await currentRule()
@@ -222,6 +224,9 @@ export async function today(
         (approvedRule
           ? `Choose a cohort using customerFitProject ${project}, stage ${approvedRule.qualifiedStage} and industries ${JSON.stringify(approvedRule.industries)}. `
           : '') +
+          (metric === 'declining-pipeline'
+            ? 'Use a report with Search Console page data for this window and the preceding 28 days. Current clicks and impressions must match the ledger. '
+            : '') +
           `Enter a local organic-only crm.organic-pipeline snapshot ID for ${origin}. Use the 28 days from ${dates}. Press Enter to skip. `,
       )
     ).trim()
@@ -245,6 +250,7 @@ export async function today(
         commercial?: {
           matched: number
           customerFit?: { fingerprint: string }
+          previousWindow?: { startDate: string; endDate: string }
           origin?: string
           source?: string
           unit?: string
@@ -262,10 +268,18 @@ export async function today(
           fitSignature(approvedRule).fingerprint
       )
         return criteriaChanged()
+      const comparison = scope.previousWindow
+        ? `Compare with ${scope.previousWindow.startDate} through ${scope.previousWindow.endDate}. Confirm the same search property, channel and page grouping in both periods. The amounts show exposure only. `
+        : ''
       const answer = await ask(
-        `Use ${scope.unit} from ${scope.source}, ${scope.startDate} through ${scope.endDate}? Confirm the cohort, including that query strings and trailing slashes do not distinguish products. [y/N] `,
+        `${comparison}Use ${scope.unit} from ${scope.source}, ${scope.startDate} through ${scope.endDate}? Confirm the cohort, including that query strings and trailing slashes do not distinguish products. [y/N] `,
       )
       if (!/^y(es)?$/i.test(answer?.trim() ?? '')) return baseline
+      if (
+        scope.previousWindow &&
+        new URL((await ctx.store.project(project)).url).origin !== origin
+      )
+        return keep('The project origin changed. Restart the selection.')
       if (approvedRule) {
         const latest = await currentRule()
         if (

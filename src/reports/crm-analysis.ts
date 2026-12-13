@@ -1,5 +1,10 @@
 import { type Finding, GwgError } from '../model.js'
 import { assistant } from './ai-sources.js'
+import {
+  comparePipeline,
+  type SearchPoint,
+  summarizeExposure,
+} from './crm-exposure.js'
 import { fitIndustry, normalizeFitIndustries } from './fit-industries.js'
 import { cmp, finding } from './search-lib.js'
 import { ratio, round } from './shared.js'
@@ -80,6 +85,7 @@ export type CrmPipelineInput = {
   incompleteAssociations?: boolean
   incompleteDeals?: boolean
   incompleteSearch?: boolean
+  comparisonRequested?: boolean
 }
 
 type Group = {
@@ -252,22 +258,49 @@ function sourceOf(p: Props) {
   return !s ? '(none)' : SOURCES.has(s) ? s : 'OTHER'
 }
 
+type SearchAggregate = {
+  clicks: number
+  impressions: number
+  weighted: number
+  missing: boolean
+  variants: number
+}
+function point(row?: SearchAggregate): SearchPoint | null {
+  if (
+    !row ||
+    row.missing ||
+    !Number.isSafeInteger(row.impressions) ||
+    !Number.isSafeInteger(row.clicks) ||
+    !Number.isFinite(row.weighted)
+  )
+    return null
+  return {
+    clicks: row.clicks,
+    impressions: row.impressions,
+    position: round(row.weighted / row.impressions),
+    variants: row.variants,
+  }
+}
 function byPage(rows: PageEvidence[] | undefined) {
-  const map = new Map<
-    string,
-    { clicks: number; impressions: number; weighted: number; missing: boolean }
-  >()
+  const map = new Map<string, SearchAggregate>()
   let skipped = 0
   const seen = new Set<string>()
   for (const r of rows ?? []) {
-    if (seen.has(r.page))
+    const key = pageKey(r.page)
+    if (key === UNKNOWN) {
+      skipped++
+      continue
+    }
+    // Fragments, default ports and host case do not create another page.
+    const identity = new URL(r.page)
+    identity.hash = ''
+    if (seen.has(identity.href))
       throw new GwgError(
         'INVALID_INPUT',
         'Supply a single aggregated search row per URL per time window.',
       )
-    seen.add(r.page)
-    const key = pageKey(r.page)
-    if (key === UNKNOWN || !Number.isFinite(r.clicks) || r.clicks < 0) {
+    seen.add(identity.href)
+    if (!Number.isSafeInteger(r.clicks) || r.clicks < 0) {
       skipped++
       continue
     }
@@ -276,9 +309,19 @@ function byPage(rows: PageEvidence[] | undefined) {
       impressions: 0,
       weighted: 0,
       missing: false,
+      variants: 0,
     }
+    row.variants++
     row.clicks += r.clicks
-    if (r.impressions && r.impressions > 0 && r.position && r.position >= 1) {
+    if (
+      r.impressions &&
+      Number.isSafeInteger(r.impressions) &&
+      r.impressions >= r.clicks &&
+      r.impressions > 0 &&
+      r.position &&
+      Number.isFinite(r.position) &&
+      r.position >= 1
+    ) {
       row.impressions += r.impressions
       row.weighted += r.impressions * r.position
     } else row.missing = true
@@ -547,12 +590,17 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
   }
   for (const key of excludedCosts) costs.delete(key)
   const seenHosts = new Set([...byPath.keys()].map((k) => splitKey(k).host))
+  const requested = !!input.previousPages || !!input.comparisonRequested
+  const reviewing = requested && !input.aiOnly
   const incompleteSearch =
     !!input.incompleteSearch ||
+    search.skipped > 0 ||
+    previous.skipped > 0 ||
+    (reviewing && (!input.clicks || !input.previousPages)) ||
     (joined && !search.map.size) ||
     (!!input.previousPages && !previous.map.size)
   const comparable = !incompleteSearch && !incompleteContacts && !input.aiOnly
-  let rankingPagesCompared = 0
+
   const per1k = (g: Group, c: number) => {
     const s = shape(g)
     return {
@@ -574,15 +622,6 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
       ? [...search.map.keys()].filter((k) => seenHosts.has(splitKey(k).host))
       : []),
   ])
-  const exposure: {
-    host: string | null
-    path: string
-    previousPosition: number
-    position: number
-    previousClicks: number
-    clicks: number
-    qualifiedOpenPipeline: number
-  }[] = []
   const landingPages = [...pathKeys].map((key) => {
     const g = byPath.get(key) ?? emptyGroup()
     const organic = byOrganic.get(key) ?? emptyGroup()
@@ -590,37 +629,19 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
       before = previous.map.get(key)
     const ref = splitKey(key)
     const atRisk = shape(organic).qualifiedOpenPipeline
-    if (
-      comparable &&
-      organic.contacts &&
-      current &&
-      before &&
-      !current.missing &&
-      !before.missing &&
-      atRisk !== null
-    )
-      rankingPagesCompared++
-    if (
-      comparable &&
-      atRisk &&
-      atRisk > 0 &&
-      current &&
-      before &&
-      !current.missing &&
-      !before.missing &&
-      current.weighted / current.impressions >
-        before.weighted / before.impressions &&
-      current.clicks < before.clicks
-    ) {
-      exposure.push({
-        ...ref,
-        previousPosition: round(before.weighted / before.impressions),
-        position: round(current.weighted / current.impressions),
-        previousClicks: before.clicks,
-        clicks: current.clicks,
-        qualifiedOpenPipeline: atRisk,
-      })
-    }
+    const comparison =
+      reviewing && organic.contacts
+        ? comparePipeline(
+            point(current),
+            point(before),
+            atRisk,
+            !comparable
+              ? 'Check contact and search coverage before comparing periods.'
+              : key === UNKNOWN
+                ? 'Check the missing or withheld first landing page.'
+                : undefined,
+          )
+        : undefined
     const cost = costs.get(key)
     const value = unknown || !g.contacts ? null : shape(g).closedWonRevenue
     const gross =
@@ -664,6 +685,7 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
     return {
       ...ref,
       ...shape(g),
+      ...(comparison ? { comparison } : {}),
       ...(cost
         ? {
             investment: round(cost),
@@ -719,7 +741,8 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
     (a, b) =>
       rank(a, b) || (b.clicks ?? 0) - (a.clicks ?? 0) || cmp(a.path, b.path),
   )
-  exposure.sort((a, b) => b.qualifiedOpenPipeline - a.qualifiedOpenPipeline)
+  const { exposureReview, rankingExposure, rankingExposureTotal } =
+    summarizeExposure(landingPages, limit)
   function table(map: Map<string, Group>) {
     return [...map]
       .map(([key, g]) => ({ key, ...shape(g) }))
@@ -814,14 +837,24 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
     reasons.push(
       'Per 1,000 clicks uses only CRM organic-search first touches and observed Google page clicks. Channels and timing differ. This is a comparison, not a conversion rate or keyword attribution.',
     )
-  if (input.previousPages)
+  if (reviewing && exposureReview.status !== 'complete')
     reasons.push(
-      'Exposure requires fewer clicks and a worse impression-weighted average position on the same host and path. Qualified organic open pipeline is context, not forecast loss.',
+      'Ranking exposure coverage is ' +
+        exposureReview.status +
+        '. Compared ' +
+        exposureReview.comparedPages +
+        ' of ' +
+        exposureReview.organicPages +
+        ' organic landing groups. Check exposureReview.excluded and the per-page comparison before interpreting totals.',
+    )
+  if (reviewing)
+    reasons.push(
+      'Exposure requires fewer clicks and a worse impression-weighted position at two decimals on the same host and path. Confirm that query parameters and trailing slashes do not distinguish products. Qualified organic open pipeline provides context only. No loss is forecast.',
     )
   if (
     landingPages.length > limit ||
     findings.length > limit ||
-    exposure.length > limit ||
+    rankingExposureTotal > limit ||
     bySource.size > limit ||
     byConversion.size > limit ||
     byKeyword.size > limit ||
@@ -854,7 +887,9 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
           total.unpricedOpen ||
           total.unpricedWon
         ),
-        ...(input.previousPages ? { rankingPagesCompared } : {}),
+        ...(requested
+          ? { rankingPagesCompared: exposureReview.comparedPages }
+          : {}),
         sharedDeals: shared,
         missingDeals: missing,
         unresolvedDeals: unresolved,
@@ -892,12 +927,8 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
       })),
       landingPages: landingPages.slice(0, limit),
       landingPagesTotal: landingPages.length,
-      ...(input.previousPages
-        ? {
-            rankingExposure: exposure.slice(0, limit),
-            rankingExposureTotal: exposure.length,
-          }
-        : {}),
+      ...(reviewing ? { exposureReview } : {}),
+      ...(input.previousPages ? { rankingExposure, rankingExposureTotal } : {}),
     },
     findings: findings.slice(0, limit),
     reasons,

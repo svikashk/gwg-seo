@@ -1,6 +1,12 @@
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { LocalStore, Project } from '../store.js'
 import { eventSchema, pathOnly } from './conversions.js'
+import {
+  comparePipeline,
+  type PipelineComparison,
+  summarizeExposure,
+} from './crm-exposure.js'
 import {
   type CustomerFit,
   fitSignature,
@@ -22,6 +28,7 @@ export const commercialInput = z.strictObject({
     'qualified-contacts',
     'qualified-icp',
     'qualified-open-pipeline',
+    'declining-pipeline',
     'won-revenue',
   ]),
   singleOrigin: z
@@ -255,7 +262,10 @@ function cohortGap(d: z.infer<typeof crm>, metric: CommercialInput['metric']) {
       return 'CRM landing rows repeat or contain inconsistent qualification counts. Check the aggregate.'
     seen.add(key)
   }
-  const money = metric === 'qualified-open-pipeline' || metric === 'won-revenue'
+  const money =
+    metric === 'qualified-open-pipeline' ||
+    metric === 'won-revenue' ||
+    metric === 'declining-pipeline'
   const fields: (
     | 'contacts'
     | 'qualified'
@@ -316,9 +326,91 @@ function cohortGap(d: z.infer<typeof crm>, metric: CommercialInput['metric']) {
     return 'CRM landing amounts do not reconcile with the selected organic cohort and source total. Review currency and snapshot coverage.'
 }
 
+const searchPoint = z
+  .strictObject({
+    clicks: count,
+    impressions: count.positive(),
+    position: z.number().min(1).max(100000),
+    variants: count.min(1).max(25000),
+  })
+  .refine((p) => p.impressions >= p.variants && p.clicks <= p.impressions)
+const exposureRows = z.object({
+  previousWindow: period.extend({ days: z.literal(28) }),
+  evidence: z.object({
+    incompleteSearch: z.literal(false),
+    rankingPagesCompared: count,
+  }),
+  exposureReview: z.unknown(),
+  rankingExposure: z.unknown(),
+  rankingExposureTotal: count,
+  landingPages: z
+    .array(
+      z.object({
+        host: z.string(),
+        path: z.string(),
+        contacts: count,
+        qualifiedOpenPipeline: amount,
+        clicks: count.nullable(),
+        comparison: z
+          .strictObject({
+            current: searchPoint.nullable(),
+            previous: searchPoint.nullable(),
+            status: z.enum(['clear', 'exposed', 'excluded']),
+            reason: z.string(),
+            observedPipeline: amount,
+          })
+          .optional(),
+      }),
+    )
+    .max(500),
+})
+
+// Cross-check the whole saved comparison, including pages outside today's
+// shortlist. A missing search window cannot establish an unexposed page.
+function checkedExposure(raw: unknown, startDate: string, host: string) {
+  const parsed = exposureRows.safeParse(raw)
+  if (!parsed.success) return
+  const d = parsed.data
+  if (
+    d.previousWindow.startDate !== addDays(startDate, -28) ||
+    d.previousWindow.endDate !== addDays(startDate, -1)
+  )
+    return
+  const byPath = new Map<string, PipelineComparison>()
+  for (const row of d.landingPages) {
+    if (!row.contacts) {
+      if (row.comparison) return
+      continue
+    }
+    const pair = row.comparison
+    if (
+      !pair ||
+      (pair.current && pair.current.clicks !== row.clicks) ||
+      !isDeepStrictEqual(
+        pair,
+        comparePipeline(pair.current, pair.previous, row.qualifiedOpenPipeline),
+      )
+    )
+      return
+    if (row.host === host) byPath.set(row.path, pair)
+  }
+  const expected = summarizeExposure(d.landingPages, 500)
+  if (
+    !isDeepStrictEqual(expected.exposureReview, d.exposureReview) ||
+    !isDeepStrictEqual(expected.rankingExposure, d.rankingExposure) ||
+    expected.rankingExposureTotal !== d.rankingExposureTotal ||
+    expected.exposureReview.comparedPages !== d.evidence.rankingPagesCompared
+  )
+    return
+  const { startDate: previousStart, endDate } = d.previousWindow
+  return { byPath, previousWindow: { startDate: previousStart, endDate } }
+}
+
 export const commercialFormula =
   'Within the slots of comparable issues only, sort by base score × (1 + observed value / largest matched value), preserving base order on ties. Unmatched positions stay fixed. This is a prioritization rule. Click scenarios stay unchanged and the weight predicts no incremental sales.'
 type Evidence = {
+  comparison?: PipelineComparison
+  previousWindow?: z.infer<typeof period>
   baseRank: number
   baseScore: number
   weightedScore: number
@@ -347,6 +439,7 @@ type Comparison = {
     endDate?: string
     unit?: string
     customerFit?: ReturnType<typeof fitSignature>
+    previousWindow?: z.infer<typeof period>
     maximum?: number
     origin?: string
     excluded?: Record<string, number>
@@ -391,6 +484,8 @@ export async function prioritize(
   let dates: z.infer<typeof period>, source: string, unit: string
   const analytics = metric === 'organic-events'
   const fit = metric === 'qualified-icp'
+  const declining = metric === 'declining-pipeline'
+  let exposure: ReturnType<typeof checkedExposure>
   const uncertain = new Set<string>()
   let signature: ReturnType<typeof fitSignature> | undefined
   if (analytics) {
@@ -472,6 +567,14 @@ export async function prioritize(
           (metric === 'won-revenue'
             ? ' credited closed-won value'
             : ` ${d.qualifiedStage} qualified open pipeline`)
+    if (declining) {
+      exposure = checkedExposure(report.data.data, dates.startDate, host)
+      if (!exposure)
+        return fail(
+          'Save a complete organic CRM snapshot with two adjacent 28-day Search Console windows. Check the landing comparisons and exposure totals against the underlying rows.',
+        )
+      unit += ' on pages with fewer clicks and worse average position'
+    }
     for (const row of d.landingPages) {
       if (row.host !== host || !row.contacts) continue
       if (fit) {
@@ -484,6 +587,11 @@ export async function prioritize(
         return fail(
           'Check unknown lifecycle stages before using qualified totals.',
         )
+      if (exposure) {
+        const amount = exposure.byPath.get(row.path)?.observedPipeline
+        if (amount != null) values.set(row.path, amount)
+        continue
+      }
       const value =
         metric === 'qualified-contacts'
           ? row.qualified
@@ -534,8 +642,9 @@ export async function prioritize(
       continue
     }
     if (
-      (t && (t.startDate !== startDate || t.endDate !== endDate)) ||
-      (!t && trafficScope)
+      !declining &&
+      ((t && (t.startDate !== startDate || t.endDate !== endDate)) ||
+        (!t && trafficScope))
     ) {
       skip(
         r.id,
@@ -565,6 +674,27 @@ export async function prioritize(
       continue
     }
     const path = analytics ? u.pathname : u.pathname.replace(/\/+$/, '') || '/'
+    if (exposure) {
+      const pair = exposure.byPath.get(path)
+      const current = pair?.current
+      if (
+        !pair ||
+        pair.status === 'excluded' ||
+        !current ||
+        !t ||
+        t.startDate !== startDate ||
+        t.endDate !== endDate ||
+        t.clicks !== current.clicks ||
+        t.impressions !== current.impressions
+      ) {
+        skip(
+          r.id,
+          'exposure',
+          'Check both ranking windows and match the current clicks, impressions and dates to the issue ledger.',
+        )
+        continue
+      }
+    }
     if (uncertain.has(path)) {
       skip(
         r.id,
@@ -597,7 +727,9 @@ export async function prioritize(
             landingPath === null ? null : (values.get(landingPath) ?? null),
         }
       }),
-      metric === 'qualified-open-pipeline' || metric === 'won-revenue',
+      metric === 'qualified-open-pipeline' ||
+        metric === 'won-revenue' ||
+        metric === 'declining-pipeline',
     )
   } catch {
     return fail(
@@ -616,6 +748,7 @@ export async function prioritize(
     origin,
     excluded,
     ...(signature ? { customerFit: signature } : {}),
+    ...(exposure ? { previousWindow: exposure.previousWindow } : {}),
     startDate,
     endDate,
     unit,
@@ -644,7 +777,15 @@ export async function prioritize(
           ...r,
           why: `${r.why} ${unmatched.get(r.id)} The original position stays fixed.`,
         }
+      const pair = exposure?.byPath.get(landingPath)
+      const context =
+        pair?.previous && pair.current && exposure
+          ? ` Compared with ${exposure.previousWindow.startDate} through ${exposure.previousWindow.endDate}, clicks moved from ${pair.previous.clicks} to ${pair.current.clicks} and average position from ${pair.previous.position} to ${pair.current.position}. ${pair.reason} This measure gives context for review. It does not forecast a loss.`
+          : ''
       const commercialEvidence = {
+        ...(pair && exposure
+          ? { comparison: pair, previousWindow: exposure.previousWindow }
+          : {}),
         observed,
         landingPath,
         issuesOnPage,
@@ -666,7 +807,7 @@ export async function prioritize(
         ...r,
         rank,
         commercialEvidence,
-        why: `${r.why} ${source} recorded ${observed} ${unit} from ${startDate} to ${endDate}.${shared} ${analytics ? 'One person can trigger multiple occurrences.' : 'Stage and deal values reflect the snapshot date.'} ${applied ? `The largest matched value was ${maximum}. Weight ${weight} changed the base score of ${r.score} to ${weightedScore}.` : 'No commercial boost applied.'}`,
+        why: `${r.why} ${source} recorded ${observed} ${unit} from ${startDate} to ${endDate}.${context}${shared} ${analytics ? 'One person can trigger multiple occurrences.' : 'Stage and deal values reflect the snapshot date.'} ${applied ? `The largest matched value was ${maximum}. Weight ${weight} changed the base score of ${r.score} to ${weightedScore}.` : 'No commercial boost applied.'}`,
       }
     },
   )

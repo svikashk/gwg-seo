@@ -1,5 +1,6 @@
 import { parse } from 'csv-parse/sync'
 import { coverageGaps, encoded, GwgError, type Report } from './model.js'
+import { comparisonColumns } from './reports/crm-exposure.js'
 import { toCsv } from './reports/outcomes-analysis.js'
 
 export type ExportFormat = 'json' | 'markdown' | 'html' | 'csv' | 'evidence-csv'
@@ -282,6 +283,17 @@ function mainTable(r: Report): {
               snapshot: scope.snapshot,
               metric: scope.metric,
               commercialRule: scope.reason,
+              ...(scope.metric === 'declining-pipeline'
+                ? {
+                    previousStartDate: record(scope.previousWindow)
+                      ? scope.previousWindow.startDate
+                      : undefined,
+                    previousEndDate: record(scope.previousWindow)
+                      ? scope.previousWindow.endDate
+                      : undefined,
+                    ...comparisonColumns(e.comparison),
+                  }
+                : {}),
               ...(record(scope.customerFit)
                 ? {
                     qualifiedStage: scope.customerFit.qualifiedStage,
@@ -310,6 +322,53 @@ function mainTable(r: Report): {
     rows(d.byChannel)
   )
     return { key: 'byChannel', items: d.byChannel }
+  if (
+    r.id === 'crm.organic-pipeline' &&
+    record(d.exposureReview) &&
+    rows(d.landingPages)
+  ) {
+    const window = record(d.window) ? d.window : {}
+    const previousWindow = record(d.previousWindow) ? d.previousWindow : {}
+    const rule = record(d.customerFit) ? d.customerFit : null
+    return {
+      key: 'Organic pipeline review by landing page',
+      items: d.landingPages.map((row) => {
+        const c = record(row.comparison) ? row.comparison : {}
+        const current = record(c.current) ? c.current : {}
+        const prior = record(c.previous) ? c.previous : {}
+        const { comparison, ...landing } = row
+        return {
+          host: row.host,
+          path: row.path,
+          exposureStatus: c.status ?? 'outside organic cohort',
+          observedPipeline: c.observedPipeline ?? null,
+          currency: d.currency,
+          previousClicks: prior.clicks,
+          clicks: row.clicks,
+          previousPosition: prior.position,
+          position: current.position,
+          previousImpressions: prior.impressions,
+          impressions: current.impressions,
+          previousVariants: prior.variants,
+          variants: current.variants,
+          exposureReason: c.reason,
+          attribution: d.attribution,
+          qualifiedStage: d.qualifiedStage,
+          startDate: window.startDate,
+          endDate: window.endDate,
+          previousStartDate: previousWindow.startDate,
+          previousEndDate: previousWindow.endDate,
+          ...(rule
+            ? {
+                industryCount: rule.industryCount,
+                fitFingerprint: rule.fingerprint,
+              }
+            : {}),
+          ...landing,
+        }
+      }),
+    }
+  }
   if (
     (r.id === 'crm.organic-pipeline' || r.id === 'crm.ai-referral-pipeline') &&
     record(d.customerFit)
@@ -550,6 +609,24 @@ function highlights(value: Report) {
     const v = d[key]
     if ((typeof v === 'string' && v.trim()) || typeof v === 'number')
       items.push(`${title(key)}: ${v}`)
+  }
+  if (value.id === 'crm.organic-pipeline' && record(d.exposureReview)) {
+    const e = d.exposureReview
+    items.push(
+      `Organic search comparison · ${text(e.status)} · ${text(e.comparedPages)} of ${text(e.organicPages)} landing groups compared · ${text(e.exposedPages)} with fewer clicks, worse position and positive credit`,
+      e.observedPipeline == null
+        ? 'Qualified pipeline on declining pages is unavailable.'
+        : `Qualified pipeline on declining pages · ${d.currency ? `${text(d.currency)} ` : ''}${text(e.observedPipeline)} across all compared pages before display limits.`,
+      text(e.interpretation),
+    )
+    if (rows(d.rankingExposure))
+      for (const row of d.rankingExposure.slice(0, 3))
+        items.push(
+          `${text(row.host)}${text(row.path)} · clicks ${text(row.previousClicks)} to ${text(row.clicks)} · position ${text(row.previousPosition)} to ${text(row.position)} · ${text(d.currency)} ${text(row.qualifiedOpenPipeline)} open`,
+        )
+    if (record(e.excluded))
+      for (const [reason, count] of Object.entries(e.excluded))
+        items.push(`${text(count)} excluded · ${reason}`)
   }
   if (value.id === 'site.hreflang' && d.crawlId) {
     items.push(

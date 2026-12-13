@@ -102,7 +102,21 @@ For this fictional example you can also run `GWG_SEO_TELEMETRY=0 gwg-seo reports
 
 The guide at acme.example had **$2,000 in qualified open pipeline** and **$5,000 in closed-won deal value**. Its only organic contact had reached the sales-qualified stage and matched the requested industry. Open and won deals are separate. Adding them would overstate current pipeline.
 
+## Check the declining pages before adding amounts
+
 The guide slipped from position 4 to 7.6. The calculation weighted position 7 by 700 impressions and position 9 by 300, then divided the sum by 1,000. Clicks fell from 200 to 150. The report included the guide in `rankingExposure` because both windows had measurable positions, clicks declined, average position worsened and credited qualified organic pipeline was positive.
+
+Read `exposureReview` before summing rows. In this example the amount was USD 2,000. The review counts organic first-landing groups with a current and preceding measurement and usable qualified open credit. Search rows use the same host and path. The calculation sums clicks and weights average position by impressions, then compares positions at two decimal places. Confirm that query strings and trailing slashes do not change the product. Check the variant counts in `landingPages[].comparison`. An increase in lower-ranking variants can shift the average without any existing URL losing position.
+
+| Status | Meaning | What I would do |
+| --- | --- | --- |
+| complete | All organic landing groups were compared, including any beyond the display limit. | Inspect the largest matched page. If observedPipeline is zero, check which condition failed. |
+| partial | At least one group was comparable but coverage or numeric precision limited the total. | Read excluded and the amount warning. Quote only the measured subset. |
+| unavailable | No eligible comparison. The amount stays null. | Check the original exports and deal associations before changing the page. |
+
+In each comparison, `exposed` requires fewer clicks, a worse average position and positive qualified open credit on that page. A `clear` page contributes zero to this particular measure. An `excluded` page has no usable value. The same open deal cannot earn credit twice across two landing pages. A different attribution method can move the credit. Never sum the two methods.
+
+The organic report compares CRM contact creation dates with search activity. Those dates do not prove when a buyer first arrived. For supplied search rows, the displayed periods are assumed from the request. Confirm the original exports yourself. No inference about a keyword, a buyer or lost revenue follows from the page comparison. To use this evidence in the issue ledger, [review the two periods together](commercial-priority.md#review-pipeline-on-declining-pages).
 
 Start the investigation with this page. Split its search data by query, device and country. A change in query mix can move average position even when rankings for your most valuable query hold steady. Inspect indexing and recent edits before rewriting. The open deal may still close. The $2,000 describes the page's commercial context and gives no estimate of lost revenue.
 

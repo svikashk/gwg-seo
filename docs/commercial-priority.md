@@ -43,6 +43,35 @@ I tested five fictional contacts with Software and a minimum stage of SQL. Prici
 
 Reproduce after building with `node --test test/fit-setup.test.mjs test/fit-priority.test.mjs test/crm-fit-counts.test.mjs test/crm-compare-scope.test.mjs`. These tests use synthetic records and simulated responses.
 
+## Review pipeline on declining pages
+
+Choose **7** if the question is which entry pages deserve investigation because both clicks and average position got worse. Choose **4** if the question is where qualified open deals entered, regardless of what changed in search. These measures can point to different pages.
+
+Start with a local project and a synced issue ledger. Check the 28-day traffic dates in the menu. Select the same dates in the CRM report and the 28 days immediately before them in Search Console. Verify the same property, device filters, search type and URL grouping. For a local export, supply both `pages` and `previousPages` and mark a partial export with `incompleteSearch`. See [how to interpret the page comparisons](crm.md#check-the-declining-pages-before-adding-amounts).
+
+Only run the first command after approval to read both accounts. Replace the example property and dates. A saved offline report with the same fields works too.
+
+```sh
+gwg-seo reports run crm.organic-pipeline --params '{"provider":"hubspot","organicOnly":true,"site":"https://store.example/","startDate":"2026-11-13","endDate":"2026-12-10","compareRankings":true,"currency":"USD","qualifiedStage":"sql","attribution":"first-contact"}' --save
+gwg-seo project today example
+```
+
+Choose 7 and paste the local snapshot ID. Review the two windows and the credit rule. You can run the same comparison through Node or local MCP by setting `commercial.metric` to `declining-pipeline` and `commercial.snapshot` to that ID in `issues.next`. No provider is queried during ranking.
+
+I ran this example with a fictional shop. Each page had 1,250 impressions in the current window. Pricing received credit for one shared opportunity under the first-contact rule.
+
+| Page | Earlier to current clicks | Earlier to current position | Credited open pipeline | Decision |
+| --- | --- | --- | --- | --- |
+| /guide | 150 to 120 | 5 to 4 | USD 40,000 | Zero for this measure. Check demand and click-through rate. |
+| /pricing | 150 to 100 | 3 to 7 | USD 12,000 | Review query mix, competing results and recent edits first. |
+| /demo | Missing to 110 | Missing to 8 | USD 50,000 | Hold its rank and recover the earlier row. |
+
+Two pricing issues shared USD 12,000. I added only their `countOnce` values. The full list counted USD 12,000 once. That amount describes credited open opportunities associated with the page. The comparison cannot predict which deals will close or measure a loss caused by the decline.
+
+A mismatched date, click count or impression count holds the affected issue in place. Check `commercial.excluded.exposure`. The engine recomputes the page decisions and aggregate from the saved rows before weighting. A truncated landing table, unresolved deal total, inconsistent report or globally incomplete search period preserves the original order. Do not combine this measure with the same pipeline from option 4.
+
+Reproduce with `node --test test/exposure-priority.test.mjs test/crm-exposure.test.mjs test/crm-exposure-reconcile.test.mjs` after building.
+
 ## Reuse an aggregate from CLI, Node or local MCP
 
 The optional `commercial` object on `issues.next` reads a single local snapshot. The report itself never contacts a provider. Replace the sample ID, project and origin. An authorized GA4 preview can be saved with `gwg-seo reports run analytics.conversions --project example --save` after event selection.

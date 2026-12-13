@@ -43,6 +43,7 @@ import {
 } from './conversion-checkpoints.js'
 import { conversions, pathOnly } from './conversions.js'
 import { largeId } from './crawl-large.js'
+import { comparisonColumns } from './crm-exposure.js'
 import {
   type ControlComparison,
   checkSavedControls,
@@ -1746,6 +1747,15 @@ async function nextReport(
       notes.push(
         'The same contact must meet both the industry and minimum stage rules. This is one industry-based screen for fit. Verify the broader buyer profile separately.',
       )
+    if (commercial.metric === 'declining-pipeline') {
+      notes.push(
+        'A measured zero means the page did not meet all three criteria. Check the previous and current clicks, average positions and qualified open deal credit. This comparison does not predict lost revenue.',
+      )
+      if (commercial.excluded?.exposure)
+        reasons.push(
+          `Held ${commercial.excluded.exposure} issues in their original positions. Check for missing comparison rows or different click and impression counts in the issue ledger.`,
+        )
+    }
     if (commercial.excluded?.fit)
       reasons.push(
         `Held ${commercial.excluded.fit} issues in their original positions because the page had unresolved industry or stage evidence. Inspect qualifiedIcpUnknown in the saved cohort.`,
@@ -1792,6 +1802,13 @@ async function nextReport(
         qualifiedStage: commercial?.customerFit?.qualifiedStage,
         industryCount: commercial?.customerFit?.industryCount,
         fitFingerprint: commercial?.customerFit?.fingerprint,
+        ...(commercial?.metric === 'declining-pipeline'
+          ? {
+              previousStartDate: commercial.previousWindow?.startDate,
+              previousEndDate: commercial.previousWindow?.endDate,
+              ...comparisonColumns(r.commercialEvidence?.comparison),
+            }
+          : {}),
       })),
       commercial
         ? [
@@ -1809,6 +1826,13 @@ async function nextReport(
             'weight',
             'weightedScore',
             'commercialRule',
+            ...(commercial.metric === 'declining-pipeline'
+              ? [
+                  'previousStartDate',
+                  'previousEndDate',
+                  ...Object.keys(comparisonColumns(undefined)),
+                ]
+              : []),
             ...(commercial.customerFit
               ? ['qualifiedStage', 'industryCount', 'fitFingerprint']
               : []),
@@ -3017,7 +3041,7 @@ export const reports = [
     category: 'reporting',
     requires: ['snapshots'],
     description:
-      'Rank today’s fixes with a change, verification step, evidence, confidence, effort and an illustrative click range. Use one saved GA4 event or organic CRM measure, including qualified contacts in approved industries. Count each landing page once and exclude overlapping deployments from learning.',
+      'Rank today’s fixes with a change, verification step, evidence, confidence, effort and an illustrative click range. Use one saved GA4 event or organic CRM measure, including qualified contacts in approved industries or pipeline on pages losing clicks and position. Count each landing page once and exclude overlapping deployments from learning.',
     schema: z.strictObject({
       project: projectName,
       commercial: commercialInput.optional(),
