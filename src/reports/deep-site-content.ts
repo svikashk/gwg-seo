@@ -99,7 +99,7 @@ export async function schemaReport(input: AcquireInput, ctx: RunContext) {
   }
   reasons.push(
     'Rules check presence and basic formats from Google Search Central guides as understood at build time. Google changes eligibility; confirm with the Rich Results Test.',
-    'FAQ rich results are limited to authoritative government and health sites, and HowTo rich results are no longer shown.',
+    'Google stopped showing FAQ rich results on May 7, 2026 and HowTo rich results in 2023; that markup can still describe the page but earns no rich result.',
     'Only JSON-LD is checked; Microdata and RDFa are not parsed.',
   )
   if (unknown.size)

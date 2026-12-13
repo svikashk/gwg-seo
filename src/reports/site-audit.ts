@@ -345,7 +345,7 @@ export function scoreSeoAudit(input: SeoAuditInput) {
     ok.filter((p) => !p.structuredData.blocks),
     ok,
     'have no JSON-LD',
-    'Add the schema type that matches each page (Article, Product, SoftwareApplication, FAQPage only where the FAQ is visible).',
+    'Add the schema type that matches each page (Article, Product, SoftwareApplication, FAQPage only where the FAQ is visible; it no longer earns a Google rich result).',
   )
 
   // Crawler access

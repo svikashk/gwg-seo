@@ -49,7 +49,7 @@ export const RULES: Record<string, Rule> = {
     required: ['mainEntity'],
     recommended: [],
     restricted:
-      'Since 2023 Google shows FAQ rich results only for well-known, authoritative government and health sites.',
+      'Google stopped showing FAQ rich results on May 7, 2026. FAQPage markup is still valid and machine-readable, but it earns no rich result.',
   },
   Question: {
     required: ['name', 'acceptedAnswer'],
