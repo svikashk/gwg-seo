@@ -103,7 +103,7 @@ try {
   const names = packed.files.map((f) => f.path)
   for (const path of names)
     assert(
-      /^(dist\/|docs\/(?:[a-z0-9-]+\.md|(?:large-crawl-benchmark|benchmark-results|captured-answers)\.json)$|skills\/gwg-seo\/SKILL\.md$|package\.json$|README\.md$|PRIVACY\.md$|RELEASING\.md$|LICENSE$)/.test(
+      /^(dist\/|docs\/(?:[a-z0-9-]+\.md|(?:large-crawl-benchmark|benchmark-results|captured-answers|rollout-sample)\.json)$|skills\/gwg-seo\/SKILL\.md$|package\.json$|README\.md$|PRIVACY\.md$|RELEASING\.md$|LICENSE$)/.test(
         path,
       ),
       `Unexpected package file: ${path}`,
@@ -118,6 +118,7 @@ try {
     'docs/scheduled-evidence.md',
     'docs/report-exports.md',
     'docs/captured-answers.json',
+    'docs/rollout-sample.json',
     'skills/gwg-seo/SKILL.md',
     'LICENSE',
     'README.md',
@@ -187,6 +188,24 @@ try {
   const full = JSON.parse(demoOutput.stdout)
   const sample = full.data
   const startupMs = Math.ceil(performance.now() - started)
+  const saved = exec(
+    process.execPath,
+    [cli, 'reports', 'run', 'search.update-impact', '--params-stdin'],
+    { cwd: consumer, env, timeout: 30000 },
+  )
+  saved.child.stdin.end(
+    await readFile(join(dirname(cli), '../docs/rollout-sample.json'), 'utf8'),
+  )
+  const rollout = JSON.parse((await saved).stdout).data
+  assert.equal(rollout.source, 'daily-sample')
+  assert.equal(rollout.windowComparison.delta.clicks, -30)
+  assert.deepEqual(
+    rollout.calendar.overlaps.map((r) => [r.before, r.rollout, r.after]),
+    [[1, 3, 2]],
+  )
+  console.log(
+    'Offline rollout verified from packaged inputs with no Google credentials.',
+  )
   console.log(
     'Local archive installation through first offline report in ' +
       startupMs +

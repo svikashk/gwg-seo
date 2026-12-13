@@ -226,6 +226,22 @@ export function targetScope(r: Report) {
     const v = k === 'project' ? (asObject(d[k]).name ?? d[k]) : d[k]
     return typeof v === 'string' && v.trim() ? v : null
   })
+  if (
+    (r.id === 'search.update-impact' ||
+      r.id === 'search.update-winners-losers') &&
+    typeof d.site === 'string'
+  ) {
+    return JSON.stringify([
+      d.site,
+      d.source ?? 'legacy',
+      d.searchType ?? 'unspecified',
+      d.before,
+      d.after,
+      d.dailyComplete,
+      d.rowsAtLimit,
+      d.requestedDays,
+    ])
+  }
   const filter = asObject(d.audienceFilter)
   if (!targets.some(Boolean)) return undefined
   return JSON.stringify([

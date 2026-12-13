@@ -153,6 +153,58 @@ export function briefReport(report: Report) {
     }
   }
   if (
+    report.id === 'search.update-impact' ||
+    report.id === 'search.update-winners-losers'
+  ) {
+    for (const key of [
+      'source',
+      'requestedDays',
+      'shortened',
+      'provisional',
+      'dailyComplete',
+      'missingDays',
+      'before',
+      'after',
+      'rowsAtLimit',
+      'matchedPages',
+    ]) {
+      if (
+        data[key] !== undefined &&
+        append(brief.evidence, { ref: '/data/' + key, value: data[key] }, 600)
+      )
+        omitted.dataFields--
+    }
+    const calendar = data.calendar as Record<string, unknown> | undefined
+    if (calendar) {
+      append(
+        brief.evidence,
+        { ref: '/data/calendar/checked', value: calendar.checked },
+        100,
+      )
+      if (Array.isArray(calendar.overlaps))
+        for (const [i, event] of calendar.overlaps.slice(0, 3).entries()) {
+          for (const key of ['start', 'end', 'before', 'rollout', 'after'])
+            append(
+              brief.evidence,
+              {
+                ref: '/data/calendar/overlaps/' + i + '/' + key,
+                value: event[key],
+              },
+              140,
+            )
+        }
+    }
+    const comparison = data.windowComparison as
+      | Record<string, unknown>
+      | undefined
+    if (comparison)
+      append(
+        brief.evidence,
+        { ref: '/data/windowComparison/delta', value: comparison.delta },
+        460,
+      )
+  }
+  if (
     ['site.render-compare', 'site.cwv-history'].includes(report.id) &&
     data.sample &&
     typeof data.sample === 'object'

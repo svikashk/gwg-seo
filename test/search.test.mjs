@@ -183,7 +183,7 @@ before(async () => {
   store = new LocalStore(dir)
   ctx = {
     google: { accessToken: 't', fetch: fakeFetch },
-    now: new Date('2026-12-07T00:00:00Z'),
+    now: new Date('2026-12-07T12:00:00Z'),
     store,
   }
   await store.write('keywords-core', {

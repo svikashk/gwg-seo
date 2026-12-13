@@ -59,6 +59,104 @@ function mainTable(r: Report): {
   columns?: string[]
 } {
   const d = fields(r)
+  if (
+    r.id === 'search.update-impact' &&
+    record(d.windowComparison) &&
+    rows(d.windowComparison.daily) &&
+    record(d.calendar)
+  ) {
+    const info = {
+      source: d.source,
+      searchType: d.searchType,
+      requestedDays: d.requestedDays,
+      shortened: d.shortened,
+      provisional: d.provisional,
+      dailyComplete: d.dailyComplete,
+      calendarChecked: d.calendar.checked,
+    }
+    const entries = rows(d.daily) ? d.daily : []
+    const events = rows(d.calendar.overlaps) ? d.calendar.overlaps : []
+    const days = d.windowComparison.daily.map((row) => ({
+      ...info,
+      kind: 'day',
+      ...row,
+      position: entries.find((e) => e.date === row.date)?.position ?? null,
+      status:
+        row.period === 'rollout'
+          ? 'excluded'
+          : row.clicks == null
+            ? 'missing'
+            : 'observed',
+    }))
+    return {
+      key: 'rollout',
+      items: [
+        ...days,
+        ...events.map((row) => ({
+          ...info,
+          kind: 'overlap',
+          event: row.name,
+          sourceUrl: row.url,
+          startDate: row.start,
+          endDate: row.end,
+          beforeDays: row.before,
+          rolloutDays: row.rollout,
+          afterDays: row.after,
+        })),
+      ],
+    }
+  }
+  if (
+    r.id === 'search.update-winners-losers' &&
+    Array.isArray(d.winners) &&
+    Array.isArray(d.losers) &&
+    record(d.calendar)
+  ) {
+    const items: Row[] = []
+    for (const [direction, list] of [
+      ['winner', d.winners],
+      ['loser', d.losers],
+    ] as const) {
+      if (!rows(list)) continue
+      for (const entry of list) {
+        const a = record(entry.before) ? entry.before : {},
+          b = record(entry.after) ? entry.after : {}
+        items.push({
+          direction,
+          page: entry.key,
+          beforeClicks: a.clicks,
+          afterClicks: b.clicks,
+          beforeImpressions: a.impressions,
+          afterImpressions: b.impressions,
+          clickChange: record(entry.change) ? entry.change.clicks : null,
+          searchType: d.searchType,
+          updateDate: d.updateDate,
+          updateEndDate: d.updateEndDate,
+          shortened: d.shortened,
+          rowsAtLimit: d.rowsAtLimit,
+          calendarChecked: d.calendar.checked,
+          overlappingEvents:
+            Array.isArray(d.calendar.overlaps) && d.calendar.checked
+              ? d.calendar.overlaps.length
+              : null,
+        })
+      }
+    }
+    if (items.length) return { key: 'pageMovements', items }
+    return {
+      key: 'pageCoverage',
+      items: [
+        {
+          dailyComplete: d.dailyComplete,
+          matchedPages: d.matchedPages,
+          oneWindowOnlyCount: d.oneWindowOnlyCount,
+          rowsAtLimit: d.rowsAtLimit,
+          shortened: d.shortened,
+          calendarChecked: d.calendar.checked,
+        },
+      ],
+    }
+  }
   if (r.id === 'site.bot-access' && record(d.http) && rows(d.http.rows)) {
     const pairs = new Map<string, number>()
     const source = d.http.source
@@ -811,6 +909,43 @@ const title = (key: string) =>
 function highlights(value: Report) {
   const d = fields(value)
   const items: string[] = []
+  if (
+    (value.id === 'search.update-impact' ||
+      value.id === 'search.update-winners-losers') &&
+    record(d.calendar)
+  ) {
+    const events = rows(d.calendar.overlaps) ? d.calendar.overlaps : []
+    items.push(
+      [
+        d.source ?? 'search-console',
+        d.searchType,
+        d.shortened ? 'shortened windows' : 'requested windows',
+        d.dailyComplete
+          ? 'daily coverage complete'
+          : 'daily coverage incomplete',
+        d.calendar.checked
+          ? String(events.length) + ' overlapping events'
+          : 'calendar unchecked',
+      ].join(' · '),
+    )
+    if (record(d.windowComparison) && record(d.windowComparison.delta)) {
+      const delta = d.windowComparison.delta
+      items.push(
+        'Change in clicks ' +
+          text(delta.clicks) +
+          ' · change in impressions ' +
+          text(delta.impressions) +
+          ' · CTR change in percentage points ' +
+          text(delta.ctrPoints),
+      )
+    }
+    for (const event of events.slice(0, 5))
+      items.push(
+        text(event.name) +
+          ' · days before / during / after ' +
+          [event.before, event.rollout, event.after].map(text).join(' / '),
+      )
+  }
   if (value.id === 'site.ai-bot-fetches' && record(d.httpEvidence)) {
     const h = d.httpEvidence
     items.push(

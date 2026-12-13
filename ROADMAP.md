@@ -43,6 +43,8 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 
 ## 03 / Search, competitive and AI intelligence
 
+- [x] Align event windows with Pacific days. Reconcile live Search Console daily counts with the offline replay, record other calendar overlaps and separate uploaded samples from connected snapshots. The read-only November check matched all 43 daily rows, 14 days per side and three device groups. The page comparison matched 149 pages and excluded 160 observed in just one window. One other saved event intersected the comparison. Calendar dates came from a saved list. See [rollout analysis](docs/search-analysis.md#repeat-the-comparison-with-a-file).
+
 - [x] Compare text mentions and configured hosts separately from attached citations. Recheck complete saved model answers and keep older clipped counts separate across changes and weekly reports. See docs/manual-answers.md.
 - [x] Compare exact verified product addresses in the saved citation ledger. Withhold ambiguous or partial Analytics joins. See docs/citation-ledger.md.
 - [ ] Have independent reviewers label actual eligible answers and query wording. Keep synthetic exercises separate from field accuracy.

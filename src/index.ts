@@ -184,11 +184,18 @@ export {
   gridPoints,
   inferIntent,
 } from './reports/research-analysis.js'
+export {
+  compareRollout,
+  type RolloutEvent,
+  type RolloutObservation,
+  type RolloutOptions,
+} from './reports/rollout.js'
 export type { SuggestedEntity } from './reports/schema-generate-analysis.js'
 export { suggestStructuredData } from './reports/schema-generate-analysis.js'
 export { AI_CHANNEL, reconcileAiChannel } from './reports/search.js'
 export type { AiFeaturesInput } from './reports/search-ai-analysis.js'
 export { analyzeAiFeatures } from './reports/search-ai-analysis.js'
+export { completedRankingEvents } from './reports/search-diagnostics.js'
 export type {
   AnswerCheck,
   FaqOptions,

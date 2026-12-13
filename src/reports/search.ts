@@ -24,6 +24,12 @@ import {
 import { withAudienceInput } from './deep-search-audience.js'
 import { classifyIntent, toPrompt } from './query-prompts.js'
 import {
+  compareRollout,
+  type RolloutEvent,
+  type RolloutObservation,
+  rolloutCalendar,
+} from './rollout.js'
+import {
   cannibalization,
   ctrGaps,
   decay,
@@ -38,6 +44,7 @@ import {
   latestCompleted,
   queryBreakdown,
   queryGroups,
+  searchDay,
   seasonality,
 } from './search-diagnostics.js'
 import { forecast } from './search-forecast.js'
@@ -138,6 +145,7 @@ function eventWindows(
   ctx: RunContext,
   label: string,
   endDate = eventDate,
+  offline = false,
 ) {
   if (
     !z.iso.date().safeParse(eventDate).success ||
@@ -150,7 +158,12 @@ function eventWindows(
       'Use valid rollout dates in order spanning at most 120 days.',
     )
   const reasons: string[] = []
-  const available = daysBetween(addDays(endDate, 1), latestDay(ctx))
+  const available = offline
+    ? requested
+    : daysBetween(
+        addDays(endDate, 1),
+        addDays(searchDay(ctx.now ?? new Date()), -3),
+      )
   if (available < 1)
     throw new GwgError(
       'INVALID_DATE',
@@ -163,6 +176,11 @@ function eventWindows(
     )
     days = available
   }
+  if (eventDate < '0001-01-01' || endDate > '9998-12-31')
+    throw new GwgError(
+      'INVALID_DATE',
+      'Use dates within a four-digit calendar year with room for both windows.',
+    )
   return {
     days,
     reasons,
@@ -177,6 +195,128 @@ function eventWindows(
   }
 }
 type EventWindows = ReturnType<typeof eventWindows>
+const comparisonEvents = z
+  .array(
+    z.strictObject({
+      name: z.string().trim().min(1).max(180),
+      start: z.iso.date(),
+      end: z.iso.date(),
+    }),
+  )
+  .min(1)
+  .max(100)
+  .optional()
+  .describe(
+    'Other known events with inclusive dates. Exclude the selected rollout. Use with explicit dates only.',
+  )
+const sampleSchema = z
+  .array(
+    z.strictObject({
+      date: z.iso.date(),
+      clicks: z.number().int().nonnegative(),
+      impressions: z.number().int().nonnegative(),
+    }),
+  )
+  .min(1)
+  .max(10000)
+  .optional()
+  .describe(
+    'Local daily totals for the specified site and search type. No Google call. Requires explicit rollout dates. Supply one row per date.',
+  )
+function comparisonScope(
+  e: EventWindows,
+  requestedDays: number,
+  events?: RolloutEvent[],
+  selectedUrl?: string,
+) {
+  try {
+    const { overlaps, calendarChecked } = rolloutCalendar({
+      start: addDays(e.before.endDate, 1),
+      end: addDays(e.after.startDate, -1),
+      days: e.days,
+      events,
+      selectedUrl,
+    })
+    const calendar = {
+      checked: calendarChecked,
+      source: !calendarChecked ? null : selectedUrl ? 'google' : 'provided',
+      overlaps,
+    }
+    const notes = [
+      ...(e.days < 7
+        ? [
+            'Fewer than seven days per window. Treat the result as provisional and repeat after a full week.',
+          ]
+        : []),
+      !calendarChecked
+        ? 'No comparison calendar was supplied. Overlap with other events is unknown.'
+        : overlaps.length
+          ? 'Other recorded events intersect these dates. Inspect calendar.overlaps before assigning any explanation to a traffic change.'
+          : 'No other event in the checked calendar intersects these dates. This cannot rule out unrecorded events.',
+    ]
+    return {
+      data: {
+        calendar,
+        requestedDays,
+        shortened: e.days < requestedDays,
+        provisional: e.days < 7,
+      },
+      notes,
+    }
+  } catch (err) {
+    throw new GwgError('INVALID_INPUT', (err as Error).message)
+  }
+}
+function windowEvidence(
+  e: EventWindows,
+  observations: RolloutObservation[],
+  capped: boolean,
+  offline: boolean,
+) {
+  try {
+    const { calendarChecked, overlaps, ...result } = compareRollout({
+      start: addDays(e.before.endDate, 1),
+      end: addDays(e.after.startDate, -1),
+      days: e.days,
+      rows: observations,
+      capped,
+    })
+    return result
+  } catch (err) {
+    throw new GwgError(
+      offline ? 'INVALID_INPUT' : 'GOOGLE_RESPONSE',
+      (err as Error).message,
+    )
+  }
+}
+function savedTimeline(e: EventWindows, observations: RolloutObservation[]) {
+  const comparison = windowEvidence(e, observations, false, true)
+  const { before, after } = comparison
+  const rows: Row[] = observations
+    .filter((r) => r.date >= e.before.startDate && r.date <= e.after.endDate)
+    .map((r) => ({
+      ...r,
+      ctr: r.impressions ? r.clicks / r.impressions : 0,
+      position: 0,
+    }))
+  const complete = !before.missing.length && !after.missing.length
+  return {
+    rows,
+    before: rows.filter((r) => (r.date as string) <= e.before.endDate),
+    after: rows.filter((r) => (r.date as string) >= e.after.startDate),
+    missingDays: { before: before.missing, after: after.missing },
+    complete,
+    comparison,
+    gaps: complete
+      ? []
+      : [
+          'Incomplete daily sample. Comparisons and findings require one observation per day on both sides.',
+        ],
+    notes: [
+      'Supplied daily totals only. Site, search type and dates are user labels. No Google request, device data or positions. Check the export scope before comparing.',
+    ],
+  }
+}
 type EventScope = { site: string; searchType?: z.infer<typeof searchType> }
 
 function dailyKeys(read: { rows: Row[] }, window: Window, gaps: string[]) {
@@ -232,7 +372,8 @@ async function eventTimeline(
   const complete =
     before.length === e.days &&
     after.length === e.days &&
-    daily.rows.length < 400
+    daily.rows.length < 400 &&
+    !daily.gaps.some((g) => g.startsWith('Row limit reached'))
   if (!complete)
     reasons.push(
       'Incomplete daily series. Comparisons and findings are withheld until each day in both windows has one observation and the daily read is below its row limit.',
@@ -2206,32 +2347,43 @@ const definitions = [
     category: 'search',
     requires: ['google-search-console'],
     description:
-      'Compare equal windows outside a ranking rollout. Supply dates or use latestCompleted to discover a finished Google update from the public status feed.',
+      'Compare equal windows outside a rollout. Supply dailySample and dates offline or use Search Console with explicit dates or latestCompleted. Check overlaps and missing days.',
     schema: z.strictObject({
       site,
       searchType,
       updateDate: z.iso.date().optional(),
       updateEndDate: z.iso.date().optional(),
       latestCompleted: z.boolean().optional(),
+      comparisonEvents,
+      dailySample: sampleSchema,
       updateName: z.string().min(1).max(120).optional(),
       days: z.number().int().min(3).max(60).optional(),
     }),
     run: async (input, ctx) => {
       if (
         input.latestCompleted
-          ? input.updateDate || input.updateEndDate || input.updateName
+          ? input.updateDate ||
+            input.updateEndDate ||
+            input.updateName ||
+            input.comparisonEvents ||
+            input.dailySample
           : !input.updateDate
       )
         throw new GwgError(
           'INVALID_INPUT',
-          'Choose latestCompleted alone or provide updateDate and optional updateEndDate and updateName.',
+          'Choose latestCompleted alone or provide updateDate with optional updateEndDate, updateName, dailySample and comparisonEvents.',
         )
       const update = input.latestCompleted
-        ? await latestCompleted(ctx, latestDay(ctx))
+        ? await latestCompleted(
+            ctx,
+            addDays(searchDay(ctx.now ?? new Date()), -3),
+          )
         : {
             start: input.updateDate as string,
             end: (input.updateEndDate ?? input.updateDate) as string,
             name: input.updateName ?? null,
+            events: input.comparisonEvents,
+            skippedNewer: 0,
             source: null,
           }
       const e = eventWindows(
@@ -2240,7 +2392,24 @@ const definitions = [
         ctx,
         'update',
         update.end,
+        !!input.dailySample,
       )
+      const scope = comparisonScope(
+        e,
+        input.days ?? 14,
+        update.events,
+        update.source ?? undefined,
+      )
+      if (update.skippedNewer)
+        scope.notes.push(
+          'Newer completed updates lack a post-rollout day at the Pacific data cutoff. The selected event is the latest eligible one.',
+        )
+      const noDevices = {
+        available: false,
+        rows: [] as Row[],
+        notes: [],
+        gaps: [],
+      }
       const o = { site: input.site, searchType: input.searchType }
       const readDevices = async (window: Window) => {
         try {
@@ -2260,12 +2429,31 @@ const definitions = [
           }
         }
       }
-      const [daily, db, da] = await Promise.all([
-        eventTimeline(ctx, o, e),
-        readDevices(e.before),
-        readDevices(e.after),
-      ])
+      const [daily, db, da] = input.dailySample
+        ? ([savedTimeline(e, input.dailySample), noDevices, noDevices] as const)
+        : await Promise.all([
+            eventTimeline(ctx, o, e),
+            readDevices(e.before),
+            readDevices(e.after),
+          ])
       const { before, after, complete } = daily
+      const windowComparison =
+        'comparison' in daily
+          ? daily.comparison
+          : windowEvidence(
+              e,
+              daily.rows.map((r) => ({
+                date: r.date as string,
+                clicks: r.clicks,
+                impressions: r.impressions,
+              })),
+              daily.gaps.some((g) => g.startsWith('Row limit reached')),
+              false,
+            )
+      const present = (rows: Row[]) =>
+        input.dailySample
+          ? { ...eventTotals(rows), position: null }
+          : eventTotals(rows)
       const pre = totals(before),
         post = totals(after)
       const devicesBefore = eventKeys(db.rows, 'device', e.reasons)
@@ -2302,6 +2490,10 @@ const definitions = [
         'search.update-impact',
         {
           site: input.site,
+          searchType: input.searchType ?? 'web',
+          source: input.dailySample ? 'daily-sample' : 'search-console',
+          ...scope.data,
+          windowComparison,
           update: {
             date: update.start,
             endDate: update.end,
@@ -2313,13 +2505,13 @@ const definitions = [
           dailyComplete: complete,
           devicesOneWindowOnly,
           deviceReadAvailable: { before: db.available, after: da.available },
-          drivers: c ? clickDrivers(pre, post) : null,
+          drivers: c && !input.dailySample ? clickDrivers(pre, post) : null,
           before: windowMeta(e.before),
           after: windowMeta(e.after),
           totals: {
-            before: eventTotals(before),
-            after: eventTotals(after),
-            change: c,
+            before: present(before),
+            after: present(after),
+            change: input.dailySample && c ? { ...c, position: null } : c,
           },
           devices: c ? deviceChanges : [],
           daily: daily.rows
@@ -2327,11 +2519,15 @@ const definitions = [
               date: r.date ?? '',
               clicks: r.clicks,
               impressions: r.impressions,
-              position: r.impressions ? round(r.position, 2) : null,
+              position:
+                !input.dailySample && r.impressions
+                  ? round(r.position, 2)
+                  : null,
             }))
             .sort((x, y) => cmp(x.date, y.date)),
         },
         evidence([daily, db, da], e.reasons, [
+          ...scope.notes,
           MATCHED,
           NOT_CAUSAL,
           update.source
@@ -2359,12 +2555,13 @@ const definitions = [
     category: 'search',
     requires: ['google-search-console'],
     description:
-      'Page and segment winners and losers around an update date, with patterns by segment and starting position band.',
+      'Compare matched pages and segments outside an update. Review position bands, overlapping comparisonEvents and daily coverage.',
     schema: z.strictObject({
       site,
       searchType,
       maxRows: rowCap,
       updateDate: day,
+      comparisonEvents,
       updateEndDate: z.iso.date().optional(),
       days: z.number().int().min(3).max(60).optional(),
       segments,
@@ -2379,6 +2576,7 @@ const definitions = [
         'update',
         input.updateEndDate,
       )
+      const scope = comparisonScope(e, input.days ?? 14, input.comparisonEvents)
       const { pages, data, reasons, notes, before, after } = await eventPages(
         ctx,
         input,
@@ -2423,6 +2621,9 @@ const definitions = [
         'search.update-winners-losers',
         {
           site: input.site,
+          searchType: input.searchType ?? 'web',
+          ...scope.data,
+          source: 'search-console',
           updateDate: input.updateDate,
           updateEndDate: input.updateEndDate ?? input.updateDate,
           before: windowMeta(e.before),
@@ -2439,7 +2640,7 @@ const definitions = [
           losers: down.slice(0, max),
           patterns: { winners: patterns(up), losers: patterns(down) },
         },
-        { gaps: reasons, notes },
+        { gaps: reasons, notes: [...scope.notes, ...notes] },
         data.rowsAtLimit
           ? []
           : down

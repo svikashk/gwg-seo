@@ -212,8 +212,12 @@ const pacific = new Intl.DateTimeFormat('sv-SE', {
   day: '2-digit',
   timeZone: 'America/Los_Angeles',
 })
+export const searchDay = (date: Date) => pacific.format(date)
 const incident = z.object({
-  id: z.string().regex(/^[\w-]+$/),
+  id: z
+    .string()
+    .max(200)
+    .regex(/^[\w-]+$/),
   service_name: z.literal('Ranking'),
   external_desc: z
     .string()
@@ -243,29 +247,77 @@ export async function latestCompleted(ctx: RunContext, latest: string) {
       throw invalid
     }
   })()
-  if (!Array.isArray(data)) throw invalid
-  const events = data
-    .slice(0, 500)
-    .flatMap((item) => {
-      const parsed = incident.safeParse(item)
-      if (!parsed.success) return []
-      const x = parsed.data
-      const announced = x.updates?.some((u) => /pre[- ]?announc/i.test(u.text))
-      if (announced) return []
-      const start = pacific.format(new Date(x.begin)),
-        end = pacific.format(new Date(x.end))
-      if (start > end || end >= latest || start < addDays(latest, -480))
-        return []
-      return [
-        {
-          start,
-          end,
-          name: x.external_desc,
-          source: `https://status.search.google.com/incidents/${x.id}`,
-        },
-      ]
-    })
-    .sort((a, b) => b.end.localeCompare(a.end))
-  if (!events[0]) throw invalid
-  return events[0]
+  const events = completedRankingEvents(data, ctx.now ?? new Date()).filter(
+    (e) => e.start >= addDays(latest, -480),
+  )
+  const primary = events.find((e) => e.end < latest)
+  if (!primary) throw invalid
+  return {
+    ...primary,
+    source: primary.url,
+    events,
+    skippedNewer: events.indexOf(primary),
+  }
+}
+
+/** One parser for the public picker and live report. Never rely on feed ordering. */
+export function completedRankingEvents(data: unknown, now: Date) {
+  if (
+    !Array.isArray(data) ||
+    data.length > 10000 ||
+    !Number.isFinite(now.getTime())
+  )
+    throw new GwgError(
+      'STATUS_FEED',
+      'Use the full bounded Google Search Status incident feed.',
+    )
+  const seen = new Map<
+    string,
+    { start: string; end: string; name: string; url: string }
+  >()
+  for (const item of data) {
+    const parsed = incident.safeParse(item)
+    if (!parsed.success) continue
+    const x = parsed.data
+    if (x.updates?.some((u) => /pre[- ]?announc/i.test(u.text))) continue
+    const begin = new Date(x.begin),
+      finish = new Date(x.end)
+    if (
+      !Number.isFinite(+begin) ||
+      !Number.isFinite(+finish) ||
+      begin > finish ||
+      finish > now ||
+      /[\p{Cc}]/u.test(x.external_desc)
+    )
+      continue
+    const event = {
+      start: searchDay(begin),
+      end: searchDay(finish),
+      name: x.external_desc.trim(),
+      url: statusUrl.replace('incidents.json', 'incidents/') + x.id,
+    }
+    const prior = seen.get(x.id)
+    if (
+      prior &&
+      (prior.start !== event.start ||
+        prior.end !== event.end ||
+        prior.name !== event.name)
+    )
+      throw new GwgError(
+        'STATUS_FEED',
+        'Conflicting dates or names for the same Google incident. Check the dashboard.',
+      )
+    seen.set(x.id, event)
+  }
+  if (seen.size > 500)
+    throw new GwgError(
+      'STATUS_FEED',
+      'Too many ranking events to review. Use a bounded comparison calendar.',
+    )
+  return [...seen.values()].sort(
+    (a, b) =>
+      b.end.localeCompare(a.end) ||
+      b.start.localeCompare(a.start) ||
+      a.url.localeCompare(b.url),
+  )
 }

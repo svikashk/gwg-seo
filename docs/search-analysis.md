@@ -112,7 +112,7 @@ gwg-seo reports run search.update-winners-losers --params '{"site":"sc-domain:sh
 ```
 
 `latestCompleted` reads the [public Google Search Status feed](https://status.search.google.com/incidents.json)
-without credentials or property details. It checks up to 500 entries for a
+without credentials or property details. It reads up to 10,000 entries and accepts up to 500 completed ranking events. It looks for a
 completed Ranking event titled as an update with at least one post-rollout day
 available. It skips open events, preannouncement records and starts older than
 480 days. This can miss updates. Check the returned source against the
@@ -132,6 +132,49 @@ reported a 50% fall. A missing day suppressed that finding. The report flags
 changes of at least 10% when measured against positive prior clicks. A recent
 rollout can shorten both windows equally. Compare deploy logs, tracking,
 seasonality and competing pages before attributing a change to Google.
+
+### Repeat the comparison with a file
+
+I used the fictional [rollout sample](rollout-sample.json) to compare a local calculation with the CLI and MCP. From an installed project, run this command. From the package source checkout use `docs/rollout-sample.json` as the input path.
+
+```sh
+gwg-seo reports run search.update-impact --params-stdin --format json < node_modules/@getwickedgrowth/seo/docs/rollout-sample.json
+```
+
+| What I checked | Result |
+|---|---|
+| November 7 to 9 | 60 clicks on 300 impressions, 20% CTR |
+| November 10 to 12 | All 2,991 clicks excluded during rollout |
+| November 13 to 15 | 30 clicks on 300 impressions, 10% CTR |
+| Difference | 30 fewer clicks, down 50%. CTR fell 10 percentage points. |
+| Catalog release, November 9 to 14 | 1 day before, 3 days during and 2 days after the selected rollout |
+
+Both comparison periods include another release. I would inspect unchanged pages and repeat the comparison over settled weeks before deciding which pages to edit. The three-day sample deliberately demonstrates a provisional result.
+
+Supply 1 to 10,000 unique date rows with nonnegative whole counts. An absent date stays missing. A duplicate date stops a manual import. Set `updateDate`, an optional inclusive `updateEndDate`, and `days` from 3 to 60. The maximum rollout is 120 days. Supply up to 100 other named periods as `comparisonEvents`. Leave the primary event out. Each event has an inclusive `start`, `end` and `name`. Without a calendar, `calendar.checked` is false. An empty list of overlaps then tells you nothing about concurrent events. Overlapping events may share days. Never add their durations to infer the number of distinct days affected.
+
+The browser and offline report keep the requested length. Check `windowComparison.before.missing` and `windowComparison.after.missing`. The existing `totals` fields retain observed subtotals, while `windowComparison` withholds incomplete window totals. Raw count differences can survive zero impressions. CTR needs impressions and a percentage change needs a positive baseline. The CLI omits the traditional `totals.change` and any finding when either window has zero impressions. Only connected reads can provide device and position observations. The CSV separates calendar entries from daily rows. Filter on `kind=day` and `status=observed` before adding counts. The page CSV includes both movement directions.
+
+For local MCP pass the JSON as the `params` object of `seo_run` with `id` set to `search.update-impact`. Keep private exports off the hosted service. The library also accepts the same observations directly.
+
+```js
+import { readFile } from 'node:fs/promises'
+import { compareRollout } from '@getwickedgrowth/seo'
+const sample = JSON.parse(await readFile('node_modules/@getwickedgrowth/seo/docs/rollout-sample.json', 'utf8'))
+const result = compareRollout({
+  start: sample.updateDate, end: sample.updateEndDate, days: sample.days,
+  rows: sample.dailySample, events: sample.comparisonEvents
+})
+console.log(result.delta, result.overlaps)
+```
+
+### Align connected dates
+
+Search Console uses [inclusive Pacific dates](https://developers.google.com/webmaster-tools/v1/searchanalytics/query). The connected event reports allow three days for processing from today's Pacific date. Check `shortened` before comparing the result with a previous run. At fewer than seven days per window the report marks the result provisional. Google recommends [waiting a full week after a core update](https://developers.google.com/search/docs/ranking/core-updates). Confirm actual data availability before reporting an effect.
+
+The automatic lookup uses the other eligible completed events in the feed. Explicit dates use your supplied events only. `latestCompleted` cannot be combined with manual dates, a separate calendar or a daily sample. When using `search.update-winners-losers`, pass the dates and other events explicitly. Compare the same site, search type, actual dates, source and completeness when reviewing snapshots.
+
+To verify a property from the source checkout, configure read-only access, set `GSC_SITE`, `GWG_UPDATE_START` and `GWG_UPDATE_END` and run `node scripts/verify-rollout.mjs`. It checks seven days per side and up to 1,000 page rows per window. It reads Search Console and repeats the calculation offline in a temporary directory. The output contains dates and coverage counts. Property names, addresses, credentials and individual page results stay out of the output.
 
 ### Check missing dates before diagnosing a device or page
 

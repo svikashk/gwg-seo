@@ -36,6 +36,7 @@ Pick reports by question:
 - Search growth: `search.overview`, `search.quick-wins`, `search.striking-distance`,
   `search.ctr-gaps`, `search.cannibalization`, `search.decay`, then
   `reporting.action-list` for a ranked action list.
+- For a ranking rollout, ask for inclusive Pacific dates and the search surface. Offer search.update-impact with dailySample via --params-stdin or local MCP before a connected read. Supply other known dates in comparisonEvents. Never send private exports to hosted MCP. Use latestCompleted alone for an approved feed and property read. Check dailyComplete, shortened, calendar.checked, calendar.overlaps and windowComparison.delta. Preserve missing dates and zero baselines. Repeat provisional comparisons after a full week. Use search.update-winners-losers for matched pages only. Timing alone cannot establish a cause.
 - Something changed: `search.daily-anomalies`, `search.before-after`,
   `search.update-impact`, `search.update-winners-losers`, `site.crawl-compare`.
 - Indexing: `index.inspect`, `index.action-plan` (URL Inspection quota is small),

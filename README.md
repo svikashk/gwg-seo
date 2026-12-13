@@ -9,6 +9,7 @@ Requires Node.js 22.19 or newer. Public HTML audits need no account or API key.
 For command examples and output formats, see the [CLI guide](https://www.getwickedgrowth.com/seo/cli/).
 To check a site in your browser, open the [SEO tools directory](https://www.getwickedgrowth.com/seo/tools/).
 For HTTP status, log coverage and performance examples, read [how to verify technical findings](docs/technical-evidence.md).
+For ranking updates, [replay a daily export without credentials](docs/search-analysis.md#repeat-the-comparison-with-a-file) or compare a connected property across Pacific dates.
 For weekly visibility checks and calendar comparisons, see [how to compare the same samples](docs/reporting-evidence.md).
 For a monthly review, compare two Search Console Pages exports in the
 [monthly SEO report generator](https://www.getwickedgrowth.com/seo/tools/monthly-seo-report/).
@@ -339,8 +340,8 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `search.surfaces` | google-search-console | Clicks and impressions per Google surface (Web, Image, Video and News search results, Discover, Google News) for a window versus the previous one, each surface’s share of clicks, and its top pages. Data from the Search Console Search Analytics API. |
 | `search.template-performance` | google-search-console | Groups pages into URL templates (for example /tools/*), totals each template, and flags templates where most pages earn no clicks. |
 | `search.topic-map` | google-search-console | Cluster Search Console queries and pages into topics (TF-IDF over query words and page paths, deterministic). Per topic: pages, queries, clicks, impressions, position. Flags thin topics, demand without a dedicated page, and topics split across pages. |
-| `search.update-impact` | google-search-console | Compare equal windows outside a ranking rollout. Supply dates or use latestCompleted to discover a finished Google update from the public status feed. |
-| `search.update-winners-losers` | google-search-console | Page and segment winners and losers around an update date, with patterns by segment and starting position band. |
+| `search.update-impact` | google-search-console | Compare equal windows outside a rollout. Supply dailySample and dates offline or use Search Console with explicit dates or latestCompleted. Check overlaps and missing days. |
+| `search.update-winners-losers` | google-search-console | Compare matched pages and segments outside an update. Review position bands, overlapping comparisonEvents and daily coverage. |
 
 ### Reporting (16)
 
