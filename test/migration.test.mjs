@@ -239,3 +239,35 @@ test('migration helpers parse maps and measure topic overlap', () => {
   const p = planRedirects([{ url: 'https://a.ex.com/x' }], [], {})
   assert.equal(p.unmatchedOld.length, 1)
 })
+
+test('migration keeps case and product identity, withholding ambiguous destinations', async () => {
+  const old = 'https://old.example/products/?id=phone'
+  const target = 'https://new.example/products/?id=phone'
+  const other = 'https://new.example/products/?id=bra'
+  const plan = async (newUrls) =>
+    await runReport(
+      'site.migration-plan',
+      { oldUrls: [{ url: old, title: 'Phones' }], newUrls },
+      {},
+    )
+  const phone = { url: target, title: 'Phones' }
+  const different = { url: other, title: 'Underwear' }
+  for (const candidates of [
+    [phone, different],
+    [different, phone],
+    [phone, { url: 'https://new.example/Products/?id=phone' }],
+  ]) {
+    const r = await plan(candidates)
+    assert.equal(r.data.pairs[0].newUrl, target)
+    assert.equal(r.data.pairs[0].confidence, 'high')
+  }
+  const mismatch = await plan([different])
+  assert.equal(mismatch.data.pairs.length, 0)
+  const ambiguous = await plan([
+    phone,
+    { url: 'https://other.example/products/?id=phone' },
+  ])
+  assert.equal(ambiguous.data.pairs.length, 0)
+  assert.match(ambiguous.findings[0].observation, /tied/)
+  assert.equal(ambiguous.data.csv, 'old_url,new_url')
+})

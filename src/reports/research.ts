@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
+import { parseHTML } from 'linkedom'
 import { z } from 'zod'
 import { CrawlSession } from '../crawl.js'
+import { inspectHtml } from '../html.js'
 import { failure, GwgError, type Report, report, webUrl } from '../model.js'
 import { ahrefs, requirePaidAhrefs } from '../providers/ahrefs.js'
 import {
@@ -764,6 +766,20 @@ const profiles = define({
   },
 })
 
+// JS word boundaries treat many letters as punctuation and fail on names
+// ending in symbols (C++). Check the outside of the complete literal instead.
+// Guard a dot between letters to avoid counting a domain suffix as a brand.
+function brandPattern(input: string) {
+  const name = input.normalize('NFC').replace(/\s+/gu, ' ')
+  const literal = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const word = String.raw`[\p{L}\p{M}\p{N}\p{Pc}\p{Join_Control}]`
+  const suffix = /[+#]$/.test(name) ? '(?![+#])' : ''
+  return new RegExp(
+    String.raw`(?<!${word})(?<!${word}\.)${literal}(?!${word})(?!\.${word})${suffix}`,
+    'iu',
+  )
+}
+
 const mentions = define({
   id: 'links.unlinked-mentions',
   category: 'keywords',
@@ -804,25 +820,39 @@ const mentions = define({
     ].slice(0, input.limit ?? 25)
     const session = new CrawlSession(ctx.network)
     const checked = []
-    const brand = input.brand.toLowerCase().replace(/\s+/g, ' ')
+    const brand = brandPattern(input.brand)
     for (const url of sources) {
       try {
-        const page = await session.page(url, new URL(url).origin, {
-          keepText: true,
-        })
-        if (page.status !== 200)
+        const response = await session.html(url, new URL(url).origin)
+        if (response.status !== 200)
           throw new GwgError('HTTP_ERROR', 'Source did not return 200.')
-        const body = page.text ?? ''
-        const at = body.toLowerCase().indexOf(brand)
+        const page = inspectHtml(response)
+        // Keep the shared link and base-URL rules. The shared textContent
+        // extraction joins adjacent headings, which loses word boundaries.
+        // Reparse the same bounded response locally, without a second request.
+        const { document } = parseHTML(response.body)
+        for (const el of document.querySelectorAll(
+          'script,style,noscript,template,[hidden]',
+        ))
+          el.remove()
+        // biome-ignore lint/performance/useDomNodeTextContent: linkedom runs without layout and innerText keeps block separators.
+        const visible = (document.body?.innerText ?? '')
+          .normalize('NFC')
+          .replace(/\s+/gu, ' ')
+          .trim()
+        const body = visible.slice(0, 200000)
+        const match = brand.exec(body)
         const link = page.links.find((l) => onSite(l.url, domain))
-        const clipped = page.truncated.some(
-          (t) => t.startsWith('a[href]') || t.startsWith('Body text'),
-        )
+        const clipped =
+          visible.length > body.length ||
+          page.truncated.some(
+            (t) => t.startsWith('a[href]') || t.startsWith('Body text'),
+          )
         const state = link
           ? 'linked'
           : clipped || !body
             ? 'unknown'
-            : at < 0
+            : !match
               ? 'brand-not-seen'
               : 'candidate'
         checked.push({
@@ -830,10 +860,12 @@ const mentions = define({
           finalUrl: page.url,
           state,
           linkedUrl: link?.url ?? null,
-          excerpt:
-            at < 0
-              ? null
-              : body.slice(Math.max(0, at - 50), at + brand.length + 50),
+          excerpt: match
+            ? body.slice(
+                Math.max(0, match.index - 50),
+                match.index + match[0].length + 50,
+              )
+            : null,
           truncated: clipped,
         })
       } catch (e) {
@@ -855,7 +887,7 @@ const mentions = define({
           candidates,
         },
         [
-          'A candidate contains the supplied text but no direct domain link in the inspected HTML. Check for namesakes, scripts and tracking redirects before approaching anyone. No outreach is sent.',
+          'A candidate has a case-insensitive, standalone literal name in the inspected HTML with no direct domain link. Names joined to other letters may be missed in scripts without spaces. Check for namesakes, scripts and tracking redirects before approaching anyone. No outreach is sent.',
         ],
         candidates.map((url) => ({
           url,

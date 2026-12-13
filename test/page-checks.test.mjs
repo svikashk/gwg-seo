@@ -285,3 +285,21 @@ for (const [id, params] of Object.entries({
 }))
   test(`${id} rejects invalid input`, () =>
     assert.rejects(runReport(id, params), { code: 'INVALID_INPUT' }))
+
+test('inbound MX alone cannot establish outbound sending or make missing policies errors', async () => {
+  const r = await runReport(
+    'site.dns',
+    { domain: 'example.com' },
+    {
+      dns: {
+        ...dns,
+        resolveTxt: missing,
+        resolveMx: async () => [{ priority: 10, exchange: 'mail.example.com' }],
+      },
+    },
+  )
+  assert.equal(r.data.email.sendsMail, null)
+  assert.equal(r.data.email.hasInboundMx, true)
+  for (const code of ['spf-missing', 'dmarc-missing'])
+    assert.equal(r.findings.find((f) => f.code === code)?.severity, 'review')
+})

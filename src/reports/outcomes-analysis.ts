@@ -785,7 +785,7 @@ export function rankIssues(
       )
       if (!hasValues)
         parts.push(
-          'No page values are set in the profile, so this ranks by traffic, not business value.',
+          'No page values are set in the profile. The base score ranks by traffic where available, severity, confidence and effort.',
         )
       if (i.status === 'regressed')
         parts.push('This issue regressed after an earlier fix.')

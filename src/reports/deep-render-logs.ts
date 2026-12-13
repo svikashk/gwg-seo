@@ -70,6 +70,8 @@ const MONTHS: Record<string, string> = {
 }
 
 export type LogEntry = {
+  /** Absent when the log did not supply a request method. */
+  method?: string
   ip: string
   day: string
   path: string
@@ -81,6 +83,13 @@ export type LogEntry = {
   family: string | undefined
 }
 
+function logMethod(value: unknown) {
+  return typeof value === 'string' &&
+    /^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(value)
+    ? value
+    : undefined
+}
+
 // Decode only the user agent. Decoding the request path can conflate distinct URLs.
 function edgeRecord(
   ip: unknown,
@@ -88,6 +97,7 @@ function edgeRecord(
   target: unknown,
   code: unknown,
   ua: unknown,
+  method: unknown,
 ): LogEntry | undefined {
   if (
     typeof ip !== 'string' ||
@@ -107,6 +117,7 @@ function edgeRecord(
   return {
     ip,
     day,
+    method: logMethod(method),
     path: path.slice(0, 300),
     query: query.slice(0, 300),
     truncated: path.length > 300 || query.length > 300,
@@ -134,6 +145,7 @@ function edgeLine(line: string, fields: string[]) {
         obj.ClientRequestURI ?? obj.ClientRequestPath,
         obj.EdgeResponseStatus,
         obj.ClientRequestUserAgent,
+        obj.ClientRequestMethod,
       )
     }
     if (!fields.length) return
@@ -149,6 +161,7 @@ function edgeLine(line: string, fields: string[]) {
       uri + (query && query !== '-' ? `?${query}` : ''),
       get('sc-status'),
       decodeURIComponent(get('cs(User-Agent)') ?? ''),
+      get('cs-method'),
     )
   } catch {
     return
@@ -237,6 +250,7 @@ export async function readLog(
       const d = /^(\d{2})\/(\w{3})\/(\d{4})/.exec(m[2] ?? '')
       onEntry({
         ip: (m[1] ?? '').slice(0, 64),
+        method: logMethod(m[3]),
         day: d ? `${d[3]}-${MONTHS[d[2] ?? ''] ?? '00'}-${d[1]}` : '',
         path: path.slice(0, 300),
         query: query.slice(0, 300),

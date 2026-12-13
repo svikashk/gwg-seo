@@ -18,6 +18,12 @@ import {
   webUrl,
 } from '../model.js'
 import { LocalStore, type Project } from '../store.js'
+import {
+  type CommercialInput,
+  commercialInput,
+  type PriorityRow,
+  prioritize,
+} from './commercial-priority.js'
 import { conversions } from './conversions.js'
 import {
   addDays,
@@ -1104,17 +1110,30 @@ async function nextReport(
   input: {
     project: string
     alternates?: number
+    commercial?: CommercialInput
     format?: 'json' | 'markdown' | 'csv'
   },
   ctx: RunContext,
 ) {
   const store = storeOf(ctx)
-  await store.project(input.project)
+  const project = await store.project(input.project)
   const profile = await loadProfile(store, input.project)
   const issues = await loadIssues(store, input.project)
   const past = pastOutcomes(issues)
   const cal = calibrate(past)
-  const ranked = rankIssues(issues, profile, cal)
+  const base = rankIssues(issues, profile, cal)
+  const comparison = input.commercial
+    ? await prioritize(
+        store,
+        project,
+        issues,
+        base,
+        input.commercial,
+        todayOf(ctx),
+      )
+    : undefined
+  const ranked: PriorityRow[] = comparison?.ranked ?? base
+  const commercial = comparison?.commercial
   const picks = ranked.slice(0, 1 + (input.alternates ?? 2))
   const reasons = [
     RANK_FORMULA,
@@ -1125,13 +1144,25 @@ async function nextReport(
   const [top, ...alts] = picks
   const line = (r: Ranked) =>
     `${r.code} on ${r.urls.slice(0, 3).join(', ')}${r.urls.length > 3 ? ` and ${r.urls.length - 3} more` : ''}. Change: ${r.change} Illustrative click scenario: ${r.expectedClicks ? `${r.expectedClicks.low} to ${r.expectedClicks.high} clicks per 28 days` : 'no range (no click data for these pages)'}. Confidence ${r.confidence}, effort ${r.effort} (${r.effortLabel}). Verify: ${r.verification}`
-  const summary = top
+  const baseSummary = top
     ? [
         `Work on this today: ${line(top)}`,
         `Why: ${top.why}`,
         ...alts.map((a, i) => `Alternate ${i + 1}: ${line(a)}`),
       ].join('\n\n')
     : 'Nothing to fix: no open, accepted or regressed issues.'
+  const summary = commercial
+    ? baseSummary +
+      '\n\n' +
+      commercial.snapshot +
+      ' matched ' +
+      commercial.matched +
+      ' of ' +
+      ranked.length +
+      ' issues. ' +
+      commercial.reason
+    : baseSummary
+  if (commercial) reasons.push(commercial.reason)
   const r = report(
     'issues.next',
     render(
@@ -1143,11 +1174,34 @@ async function nextReport(
         pastOutcomes: past.length,
         calibration: cal,
         formula: RANK_FORMULA,
+        ...(commercial ? { commercial } : {}),
         summary,
       },
       input.format,
-      picks.map(rankRow),
-      RANK_COLUMNS,
+      picks.map((r) => ({
+        ...rankRow(r),
+        snapshot: commercial?.snapshot,
+        metric: commercial?.metric,
+        observed: r.commercialEvidence?.observed,
+        unit: r.commercialEvidence?.unit,
+        baseRank: r.commercialEvidence?.baseRank,
+        weight: r.commercialEvidence?.weight,
+        weightedScore: r.commercialEvidence?.weightedScore,
+        commercialRule: commercial?.reason,
+      })),
+      commercial
+        ? [
+            ...RANK_COLUMNS,
+            'snapshot',
+            'metric',
+            'observed',
+            'unit',
+            'baseRank',
+            'weight',
+            'weightedScore',
+            'commercialRule',
+          ]
+        : RANK_COLUMNS,
       summary,
     ),
     reasons,
@@ -1936,9 +1990,10 @@ export const reports = [
     category: 'reporting',
     requires: ['snapshots'],
     description:
-      'What to work on today for the most organic growth: the top issue and two alternates, each with evidence, affected URLs, the exact change, an expected click range, confidence, effort and a why that cites the data and past outcomes.',
+      'What to work on today for the most organic growth: the top issue and two alternates, each with evidence, affected URLs, the exact change, an expected click range, confidence, effort and a why that cites the data and past outcomes. Optionally prioritize comparable pages using a saved organic GA4 event or CRM cohort.',
     schema: z.strictObject({
       project: projectName,
+      commercial: commercialInput.optional(),
       alternates: z
         .number()
         .int()

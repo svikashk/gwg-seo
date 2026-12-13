@@ -40,6 +40,8 @@ An issue ID combines the source, finding code and reported URL. Some audit findi
 
 ### How a page gets to the top
 
+Run `gwg-seo project today example` to choose the base ranking, a confirmed GA4 event or a saved organic CRM measure. See [daily commercial priorities](commercial-priority.md) for the exact matching rules and worked examples. The weekly schedule keeps the base ranking.
+
 `issues.next` returns one recommendation and two alternatives by default. Set `alternates` between 0 and 10. Each entry includes the evidence, change, verification step, effort, score, confidence weight and explanation.
 
 The priority score is impact times confidence divided by effort. Impact starts with clicks plus one percent of impressions plus one. Family, page value, severity and historical outcomes multiply that starting number. Higher profile values receive a larger multiplier, up to three. An error multiplies impact by 1.5. Effort is a fixed weight from one to five. The family weights, confidence values and illustrative click ranges are assumptions. Read the returned formula before using them. They are neither estimated revenue nor probabilities of success.

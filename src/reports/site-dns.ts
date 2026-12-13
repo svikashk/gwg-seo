@@ -252,7 +252,7 @@ export async function dnsCheck(
   const at = `dns:${domain}`
   const f: Finding[] = []
   const nullMx = mx.length === 1 && mx[0]?.exchange === ''
-  const sendsMail = mx.length > 0 && !nullMx
+  const hasInboundMx = mx.length > 0 && !nullMx
   const failed = (kind: string) => errors.some((e) => e.startsWith(`${kind}:`))
   if (!failed('TXT') && spfRecords.length === 0)
     f.push(
@@ -261,7 +261,7 @@ export async function dnsCheck(
         at,
         `No SPF (v=spf1) TXT record at ${domain}.`,
         `Run dig +short TXT ${domain} and publish one SPF record listing every service that sends as this domain.`,
-        sendsMail ? 'error' : 'review',
+        'review',
       ),
     )
   else if (spfRecords.length > 1)
@@ -310,7 +310,7 @@ export async function dnsCheck(
         at,
         `No DMARC record at _dmarc.${domain}.`,
         `Run dig +short TXT _dmarc.${domain}; start with v=DMARC1; p=none; rua=mailto:... and tighten once reports are clean.`,
-        sendsMail ? 'error' : 'review',
+        'review',
       ),
     )
   else if (dmarc?.policy === 'none')
@@ -352,6 +352,7 @@ export async function dnsCheck(
     )
   const reasons = [
     'Records come from one recursive resolver at one moment; caches and TTLs can delay changes.',
+    'MX records describe inbound mail routing. Confirm outbound sending with the domain owner before changing SPF or DMARC.',
     'CAA is read at the exact name only; CAs also climb to parent domains.',
   ]
   if (!input.dkimSelectors?.length)
@@ -365,7 +366,14 @@ export async function dnsCheck(
     {
       domain,
       records: { a, aaaa, cname, mx, ns, txt: txt.slice(0, 50), caa, soa },
-      email: { sendsMail, nullMx, spf, dmarc, dkim },
+      email: {
+        sendsMail: null,
+        hasInboundMx: failed('MX') ? null : hasInboundMx,
+        nullMx,
+        spf,
+        dmarc,
+        dkim,
+      },
       errors,
     },
     reasons,

@@ -88,6 +88,7 @@ gwg-seo reports run project.profile --project example --params '{"action":"set",
 gwg-seo reports run project.baseline --project example
 gwg-seo reports run issues.sync --project example
 gwg-seo reports run issues.next --project example --format markdown
+gwg-seo project today example --format markdown
 gwg-seo reports run issues.update --project example --params '{"id":"<issue-id>","action":"ship","date":"2026-12-01"}'
 gwg-seo reports run issues.outcomes --project example
 gwg-seo reports run reporting.progress --project example --format csv
@@ -98,8 +99,9 @@ gwg-seo schedule --project example --install  # opt-in: writes and loads them
 `issues.next` ranks by score = impact x confidence / effort, where impact is the
 affected pages' recent clicks and impressions, scaled by the kind of fix, your
 page values and severity, and a multiplier learned from your own past outcomes
-(bounded to 0.75 to 1.25). Without page values it ranks by traffic and says so;
-it never invents money figures. `issues.outcomes` reports a checkpoint only once
+(bounded to 0.75 to 1.25). Use [the interactive daily review](docs/commercial-priority.md)
+to compare this base ranking with one confirmed GA4 event or one organic
+CRM measure. Missing evidence leaves the affected positions unchanged. `issues.outcomes` reports a checkpoint only once
 its after-window is complete in Search Console. The scheduled weekly job runs
 `issues.sync`, `issues.outcomes` and `reporting.progress`; the daily job runs
 URL Inspection on conversion pages. Regressions and new error findings go to
@@ -184,7 +186,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `site.broken-url-redirects` | web | Find broken internal URLs (from a crawl and, optionally, Search Console pages with impressions) and suggest redirect targets among live pages. |
 | `site.canonicals` | web | Find canonical chains and loops, canonicals to redirected, noindex, error, or robots-blocked URLs, protocol/host/trailing-slash mismatches, non-canonical sitemap URLs, and internal links to non-canonical URLs. |
 | `site.crawl` | web | Crawl same-origin HTML links under page, depth, robots, request, and byte limits. Optionally seeds from sitemaps declared in robots.txt. Includes duplicate-title observations. |
-| `site.crawl-budget` | local-file, snapshots, web | Join a saved large crawl with a local access log: verified Google and Bing crawler requests by URL template and depth, fetches spent on redirects, errors, noindex and parameter URLs, and important pages not fetched in the log window. |
+| `site.crawl-budget` | local-file, snapshots, web | Join a saved large crawl with a local access log: verified Google and Bing crawler requests by URL template and depth, important URLs attempted and served a direct 2xx GET, separate 3xx/4xx/5xx counts, and requests for noindex and parameter URLs. |
 | `site.crawl-compare` | snapshots | Compare two saved crawls: added/removed pages, status, title, canonical, and indexing changes, plus new and absent findings. Pass two IDs, or a url to compare its latest two. Large crawls are compared by streaming from disk. |
 | `site.crawl-large` | web, snapshots | Crawl up to 1,000,000 same-origin pages to local disk with checkpoints and resume. Exports every page to CSV and JSONL and summarizes status codes, indexability, depth, duplicate titles, descriptions and content, sitemap orphans, redirect chains, slow pages and URL templates. |
 | `site.crawl-list` | snapshots | List saved crawl snapshots for a start URL, newest first. With large=true, include disk-backed crawls and their resume status. |
@@ -278,7 +280,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `crm.ai-referral-pipeline` | hubspot, salesforce, google-search-console | Compare qualified contacts and attributed deal value by assistant and landing page using first-touch signals from HubSpot, Salesforce or an offline export. Search Console context is optional. |
 | `crm.organic-pipeline` | hubspot, salesforce, google-search-console | Compare CRM source and landing page cohorts from HubSpot, Salesforce or an offline export. Filter to organic search, define qualification and ICP, and review pipeline alongside optional Search Console ranking losses. |
 | `issues.list` | snapshots | List issues in a project ledger, optionally filtered by status, with their evidence, change and history. |
-| `issues.next` | snapshots | What to work on today for the most organic growth: the top issue and two alternates, each with evidence, affected URLs, the exact change, an expected click range, confidence, effort and a why that cites the data and past outcomes. |
+| `issues.next` | snapshots | What to work on today for the most organic growth: the top issue and two alternates, each with evidence, affected URLs, the exact change, an expected click range, confidence, effort and a why that cites the data and past outcomes. Optionally prioritize comparable pages using a saved organic GA4 event or CRM cohort. |
 | `issues.outcomes` | snapshots, google-search-console, web | For shipped fixes at 7, 28, 56 and 90 days: confirms the fix is live by re-running the check that raised it, and compares equal Search Console windows before and after with a noise guard and a year-over-year adjustment. |
 | `issues.sync` | web, snapshots | Run the web audit (plus the search action list and conversion page index checks when Search Console is configured) and keep a local issue ledger: new findings open, repeated ones update, only explicitly rechecked findings close, and fixed ones that come back are flagged as regressions. |
 | `issues.update` | snapshots | Accept, dismiss (with a reason), reopen or mark an issue shipped (with date, note and optional commit URL). Dismissed issues stay dismissed across syncs. |

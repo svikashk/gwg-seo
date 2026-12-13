@@ -9,6 +9,7 @@ import { importSearchCsv } from './import.js'
 import { installSkill, mcpConfig, packageVersion } from './install.js'
 import { serveMcp } from './mcp.js'
 import { encoded, failure, GwgError, type Report } from './model.js'
+import { today } from './priority-setup.js'
 import { describeReport, listReports, runReport } from './registry.js'
 import { renderReport } from './render.js'
 import {
@@ -31,6 +32,7 @@ const help = `GWG SEO: local website audits and search reports
   gwg-seo reports run <id> --params '{}' Run a report
   gwg-seo project add <name> --url <url> Save a local project
   gwg-seo project list|show|remove [name]
+  gwg-seo project today <name>               Choose the outcome for today's priorities
   gwg-seo project conversions <name>         Choose a GA4 event with a preview
     [--property ID] [--event NAME] [--label TEXT] [--confirm] or --clear --confirm
   gwg-seo auth login --client <file>    Google Desktop OAuth client JSON
@@ -307,6 +309,24 @@ async function main() {
     }
   }
   if (command === 'project') {
+    if (action === 'today') {
+      exact(3)
+      const prompt =
+        process.stdin.isTTY && process.stderr.isTTY
+          ? createInterface({ input: process.stdin, output: process.stderr })
+          : undefined
+      try {
+        const result = await today(
+          requireValue(name, 'project name'),
+          { store, google: { store } },
+          prompt ? (q) => prompt.question(q) : undefined,
+        )
+        await emit(result, true)
+      } finally {
+        prompt?.close()
+      }
+      return
+    }
     if (action === 'conversions') {
       exact(3)
       await emit(await setupGoal(requireValue(name, 'project name')))

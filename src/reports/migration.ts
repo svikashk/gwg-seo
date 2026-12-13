@@ -383,7 +383,9 @@ async function migrationPlan(
       finding(
         'migration-no-match',
         u.url,
-        `No new URL scored at least ${input.minScore ?? 0.35} (best ${u.bestScore}).`,
+        u.ambiguous
+          ? `Multiple destinations tied at ${u.bestScore}. Check the host, path, query and page intent.`
+          : `No new URL scored at least ${input.minScore ?? 0.35} (best ${u.bestScore}).`,
         'Pick a destination by hand, or decide the page is retired and should return 410.',
       ),
     )

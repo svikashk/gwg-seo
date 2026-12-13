@@ -1,134 +1,310 @@
-import type { Finding } from '../model.js'
+import { type Finding, GwgError, integer } from '../model.js'
 import { finding, median, pct } from './search-lib.js'
-import { pctChange, ratio, round } from './shared.js'
+import { daysBetween, pctChange, round } from './shared.js'
 
-/*
- * Pure analysis behind search.ai-features: no network, file or credential
- * access, so the same function runs in the CLI, MCP and the browser tool
- * (which feeds it a Search Console Generative AI report export).
- */
-
-export type PageMetrics = { page: string; clicks: number; impressions: number }
-export type DayMetrics = { date: string; clicks: number; impressions: number }
+/* Pure analysis shared by API and export callers. No Google fetches here. */
+type Sum = { clicks: number; impressions: number }
+export type PageMetrics = Sum & { page: string }
+export type DayMetrics = Sum & { date: string }
+type Period = {
+  startDate: string
+  endDate: string
+  site?: string
+  searchType?: string
+  filters?: string
+}
 export type AiFeaturesInput = {
-  /** AI-feature (generative AI) rows per page for the current period. */
   ai: PageMetrics[]
-  /** AI-feature rows per page for the previous period, when available. */
   previousAi?: PageMetrics[] | null
-  /** Overall Search rows per page for the current period, for AI share. */
   overall?: PageMetrics[] | null
   daily?: DayMetrics[] | null
-  /** AI impressions a page needs before it is judged (default 50). */
   minImpressions?: number
   limit?: number
+  /** Supplying metadata requires matching comparison windows. Legacy CSV callers can explicitly inspect warnings when no ranges are available. */
+  periods?: {
+    current: Period
+    previous?: Period | null
+    overall?: Period | null
+  }
+  /** A row cap can remove URLs from a total while leaving matched page rows useful. */
+  capped?: { ai?: boolean; previousAi?: boolean; overall?: boolean }
 }
 
-type Sum = { clicks: number; impressions: number }
-const AI_MIN_IMPRESSIONS = 50
+function validDay(value: string) {
+  return (
+    /^\d{4}-\d\d-\d\d$/.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0, 10) === value
+  )
+}
+function validPeriod(w: Period | undefined | null): w is Period {
+  return (
+    !!w &&
+    validDay(w.startDate) &&
+    validDay(w.endDate) &&
+    w.startDate <= w.endDate
+  )
+}
+function matches(
+  current: Period,
+  other: Period | undefined | null,
+  previous: boolean,
+) {
+  if (!validPeriod(other)) return false
+  if (
+    current.site !== other.site ||
+    current.filters !== other.filters ||
+    (current.searchType ?? 'web') !== (other.searchType ?? 'web')
+  )
+    return false
+  return previous
+    ? other.endDate < current.startDate &&
+        daysBetween(current.startDate, current.endDate) ===
+          daysBetween(other.startDate, other.endDate)
+    : current.startDate === other.startDate && current.endDate === other.endDate
+}
+
+function add(target: Sum, row: Sum) {
+  if (
+    !Number.isSafeInteger(row.clicks) ||
+    !Number.isSafeInteger(row.impressions) ||
+    row.clicks < 0 ||
+    row.impressions < 0 ||
+    !Number.isSafeInteger(target.clicks + row.clicks) ||
+    !Number.isSafeInteger(target.impressions + row.impressions)
+  )
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Use nonnegative whole click and impression counts. Preserve missing data separately from observed zero.',
+    )
+  target.clicks += row.clicks
+  target.impressions += row.impressions
+}
 
 function byPage(rows: PageMetrics[] | null | undefined) {
-  const m = new Map<string, Sum>()
-  for (const r of rows ?? []) {
-    const cur = m.get(r.page) ?? { clicks: 0, impressions: 0 }
-    cur.clicks += r.clicks
-    cur.impressions += r.impressions
-    m.set(r.page, cur)
+  const map = new Map<string, Sum>()
+  for (const row of rows ?? []) {
+    if (typeof row.page !== 'string' || !row.page.trim())
+      throw new GwgError('INVALID_INPUT', 'Each row needs a page URL.')
+    const current = map.get(row.page) ?? { clicks: 0, impressions: 0 }
+    add(current, row)
+    map.set(row.page, current)
   }
-  return m
+  return map
 }
-const metrics = (v: Sum | undefined) => ({
-  clicks: v?.clicks ?? 0,
-  impressions: v?.impressions ?? 0,
-  ctr: round(ratio(v?.clicks ?? 0, v?.impressions ?? 0), 4),
-})
-function total(m: Map<string, Sum>) {
-  let clicks = 0
-  let impressions = 0
-  for (const v of m.values()) {
-    clicks += v.clicks
-    impressions += v.impressions
+function rate(value: number) {
+  // Preserve very small observed rates instead of rounding them down to zero.
+  return round(value, 4) || value
+}
+function metrics(v: Sum) {
+  return {
+    clicks: v.clicks,
+    impressions: v.impressions,
+    ctr: v.impressions ? rate(v.clicks / v.impressions) : null,
   }
-  return { clicks, impressions, ctr: round(ratio(clicks, impressions), 4) }
+}
+function total(rows: Map<string, Sum>) {
+  const sum = { clicks: 0, impressions: 0 }
+  for (const value of rows.values()) add(sum, value)
+  return metrics(sum)
+}
+function share(value: number, denominator: number | undefined) {
+  return denominator && value <= denominator ? rate(value / denominator) : null
+}
+
+/** Validate requested secondary sources independently of the primary page report. */
+export function validateAiPages(rows: PageMetrics[]) {
+  total(byPage(rows))
+}
+
+export function aiSeries(rows: DayMetrics[], period?: Period) {
+  const dates = new Map<string, Sum>()
+  for (const row of rows) {
+    if (
+      !validDay(row.date) ||
+      (period && (row.date < period.startDate || row.date > period.endDate))
+    )
+      throw new GwgError(
+        'INVALID_DATE',
+        'Daily rows require real dates within the current reporting period.',
+      )
+    if (dates.has(row.date))
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Daily rows must have distinct dates.',
+      )
+    const sum = { clicks: 0, impressions: 0 }
+    add(sum, row)
+    dates.set(row.date, sum)
+  }
+  return [...dates]
+    .map(([date, d]) => ({ date, ...metrics(d) }))
+    .sort((a, b) => a.date.localeCompare(b.date))
 }
 
 export function analyzeAiFeatures(input: AiFeaturesInput) {
-  const min = input.minImpressions ?? AI_MIN_IMPRESSIONS
-  const limit = input.limit ?? 25
+  const min = integer(input.minImpressions, 50, 1_000_000_000, 'minImpressions')
+  const limit = integer(input.limit, 25, 1000, 'limit')
+  const warnings: string[] = []
+  const periods = input.periods
+  if (periods && !validPeriod(periods.current))
+    throw new GwgError(
+      'INVALID_DATE',
+      'Provide valid start and end dates for the current period.',
+    )
+  if (periods && (periods.current.searchType ?? 'web') !== 'web')
+    throw new GwgError('INVALID_INPUT', 'Use Web Search rows for this report.')
+  const daily = aiSeries(input.daily ?? [], periods?.current)
+  const missingDays =
+    periods && input.daily
+      ? daysBetween(periods.current.startDate, periods.current.endDate) -
+        daily.length
+      : null
+  if (missingDays)
+    warnings.push(
+      `${missingDays} dates have no daily AI row. No zero values were inserted. Aggregate period changes were withheld.`,
+    )
   const now = byPage(input.ai)
-  const hasPrevious =
-    Array.isArray(input.previousAi) && input.previousAi.length > 0
   const before = byPage(input.previousAi)
-  const hasOverall = Array.isArray(input.overall) && input.overall.length > 0
   const all = byPage(input.overall)
+  if (!now.size)
+    warnings.push('No current AI page rows. Counts and CTR are unavailable.')
+  if (input.previousAi && !before.size)
+    warnings.push('No previous AI page rows. Period changes are unknown.')
+  if (input.overall && !all.size)
+    warnings.push('No overall Web page rows. AI shares are unknown.')
+  if (!periods && (before.size || all.size))
+    warnings.push(
+      'Export dates and filters were not verified. Confirm the same property, scope and filters, equal non-overlapping comparison windows and matching Web dates before interpreting changes or shares.',
+    )
+  const compare =
+    !!before.size &&
+    (!periods || matches(periods.current, periods.previous, true))
+  const denominator =
+    !!all.size && (!periods || matches(periods.current, periods.overall, false))
+  if (before.size && !compare)
+    warnings.push(
+      'Prior window missing, overlapping, unequal in duration or different in scope. No declines or period changes calculated.',
+    )
+  if (all.size && !denominator)
+    warnings.push(
+      'Web window missing or different dates or scope. No AI shares calculated.',
+    )
+  const previousOnly = compare
+    ? [...before.keys()].filter((page) => !now.has(page)).length
+    : null
+  const currentOnly = compare
+    ? [...now.keys()].filter((page) => !before.has(page)).length
+    : null
+  if (previousOnly || currentOnly)
+    warnings.push(
+      'The AI page sets differ. Comparing matched URLs only. Aggregate changes are withheld.',
+    )
+  const countMissingWeb = denominator
+    ? [...now.keys()].filter((page) => !all.has(page)).length
+    : null
+  if (countMissingWeb)
+    warnings.push(
+      'Some AI URLs have no matching Web row. Aggregate shares are withheld.',
+    )
+  const invalid = (key: keyof Sum) =>
+    denominator &&
+    [...now.entries()].some(([page, value]) => {
+      const web = all.get(page)
+      return !!web && value[key] > web[key]
+    })
+  const badClicks = invalid('clicks'),
+    badImpressions = invalid('impressions')
+  if (badClicks || badImpressions)
+    warnings.push(
+      'AI counts exceed corresponding Web counts. Check dates, filters, duplicate rows and report scope. Affected shares were withheld.',
+    )
+  const capped = input.capped ?? {}
+  if (capped.ai || capped.previousAi || capped.overall)
+    warnings.push(
+      'A row cap was reached. Affected aggregate comparisons are withheld. Tables and medians describe the supplied rows only.',
+    )
+  const canCompare =
+    compare &&
+    now.size > 0 &&
+    !previousOnly &&
+    !currentOnly &&
+    !missingDays &&
+    !capped.ai &&
+    !capped.previousAi
+  const canShare =
+    denominator &&
+    now.size > 0 &&
+    !countMissingWeb &&
+    !capped.ai &&
+    !capped.overall
   const aiTotal = total(now)
-  const aiPrevious = hasPrevious ? total(before) : null
-  const overallTotal = hasOverall ? total(all) : null
+  const aiPrevious = before.size ? total(before) : null
+  const overallTotal = all.size ? total(all) : null
 
   const pages = [...now.entries()].map(([page, v]) => {
     const ai = metrics(v)
-    const o = all.get(page)
-    const prev = before.has(page) ? metrics(before.get(page)) : null
+    const web = denominator ? all.get(page) : undefined
+    const prev = compare ? before.get(page) : undefined
     return {
       page,
       ai,
-      overall: o ? { clicks: o.clicks, impressions: o.impressions } : null,
-      aiShareOfImpressions:
-        hasOverall && o?.impressions
-          ? round(ratio(ai.impressions, o.impressions), 4)
-          : null,
-      previousAi: prev,
+      overall: web ?? null,
+      aiShareOfImpressions: share(ai.impressions, web?.impressions),
+      previousAi: prev ? metrics(prev) : null,
       aiClicksChangePct: prev ? pctChange(prev.clicks, ai.clicks) : null,
       aiImpressionsChangePct: prev
         ? pctChange(prev.impressions, ai.impressions)
         : null,
     }
   })
-
+  // Use the underlying counts, not rounded display values, for the cutoffs.
   const judged = pages.filter((r) => r.ai.impressions >= min)
-  const medianCtr = median(judged.map((r) => r.ai.ctr))
-  const shownNotClicked = medianCtr
+  const medianCtr = median(judged.map((r) => r.ai.clicks / r.ai.impressions))
+  const rare = medianCtr
     ? judged
-        .filter((r) => r.ai.ctr < medianCtr * 0.5)
+        .filter((r) => r.ai.clicks / r.ai.impressions < medianCtr / 2)
         .map((r) => ({
           ...r,
           missedClicks: Math.round(r.ai.impressions * medianCtr - r.ai.clicks),
         }))
-        .sort((a, b) => b.missedClicks - a.missedClicks)
-        .slice(0, limit)
-    : []
-
-  const declining = hasPrevious
-    ? [...before.entries()]
-        .filter(([page, v]) => now.has(page) && v.impressions >= min)
-        .map(([page, v]) => {
-          const cur = metrics(now.get(page))
-          const prev = metrics(v)
-          return {
-            page,
-            ai: cur,
-            previousAi: prev,
-            clicksLost: prev.clicks - cur.clicks,
-            impressionsLost: prev.impressions - cur.impressions,
-            aiClicksChangePct: pctChange(prev.clicks, cur.clicks),
-            aiImpressionsChangePct: pctChange(
-              prev.impressions,
-              cur.impressions,
-            ),
-          }
-        })
-        .filter(
-          (r) =>
-            (r.clicksLost >= 5 && (r.aiClicksChangePct ?? 0) <= -30) ||
-            (r.aiImpressionsChangePct ?? 0) <= -30,
-        )
         .sort(
           (a, b) =>
-            b.impressionsLost - a.impressionsLost ||
-            b.clicksLost - a.clicksLost,
+            b.missedClicks - a.missedClicks || a.page.localeCompare(b.page),
         )
-        .slice(0, limit)
     : []
+  const falling = pages
+    .flatMap((r) => {
+      const prev = r.previousAi
+      if (!prev || prev.impressions < min) return []
+      const clicksLost = prev.clicks - r.ai.clicks,
+        impressionsLost = prev.impressions - r.ai.impressions
+      if (
+        !(clicksLost >= 5 && clicksLost / prev.clicks >= 0.3) &&
+        impressionsLost / prev.impressions < 0.3
+      )
+        return []
+      return [
+        {
+          page: r.page,
+          ai: r.ai,
+          previousAi: prev,
+          clicksLost,
+          impressionsLost,
+          aiClicksChangePct: r.aiClicksChangePct,
+          aiImpressionsChangePct: r.aiImpressionsChangePct,
+        },
+      ]
+    })
+    .sort(
+      (a, b) =>
+        b.impressionsLost - a.impressionsLost ||
+        b.clicksLost - a.clicksLost ||
+        a.page.localeCompare(b.page),
+    )
 
+  const shownNotClicked = rare.slice(0, limit)
+  const declining = falling.slice(0, limit)
   const findings: Finding[] = [
     ...shownNotClicked
       .slice(0, 15)
@@ -136,8 +312,8 @@ export function analyzeAiFeatures(input: AiFeaturesInput) {
         finding(
           'ai-shown-not-clicked',
           r.page,
-          `Shown in AI features ${r.ai.impressions} times with ${pct(r.ai.ctr)} CTR, under half the site's median AI CTR (${pct(medianCtr)}).`,
-          'Search the topic in Google, read the AI answer, and check whether the page states the answer, the proof and a reason to click in its first paragraph.',
+          `Shown in AI features ${r.ai.impressions} times. CTR ${pct(r.ai.clicks / r.ai.impressions)} fell below half the median for eligible supplied pages (${pct(medianCtr)}).`,
+          'Review the page against a current answer and its evidence. The median comparison is a hypothetical scenario.',
         ),
       ),
     ...declining
@@ -147,50 +323,67 @@ export function analyzeAiFeatures(input: AiFeaturesInput) {
           'ai-traffic-declining',
           r.page,
           `AI impressions ${r.previousAi.impressions} to ${r.ai.impressions} and AI clicks ${r.previousAi.clicks} to ${r.ai.clicks} versus the previous period.`,
-          'Compare the page’s overall Search clicks for the same periods to tell an AI-feature change from a ranking change, then check what changed on the page.',
+          'Compare the same page in overall Web results, verify reporting coverage and check the release log before inferring a cause.',
         ),
       ),
   ]
-
   return {
-    unmatched: {
-      previousOnly: [...before.keys()].filter((p) => !now.has(p)).length,
-      currentOnly: hasPrevious
-        ? [...now.keys()].filter((p) => !before.has(p)).length
-        : null,
+    warnings,
+    coverageDetails: {
+      aiPages: now.size,
+      previousPages: input.previousAi ? before.size : null,
+      webPages: input.overall ? all.size : null,
+      missingWeb: countMissingWeb,
+      missingDays,
+      eligiblePages: judged.length,
+      listed: {
+        topPages: pages.length,
+        shownNotClicked: rare.length,
+        declining: falling.length,
+      },
+      limit,
+      periods: periods ?? null,
+      capped: {
+        ai: !!capped.ai,
+        previousAi: !!capped.previousAi,
+        overall: !!capped.overall,
+      },
     },
+    unmatched: { previousOnly, currentOnly },
     totals: {
-      ai: aiTotal,
+      ai: now.size ? aiTotal : { clicks: null, impressions: null, ctr: null },
       previousAi: aiPrevious,
       aiClicksChangePct:
-        aiPrevious && now.size
+        canCompare && aiPrevious
           ? pctChange(aiPrevious.clicks, aiTotal.clicks)
           : null,
       aiImpressionsChangePct:
-        aiPrevious && now.size
+        canCompare && aiPrevious
           ? pctChange(aiPrevious.impressions, aiTotal.impressions)
           : null,
       overall: overallTotal,
-      aiShareOfImpressions: overallTotal?.impressions
-        ? round(ratio(aiTotal.impressions, overallTotal.impressions), 4)
-        : null,
-      aiShareOfClicks: overallTotal?.clicks
-        ? round(ratio(aiTotal.clicks, overallTotal.clicks), 4)
-        : null,
+      aiShareOfImpressions:
+        canShare && !badImpressions
+          ? share(aiTotal.impressions, overallTotal?.impressions)
+          : null,
+      aiShareOfClicks:
+        canShare && !badClicks
+          ? share(aiTotal.clicks, overallTotal?.clicks)
+          : null,
     },
-    medianPageAiCtr: round(medianCtr, 4),
+    medianPageAiCtr: judged.length ? rate(medianCtr) : null,
     minImpressions: min,
-    topPages: [...pages]
+    topPages: pages
       .sort(
         (a, b) =>
-          b.ai.clicks - a.ai.clicks || b.ai.impressions - a.ai.impressions,
+          b.ai.clicks - a.ai.clicks ||
+          b.ai.impressions - a.ai.impressions ||
+          a.page.localeCompare(b.page),
       )
       .slice(0, limit),
     shownNotClicked,
     declining,
-    daily: [...(input.daily ?? [])]
-      .map((d) => ({ ...d, ctr: round(ratio(d.clicks, d.impressions), 4) }))
-      .sort((a, b) => a.date.localeCompare(b.date)),
+    daily,
     findings,
     medianIsZero: judged.length > 0 && !medianCtr,
   }

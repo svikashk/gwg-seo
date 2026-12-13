@@ -139,9 +139,11 @@ export function planRedirects(
   const minScore = options.minScore ?? 0.35
   const prep = (e: PlanEntry) => {
     const segs = pathTokens(e.url)
+    const { pathname, search } = new URL(e.url)
     return {
       ...e,
-      path: pathOf(e.url),
+      exactKey: pathname + search,
+      search,
       tokens: new Set(segs),
       slug: new Set(
         (pathOf(e.url).split('/').pop() ?? '').split(/[-_.]+/).filter(Boolean),
@@ -151,7 +153,13 @@ export function planRedirects(
   }
   const olds = oldEntries.map(prep),
     news = newEntries.map(prep)
-  const byPath = new Map(news.map((n) => [n.path, n]))
+  // A query may be the entire product identity. Never overwrite a
+  // competing destination or case-fold the key for an exact match.
+  const byPath = new Map<string, (typeof news)[number] | null>()
+  for (const n of news) {
+    const prev = byPath.get(n.exactKey)
+    byPath.set(n.exactKey, prev === undefined || prev?.url === n.url ? n : null)
+  }
   const pairs: {
     oldUrl: string
     newUrl: string
@@ -159,11 +167,20 @@ export function planRedirects(
     confidence: 'high' | 'medium' | 'low'
     basis: string
   }[] = []
-  const unmatchedOld: { url: string; bestScore: number }[] = []
+  const unmatchedOld: {
+    url: string
+    bestScore: number
+    ambiguous?: boolean
+  }[] = []
   for (const o of olds) {
-    const exact = byPath.get(o.path)
+    const exact = byPath.get(o.exactKey)
+    if (exact === null) {
+      unmatchedOld.push({ url: o.url, bestScore: 1, ambiguous: true })
+      continue
+    }
+    let tied = false
     let best = exact
-      ? { n: exact, score: 1, basis: 'same path' }
+      ? { n: exact, score: 1, basis: 'same path and query' }
       : {
           n: undefined as (typeof news)[number] | undefined,
           score: 0,
@@ -174,19 +191,33 @@ export function planRedirects(
         const path = 0.6 * dice(o.tokens, n.tokens) + 0.4 * dice(o.slug, n.slug)
         const hasTitles = o.titleTokens.size > 0 && n.titleTokens.size > 0
         const title = hasTitles ? dice(o.titleTokens, n.titleTokens) : 0
-        const score = hasTitles ? 0.55 * path + 0.45 * title : path
-        if (
-          score > best.score ||
-          (score === best.score && n.url < (best.n?.url ?? '￿'))
-        )
+        const changedQuery = o.search !== n.search
+        if (changedQuery && title < 0.5) continue
+        const raw = hasTitles ? 0.55 * path + 0.45 * title : path
+        const review = changedQuery || path === 1
+        const score = review ? Math.min(raw, 0.79) : raw
+        if (score === best.score && best.n && n.url !== best.n.url) tied = true
+        if (score > best.score) {
+          tied = false
           best = {
             n,
             score,
-            basis: hasTitles
-              ? `path ${round(path, 2)}, title ${round(title, 2)}`
-              : `path ${round(path, 2)} (no titles)`,
+            basis:
+              (hasTitles
+                ? `path ${round(path, 2)}, title ${round(title, 2)}`
+                : `path ${round(path, 2)} (no titles)`) +
+              (review ? ' (verify path or query change)' : ''),
           }
+        }
       }
+    if (tied && best.score >= minScore) {
+      unmatchedOld.push({
+        url: o.url,
+        bestScore: round(best.score, 2),
+        ambiguous: true,
+      })
+      continue
+    }
     if (!best.n || best.score < minScore) {
       unmatchedOld.push({ url: o.url, bestScore: round(best.score, 2) })
       continue

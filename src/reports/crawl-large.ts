@@ -338,7 +338,7 @@ async function crawlBudget(
   const evidence = input.verify === false ? 'self-declared' : 'verified'
   const reasons: string[] = [
     ...crawl.state.notes,
-    'Use one origin per log. Fetches count requests regardless of response status. Redirects, parameters and absent URLs are review candidates, not proof of wasted capacity.',
+    'Use one origin per log. Fetched counts any request. Successful GET counts unique URLs with a direct 2xx GET, including 204 and 206. It cannot establish full content delivery or indexing. Retries can put a URL in several status classes.',
   ]
   let verdicts: Map<string, Map<string, Verdict>> | undefined
   if (input.verify !== false) {
@@ -359,6 +359,44 @@ async function crawlBudget(
     reasons.push(
       'Verification was off, so counts include anyone claiming to be these crawlers.',
     )
+  // Important pages: given URLs, or every indexable page in the crawl.
+  const important = new Uint8Array(index.n)
+  let importantTotal = 0
+  const missing: string[] = []
+  if (input.importantUrls?.length) {
+    for (const u of input.importantUrls) {
+      const node = index.nodeOf(u)
+      if (node >= 0 && !important[node]) {
+        important[node] = 1
+        importantTotal++
+      } else if (node < 0) missing.push(u)
+    }
+    if (missing.length)
+      reasons.push(`${missing.length} important URLs were not in the crawl.`)
+  } else {
+    for (let i = 0; i < index.n; i++)
+      if ((index.bits[i] as number) & NODE.indexable) {
+        important[i] = 1
+        importantTotal++
+      }
+    reasons.push(
+      'Important pages default to every indexable page in the crawl.',
+    )
+  }
+  // Distinct URLs can appear in multiple classes after a retry. Keep one
+  // bitset per node so request counts and coverage stay separate at scale.
+  const getFlags = { '2xx': 2, '3xx': 4, '4xx': 8, '5xx': 16, other: 32 }
+  const getClasses = Object.keys(getFlags) as (keyof typeof getFlags)[]
+  const getRequestsByStatus = {
+    '2xx': 0,
+    '3xx': 0,
+    '4xx': 0,
+    '5xx': 0,
+    other: 0,
+  }
+  const getUrlsByStatus = { ...getRequestsByStatus }
+  let unknownMethodRequests = 0
+  let knownMethods = 0
   const stats = new Map<string, FamilyStats>()
   const fetched = new Uint8Array(index.n)
   const bump = (m: Map<string, number>, k: string, cap = 5000) => {
@@ -392,14 +430,15 @@ async function crawlBudget(
       unmatched++
       return
     }
-    f.hits++
-    bump(f.statuses, e.status, 100)
     let target: string
     try {
       target = webUrl(`${origin}${e.path}${e.query ? `?${e.query}` : ''}`)
     } catch {
+      unmatched++
       return
     }
+    f.hits++
+    bump(f.statuses, e.status, 100)
     bump(f.templates, template(target))
     const node = index.nodeOf(target)
     const bits = node >= 0 ? (index.bits[node] as number) : 0
@@ -411,10 +450,29 @@ async function crawlBudget(
           : String(index.depth[node])
         : 'not-in-crawl',
     )
-    if (node >= 0)
-      fetched[node] =
-        (fetched[node] as number) | (e.family === 'Google' ? 1 : 2)
     const status = Number(e.status)
+    if (node >= 0 && important[node]) {
+      let flags = 1
+      if (!e.method) unknownMethodRequests++
+      else {
+        knownMethods++
+        if (e.method === 'GET') {
+          const group =
+            status >= 200 && status < 300
+              ? '2xx'
+              : status >= 300 && status < 400
+                ? '3xx'
+                : status >= 400 && status < 500
+                  ? '4xx'
+                  : status >= 500 && status < 600
+                    ? '5xx'
+                    : 'other'
+          flags |= getFlags[group]
+          getRequestsByStatus[group]++
+        }
+      }
+      fetched[node] = (fetched[node] as number) | flags
+    }
     const w = {
       redirects: [301, 302, 303, 307, 308].includes(status),
       errors: status >= 400,
@@ -430,43 +488,30 @@ async function crawlBudget(
   reasons.push(...read.reasons)
   if (unmatched)
     reasons.push(
-      `Skipped ${unmatched} crawler requests with truncated or non-origin-form targets.`,
+      `Skipped ${unmatched} crawler requests with invalid, truncated or non-origin-form targets.`,
     )
-  // Important pages: given URLs, or every indexable page in the crawl.
-  const important = new Uint8Array(index.n)
-  let importantTotal = 0
-  const missing: string[] = []
-  if (input.importantUrls?.length) {
-    for (const u of input.importantUrls) {
-      const node = index.nodeOf(u)
-      if (node >= 0 && !important[node]) {
-        important[node] = 1
-        importantTotal++
-      } else if (node < 0) missing.push(u)
-    }
-    if (missing.length)
-      reasons.push(`${missing.length} important URLs were not in the crawl.`)
-  } else {
-    for (let i = 0; i < index.n; i++)
-      if ((index.bits[i] as number) & NODE.indexable) {
-        important[i] = 1
-        importantTotal++
-      }
+  if (unknownMethodRequests)
     reasons.push(
-      'Important pages default to every indexable page in the crawl.',
+      `${unknownMethodRequests} requests for important URLs have no method. GET counts exclude these requests and are lower bounds. With no known methods, GET coverage is unknown.`,
     )
-  }
   let importantFetched = 0
-  const byDepth = new Map<string, { pages: number; fetched: number }>()
+  const byDepth = new Map<
+    string,
+    { pages: number; fetched: number; successfulGet: number }
+  >()
   for (let i = 0; i < index.n; i++) {
     if (!important[i]) continue
     const d =
       (index.depth[i] as number) < 0 ? 'sitemap-only' : String(index.depth[i])
-    const row = byDepth.get(d) ?? { pages: 0, fetched: 0 }
+    const row = byDepth.get(d) ?? { pages: 0, fetched: 0, successfulGet: 0 }
     row.pages++
-    if (fetched[i]) {
+    const flags = fetched[i] as number
+    if (flags) {
       row.fetched++
       importantFetched++
+      for (const key of getClasses)
+        if (flags & getFlags[key]) getUrlsByStatus[key]++
+      if (flags & getFlags['2xx']) row.successfulGet++
     }
     byDepth.set(d, row)
   }
@@ -523,6 +568,8 @@ async function crawlBudget(
           'Filter the access log for this crawler and the listed templates; fix internal links to redirects and errors, and keep parameter URLs out of links and sitemaps.',
       })
   const eligible = rows.reduce((total, row) => total + row.hits, 0)
+  const methodCoverage =
+    eligible > 0 && (knownMethods > 0 || unknownMethodRequests === 0)
   const excluded = rows.reduce((total, row) => total + row.unverifiedHits, 0)
   if (excluded)
     reasons.push(`Excluded ${excluded} unverified crawler requests.`)
@@ -550,11 +597,19 @@ async function crawlBudget(
         total: importantTotal,
         fetched: eligible ? importantFetched : null,
         notFetched: eligible ? importantTotal - importantFetched : null,
+        successfulGet: methodCoverage ? getUrlsByStatus['2xx'] : null,
+        getUrlsByStatus: methodCoverage ? getUrlsByStatus : null,
+        getRequestsByStatus: methodCoverage ? getRequestsByStatus : null,
+        unknownMethodRequests: eligible ? unknownMethodRequests : null,
         byDepth: !eligible
           ? []
           : [...byDepth]
               .sort((a, b) => depthOrder(a[0]) - depthOrder(b[0]))
-              .map(([depth, v]) => ({ depth, ...v })),
+              .map(([depth, v]) => ({
+                depth,
+                ...v,
+                successfulGet: methodCoverage ? v.successfulGet : null,
+              })),
         unfetchedByTemplate: !eligible
           ? []
           : top(unfetchedTemplates, 30).map(([t, pages]) => ({
@@ -668,7 +723,7 @@ export const reports = [
     category: 'site',
     requires: ['local-file', 'snapshots', 'web'],
     description:
-      'Join a saved large crawl with a local access log: verified Google and Bing crawler requests by URL template and depth, fetches spent on redirects, errors, noindex and parameter URLs, and important pages not fetched in the log window.',
+      'Join a saved large crawl with a local access log: verified Google and Bing crawler requests by URL template and depth, important URLs attempted and served a direct 2xx GET, separate 3xx/4xx/5xx counts, and requests for noindex and parameter URLs.',
     schema: z.strictObject({
       crawlId: largeId.optional(),
       url: url

@@ -70,7 +70,7 @@ Pick reports by question:
 Fix first, then verify (saved project needed):
 1. `project.profile` with `action: "set"`: conversion and high-value pages with
    values, offerings, competitors. Then `project.baseline` once.
-2. `issues.sync`, then `issues.next`. Present the top item and alternates with
+2. `issues.sync`, then `issues.next`. Ask which outcome matters today. For an approved local aggregate, use `commercial.snapshot` and one metric (organic-events, qualified-contacts, qualified-open-pipeline or won-revenue). For GA4 confirm the exact saved event and singleOrigin explicitly. Show date and page coverage, original and weighted positions. Skip weighting if the scope is uncertain. The terminal menu is `gwg-seo project today <name>`. Present the top item and alternates with
    their evidence, exact change, expected range and `why`; do not invent money.
 3. Use `gwg-seo issue ticket <id> --project <name>` for Markdown. With an accepted issue and explicit source path, preview `gwg-seo issue edit`. Never supply the approval digest until the user has reviewed and approved the exact local change. Use `snapshots gate` for new errors and check the scope independently.
 4. After the user ships, `issues.update` with `action: "ship"` and the date.

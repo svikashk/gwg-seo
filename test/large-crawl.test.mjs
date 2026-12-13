@@ -329,6 +329,7 @@ test('verified crawler logs use matching origin paths, exclude spoofers, and dis
   assert.equal(google.wasted.errors, 1)
   assert.equal(google.wasted.parameters, 1)
   assert.equal(report.data.important.fetched, 1)
+  assert.equal(report.data.important.successfulGet, 1)
   assert.equal(report.data.important.notFetched, 1)
   assert.deepEqual(report.data.important.unfetchedExamples, [`${base}/b`])
   const claims = await runReport(
@@ -342,6 +343,8 @@ test('verified crawler logs use matching origin paths, exclude spoofers, and dis
   const unknown = await runReport('site.crawl-budget', params, verified)
   assert.equal(unknown.coverage.status, 'unavailable')
   assert.equal(unknown.data.important.notFetched, null)
+  assert.equal(unknown.data.important.successfulGet, null)
+  assert.equal(unknown.data.important.getUrlsByStatus, null)
   assert.deepEqual(unknown.findings, [])
   const alias = join(root, 'alias')
   await symlink(file, alias)
@@ -370,4 +373,121 @@ test('AI log checks the claimed token and complete request target against robots
   const f = result.findings.find((f) => f.code === 'ai-bot-ignores-robots')
   assert.match(f.observation, /^2 Anthropic/)
   assert(!f.observation.includes('private=1'))
+})
+
+test('crawl budget distinguishes attempted URLs, GET outcomes and retries without following redirects', async (t) => {
+  const { run, ctx, base, root } = await fixture(t)
+  const { crawlId } = (await run({})).data
+  const file = join(root, 'responses')
+  const paths = [
+    '/a',
+    '/b',
+    '/old',
+    '/loop',
+    '/missing',
+    '/orphan',
+    '/empty',
+    '/external',
+  ]
+  const params = {
+    crawlId,
+    file,
+    verify: false,
+    importantUrls: paths.map((p) => base + p),
+  }
+  const hit = (path, status, method = 'GET') =>
+    line(path, 'Googlebot', '192.0.2.1', status).replace('"GET ', `"${method} `)
+  await writeFile(
+    file,
+    [
+      hit('/a', 503),
+      hit('/a', 200),
+      hit('/a', 200),
+      hit('/b', 200, 'HEAD'),
+      hit('/b', 201, 'POST'),
+      hit('/old', 301),
+      hit('/loop', 304),
+      hit('/missing', 404),
+      hit('/orphan', 500),
+      hit('/empty', 206),
+      hit('/external?ad=1', 200),
+      hit('/', 200),
+    ].join('\n'),
+  )
+  const result = await runReport('site.crawl-budget', params, {
+    ...ctx,
+    allowFiles: true,
+  })
+  const m = result.data.important
+  assert.equal(m.total, 8)
+  assert.equal(m.fetched, 7)
+  assert.equal(m.notFetched, 1)
+  assert.equal(m.successfulGet, 2)
+  assert.equal(m.unknownMethodRequests, 0)
+  assert.deepEqual(m.getUrlsByStatus, {
+    '2xx': 2,
+    '3xx': 2,
+    '4xx': 1,
+    '5xx': 2,
+    other: 0,
+  })
+  assert.deepEqual(m.getRequestsByStatus, {
+    '2xx': 3,
+    '3xx': 2,
+    '4xx': 1,
+    '5xx': 2,
+    other: 0,
+  })
+  assert.deepEqual(m.unfetchedExamples, [`${base}/external`])
+  assert.equal(
+    m.byDepth.reduce((n, r) => n + r.successfulGet, 0),
+    2,
+  )
+  assert.equal(
+    result.data.crawlers.find((x) => x.family === 'Google').wasted.redirects,
+    1,
+  )
+})
+
+test('CDN method omissions keep GET coverage unknown and partial fields identify lower bounds', async (t) => {
+  const { run, ctx, base, root } = await fixture(t)
+  const { crawlId } = (await run({})).data
+  const file = join(root, 'cdn')
+  const params = {
+    crawlId,
+    file,
+    verify: false,
+    importantUrls: [`${base}/a`, `${base}/b`],
+  }
+  const cloudflare = (method) =>
+    JSON.stringify({
+      ClientIP: '192.0.2.1',
+      ClientRequestURI: '/a',
+      ClientRequestMethod: method,
+      ClientRequestUserAgent: 'Googlebot',
+      EdgeResponseStatus: 200,
+      EdgeStartTimestamp: '2026-12-02T12:00:00Z',
+    })
+  const read = async (lines) => {
+    await writeFile(file, lines.join('\n'))
+    return runReport('site.crawl-budget', params, { ...ctx, allowFiles: true })
+  }
+  const missing = await read([cloudflare()])
+  assert.equal(missing.data.important.fetched, 1)
+  assert.equal(missing.data.important.successfulGet, null)
+  assert.equal(missing.data.important.getRequestsByStatus, null)
+  assert.equal(missing.data.important.byDepth[0].successfulGet, null)
+  const mixed = await read([
+    cloudflare(),
+    cloudflare('HEAD'),
+    cloudflare('GET'),
+    '#Fields: date c-ip cs-method cs-uri-stem sc-status cs(User-Agent)',
+    '2026-12-02\t192.0.2.1\tGET\t/b\t200\tGooglebot',
+    '2026-12-02\t192.0.2.1\tHEAD\t/b\t404\tGooglebot',
+  ])
+  assert.equal(mixed.data.important.successfulGet, 2)
+  assert.equal(mixed.data.important.unknownMethodRequests, 1)
+  assert.equal(mixed.data.important.getRequestsByStatus['2xx'], 2)
+  assert.equal(mixed.data.important.getRequestsByStatus['4xx'], 0)
+  assert.match(mixed.coverage.reasons.join(' '), /lower bounds/)
 })

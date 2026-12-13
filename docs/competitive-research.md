@@ -144,6 +144,21 @@ linking, another already linked with nofollow, and the third blocked access.
 Only the first qualified for review. Check the rendered page for tracking
 redirects, scripts and brands that share the same name.
 
+I checked the short name `AI` against fictional copy. “Paid tools” and
+“studio.ai” produced no candidate. “Paid tools include AI.” returned an
+excerpt around the standalone name. Matching ignores case, normalizes
+equivalent Unicode spellings and collapses whitespace. Punctuation inside
+a name stays literal, so `C++`, `AT&T` and `.NET` keep their symbols.
+Letters, combining marks, digits and underscores touching the name block
+a match. This conservative rule can miss names embedded in writing without
+spaces. Inspect the original passage and alternate spellings before
+concluding a publication omitted the brand. A match on an acronym can
+still refer to something else.
+
+**Copy this prompt**
+
+> Use @getwickedgrowth/seo locally. Describe links.unlinked-mentions and run it with my brand, target domain and approved public urls array. Leave paid providers disabled. Show the exact excerpt and checked URL for each candidate. Keep linked pages, ambiguous acronyms and incomplete checks separate. Do not contact anyone.
+
 A [backlink index](https://docs.dataforseo.com/v3/backlinks/backlinks/live/)
 can retain an old error. The broken-opportunities report checks for the link
 in current source HTML and an HTTP 404 or 410 at the destination. In our

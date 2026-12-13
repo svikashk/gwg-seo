@@ -67,11 +67,25 @@ Compare the latest two finished runs with `large:true`, or specify exact `before
 node dist/cli.js reports run site.crawl-budget --params '{"url":"https://www.example.com/","file":"/path/to/single-origin-access.log","importantUrls":["https://www.example.com/pricing/"]}'
 ```
 
-Supply a common or combined access log for one origin. The CLI can read a local file. Local MCP needs the server operator's `--allow-files` setting. IP verification is on by default and uses provider ranges or forward-confirmed reverse DNS. Only verified requests enter the default totals. With `verify:false`, all matching user agents are self-declared. Neither case proves the page entered an index.
+Supply a single-origin combined access log, CloudFront standard TSV with a `#Fields:` header, or Cloudflare HTTP NDJSON. Include the request method, complete request path with query, user agent, source IP, response status and timestamp. The CLI can read a local file. Local MCP needs the server operator's `--allow-files` setting. IP verification is on by default and uses provider ranges or forward-confirmed reverse DNS. Only verified requests enter the default totals. With `verify:false`, all matching user agents are self-declared. Neither case proves the page entered an index.
 
 The verified-log test supplied four Googlebot claims, including a spoofed request for a second product. Three passed the fixture IP check, including a 404 and a query variant. Only one of two important product URLs appeared exactly. Counting claims instead would have made both products look covered. When no usable requests remain the report marks coverage unavailable.
 
-The review threshold is at least 50 requests with at least 20% in one or more flagged categories. A redirect that also carries a query string counts once toward the combined share. Confirm that a parameter URL has no purpose before removing it. A log-only path may be a legitimate new page or a gap in the crawl. A request here includes non-200 responses. Check status counts before inferring a successful download. Date coverage depends on the supplied file. The default read limit is 100 MB. The file must include the user-agent field for crawler attribution.
+### Did Google or Bing receive a successful response?
+
+In a second synthetic fixture, **seven of eight** important URLs received a request. Only **two** received a direct GET with a 2xx response. One page returned 503 before two GETs returned 200. Another returned 206. Three successful GET requests reached two distinct URLs. A HEAD returning 200 and a POST returning 201 counted as attempts only.
+
+| Field under `important` | What to check |
+| --- | --- |
+| `total`, `fetched` and `notFetched` | Count unique important URLs in the saved crawl, URLs with any matching request, and those absent from this log sample. Review `missing` separately for URLs outside the crawl. |
+| `successfulGet` and `byDepth[].successfulGet` | Count unique URLs with at least one GET returning 200 through 299 directly on that URL. A 204 has no body and a 206 may deliver only part of it. Inspect response sizes and content separately. |
+| `getRequestsByStatus` | Count GET requests in each class, including retries. Inspect 3xx for redirects and cache validation, 4xx for missing pages or access problems, and 5xx for server failures. `other` holds remaining status codes. |
+| `getUrlsByStatus` | Count distinct URLs per GET status class. The page that recovered from 503 appears in both 5xx and 2xx. Adding the classes can double count it. |
+| `unknownMethodRequests` | Count attempts with no usable method. These rows cannot establish a GET. With only missing methods, GET counts are null. With partial method coverage, read the results as lower bounds. |
+
+A 304 can reflect cache validation. The report groups it with 3xx responses and excludes it from the redirect count. A 301 on an old page does not establish that a crawler requested the destination. Check for a separate GET to the destination. A request to `/pricing?ref=partner` alone cannot establish a request to `/pricing`. For Cloudflare include `ClientRequestMethod` and `ClientRequestURI`. For CloudFront include `cs-method`, `cs-uri-stem` and `cs-uri-query`.
+
+The review threshold is at least 50 requests with at least 20% in one or more flagged categories. A redirect that also carries a query string counts once toward the combined share. Confirm that a parameter URL has no purpose before removing it. A log-only path may be a legitimate new page or a gap in the crawl. Date coverage depends on the supplied file. The default read limit is 100 MB. The file must include the user-agent field for crawler attribution.
 
 ## Limits and reproducible evidence
 
@@ -93,4 +107,4 @@ The [captured run](large-crawl-benchmark.json) on Node 26.8.1, macOS arm64, prod
 
 ## Copy this prompt
 
-> Use @getwickedgrowth/seo locally to investigate [start URL]. Discover site.crawl-large, site.crawl-list, site.link-equity and site.crawl-budget. First inspect the latest saved run. If needed, start with 100 records at two requests per second and show the estimated transfer and runtime before expanding. Keep the crawl ID. For [important URLs], compare incoming links and internal PageRank with the URLs seen in [approved single-origin log file]. Skip logs if unavailable. Separate verified requests from user-agent claims, crawl evidence from indexing status, and model scores from observed traffic. Return three changes with source URLs and verification steps. Do not deploy changes.
+> Use @getwickedgrowth/seo locally to investigate [start URL]. Discover site.crawl-large, site.crawl-list, site.link-equity and site.crawl-budget. First inspect the latest saved run. If needed, start with 100 records at two requests per second and show the estimated transfer and runtime before expanding. Keep the crawl ID. For [important URLs], compare incoming links and internal PageRank with the URLs seen in [approved single-origin log file]. Skip logs if unavailable. Show important.fetched alongside important.successfulGet. Break out 3xx, 4xx and 5xx GETs, flag missing methods and distinguish verified requests from user-agent claims. Check indexing separately. Return three changes with source URLs and verification steps. Do not deploy changes.

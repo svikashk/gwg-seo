@@ -1,0 +1,67 @@
+# Which organic growth task should I work on today?
+
+Start with the decision. If sales needs more conversations, count completed demo requests. If people submit twice, the event count will exceed the number of leads. Choose qualified contacts if the CRM tracks those leads reliably. When sales cycles are long, look at qualified open pipeline and flag immature cohorts. A signed deal measures credited value. Cash collection and incremental return require separate evidence.
+
+## Choose a measure
+
+With a local project and an issue ledger from `issues.sync`, run the following command in a terminal.
+
+```sh
+gwg-seo project today example --format markdown
+```
+
+The first choice keeps the original ranking. Without a terminal or actionable work, the command skips the menu. It never reads a CRM automatically.
+
+**GA4.** First run `gwg-seo project conversions example` with authorized Analytics access. Confirm the property, inspect the event list and pick the exact event that fires on success. Complete a test submission in an approved test environment. Check that validation failures, refreshes and duplicate clicks do not record another success. Confirm the local selection. In the daily menu, choose 2 only after confirming this property measures a single origin. The tool asks permission to read a 28-day report and save a local snapshot. The breakdown includes landing paths and session sources across channels. Only Organic Search rows contribute to priority.
+
+**HubSpot or Salesforce.** Choose the cohort and lifecycle stage with the sales team. Check that the first landing page, original source, stage and deal associations are populated. For Salesforce, verify the field mappings and opportunity contact roles using [CRM setup](crm.md). With authorized access run the organic pipeline report for the same 28 days as the ledger. The CLI prints the saved ID on stderr. Choose 3, 4 or 5 and paste that ID. The menu uses the existing aggregate. It makes no CRM writes.
+
+```sh
+# Example for an authorized HubSpot cohort. Replace both dates before running.
+gwg-seo reports run crm.organic-pipeline --start-date 2026-11-13 --end-date 2026-12-10 --params '{"provider":"hubspot","organicOnly":true,"qualifiedStage":"sql"}' --save
+gwg-seo project today example --format markdown
+```
+
+Choose one measure per comparison. A contact can have more than one associated opportunity. Never add the counts or amounts across funnel stages. The CRM window selects contacts by creation date. Stage and deal state reflect the observation time. Check the snapshot timestamp and sales lag before prioritizing newer cohorts.
+
+## Reuse an aggregate from CLI, Node or local MCP
+
+The optional `commercial` object on `issues.next` reads a single local snapshot. The report itself never contacts a provider. Replace the sample ID, project and origin. An authorized GA4 preview can be saved with `gwg-seo reports run analytics.conversions --project example --save` after event selection.
+
+```sh
+gwg-seo reports run issues.next --project example --params '{"commercial":{"snapshot":"snapshot-1797123456789-abcd1234","metric":"organic-events","singleOrigin":"https://example.com"}}'
+```
+
+```js
+import { runReport } from '@getwickedgrowth/seo'
+
+const report = await runReport('issues.next', {
+  project: 'example',
+  commercial: {
+    snapshot: 'snapshot-1797123456789-abcd1234',
+    metric: 'qualified-open-pipeline'
+  }
+})
+console.log(report.data.summary)
+```
+
+In local MCP, call `seo_describe` for `issues.next` and pass the same inputs to `seo_run`. Use the local server with access to the right project store. Hosted public tools cannot see your machine's private issue ledger. The other two metric values are `qualified-contacts` and `won-revenue`. The latter uses closed-won value for all attributed contacts in scope. Select the desired qualification stage for the other two CRM measures.
+
+## Check the result
+
+1. The snapshot must cover 28 days ending three to seven days ago. Match the date labels of each issue's attached Search Console window. Time zones and channel definitions differ between systems. These are landing-page comparisons, never joins between individual visitors and queries.
+2. Use only a single URL on the project origin per issue. Skip URLs with parameters or fragments. GA4 uses exact landing paths and requires the confirmed property and event. CRM uses the recorded host and the report's path convention, which removes trailing slashes and query strings. Avoid this comparison if query parameters identify different products. Missing pages keep their original positions.
+3. Require at least two distinct comparable pages and a positive observation. Multiply each comparable base score by one plus the observed value divided by the largest matched value. This gives weights between 1 and 2. Sort within matched positions only. Ties preserve the original order. `commercial.applied` records whether weighting ran. Compare `commercialEvidence.baseRank` with `rank` to see whether anything moved.
+4. Inspect `commercial.reason` if no weighting ran. A capped, grouped, thresholded or sampled Analytics report, unknown channels or an unavailable organic landing path can block the comparison. Incomplete contact coverage, unknown first landings, missing qualification evidence or incomplete monetary amounts can block the relevant CRM measure. Check the original report before expanding scope. Never replace an absent observation with zero.
+
+## Worked examples using fictional data
+
+**Demo requests.** A guide scored 40 and recorded one event. A pricing page scored 30 and recorded ten. Their weights were 1.1 and 2, producing 44 and 60. The pricing page moved up. A page in second place with no comparable record stayed second. A hundred paid events on the guide had no effect. The event counts could include repeat submissions.
+
+**Qualified deals.** Two organic contacts shared one USD 8,000 opportunity. Assigning first-contact credit to the guide can give it a different priority than assigning last-contact credit to pricing. Keep the attribution model fixed between reviews. Verify the role and the landing evidence before moving the task. The entire USD 8,000 is associated context. The recommendation makes no prediction of revenue gained or lost.
+
+**Missing evidence.** A multi-domain property combined two sites with the path /demo. Decline the single-origin confirmation. Keep the base ranking and obtain a scoped report. A different event, wrong dates or missing CRM permissions also give no grounds to invent a business value.
+
+## Prompt to copy
+
+> Use @getwickedgrowth/seo locally. Ask which completed action matters today. Show me the existing issues.next ranking first. If I choose GA4, confirm the exact saved event and single origin. If I choose CRM, ask for the organic cohort, qualification stage, attribution method and currency. Ask before any provider read or local save. Use one approved snapshot and show dates, coverage and the base versus weighted ranks. Explain one concrete change and how to verify it. Keep unmatched pages in place. Do not claim the change will cause sales or deploy anything.

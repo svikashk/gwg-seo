@@ -1,13 +1,21 @@
 import { z } from 'zod'
 import {
+  dateRange,
   GENERATIVE_AI_START,
   searchConsole,
   searchConsoleAi,
 } from '../google.js'
-import { GwgError, report } from '../model.js'
-import { analyzeAiFeatures } from './search-ai-analysis.js'
+import { failure, GwgError, report } from '../model.js'
 import {
+  aiSeries,
+  analyzeAiFeatures,
+  validateAiPages,
+} from './search-ai-analysis.js'
+import {
+  addDays,
+  daysBetween,
   define,
+  isoDay,
   previousWindow,
   resolveWindow,
   site,
@@ -37,7 +45,7 @@ export const reports = [
         .min(1)
         .max(10000)
         .optional()
-        .describe('Rows to read per request (default 5000)'),
+        .describe('Maximum page rows per scope and window (default 5000)'),
       minImpressions: z
         .number()
         .int()
@@ -47,83 +55,97 @@ export const reports = [
         .describe(
           'AI impressions a page needs before it is judged (default 50)',
         ),
-      limit: z.number().int().min(1).max(1000).optional(),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(1000)
+        .optional()
+        .describe(
+          'Maximum items per ranked table (default 25), subject to the output safety limit.',
+        ),
     }),
     run: async (input, ctx) => {
       const reasons = [
-        'AI Overviews and AI Mode are reported together; Google does not split them.',
-        'Google provides no query-level breakdown and no average position for AI features.',
+        'AI Overviews and AI Mode are reported together for Web Search. Google provides no query-level breakdown and no average position for AI features.',
+        'Search Console records clicks and impressions in Pacific Time. Measure sessions, events and assistant referral traffic separately in GA4.',
+        'Totals sum observed page rows. Search Console may omit rows. Daily property aggregation can differ from page sums. Overall Web already includes these AI features.',
         `Generative AI data is available from ${GENERATIVE_AI_START}.`,
       ]
+      // Validate before deriving defaults or trimming, so an invalid date
+      // cannot be silently normalized into another reporting window.
+      for (const day of [input.startDate, input.endDate])
+        if (day !== undefined) dateRange(day, day)
       const w = resolveWindow(input, ctx)
-      if (w.endDate < GENERATIVE_AI_START)
+      const today = isoDay(ctx.now ?? new Date())
+      if (w.endDate > today || w.endDate < GENERATIVE_AI_START)
         throw new GwgError(
           'INVALID_DATE',
-          `Choose a window including data on or after ${GENERATIVE_AI_START}.`,
+          `Choose an end date from ${GENERATIVE_AI_START} through ${today}.`,
         )
       if (w.startDate < GENERATIVE_AI_START) {
         reasons.push(
           `The window was trimmed to start on ${GENERATIVE_AI_START}, the first date Google serves AI feature data.`,
         )
         w.startDate = GENERATIVE_AI_START
-        if (w.endDate < w.startDate) w.endDate = w.startDate
-        w.days =
-          Math.round(
-            (Date.parse(`${w.endDate}T00:00:00Z`) -
-              Date.parse(`${w.startDate}T00:00:00Z`)) /
-              86_400_000,
-          ) + 1
+        w.days = daysBetween(w.startDate, w.endDate)
       }
       const p = previousWindow(w)
-      const hasPrevious = p.startDate >= GENERATIVE_AI_START
-      if (!hasPrevious)
+      const recent = w.endDate > addDays(today, -3)
+      const hasPrevious = p.startDate >= GENERATIVE_AI_START && !recent
+      if (recent)
+        reasons.push(
+          'Recent dates may not be final. Period changes are withheld. End the report at least three days ago for a comparison.',
+        )
+      else if (!hasPrevious)
         reasons.push(
           'The previous equal window starts before AI feature data exists, so declines are not compared.',
         )
+      const scope = { site: input.site, searchType: 'web' as const }
+      const current = { startDate: w.startDate, endDate: w.endDate }
+      const previous = hasPrevious
+        ? { startDate: p.startDate, endDate: p.endDate }
+        : null
       const maxRows = input.maxRows ?? 5000
+      const base = { ...scope, maxRows }
       const g = ctx.google
-      const [aiNow, aiBefore, daily, overall] = await Promise.all([
-        searchConsoleAi(
-          { site: input.site, ...w, dimensions: ['page'], maxRows },
-          g,
-        ),
-        hasPrevious
-          ? searchConsoleAi(
-              {
-                site: input.site,
-                startDate: p.startDate,
-                endDate: p.endDate,
-                dimensions: ['page'],
-                maxRows,
-              },
-              g,
-            )
-          : Promise.resolve(null),
-        searchConsoleAi(
-          { site: input.site, ...w, dimensions: ['date'], maxRows: 500 },
-          g,
-        ),
-        searchConsole(
-          {
-            site: input.site,
-            startDate: w.startDate,
-            endDate: w.endDate,
-            dimensions: ['page'],
-            maxRows,
-          },
-          g,
-        ),
-      ])
-      reasons.push(
-        'Totals sum observed page rows and may differ from the daily property series. Declines require observations in both windows.',
+      const aiNow = await searchConsoleAi(
+        { ...base, ...current, dimensions: ['page'] },
+        g,
       )
-      if (aiBefore?.truncated)
-        reasons.push(
-          'Previous AI page row limit reached. Comparison coverage may differ between windows.',
-        )
-      if (aiNow.truncated || overall.data.rows.length === maxRows)
-        reasons.push('Row limit reached; pages beyond it are not included.')
-
+      const failedSources: string[] = []
+      const optional = async <T>(label: string, call: () => Promise<T>) => {
+        try {
+          return await call()
+        } catch (error) {
+          reasons.push(
+            `${label} unavailable (${failure(error).code}). Retry before comparing this series.`,
+          )
+          failedSources.push(label)
+          return null
+        }
+      }
+      const [aiBefore, daily, overall] = aiNow.rows.length
+        ? await Promise.all([
+            previous
+              ? optional('Previous AI pages', () =>
+                  searchConsoleAi(
+                    { ...base, ...previous, dimensions: ['page'] },
+                    g,
+                  ),
+                )
+              : null,
+            optional('Daily AI series', () =>
+              searchConsoleAi(
+                { ...base, ...current, dimensions: ['date'], maxRows: 500 },
+                g,
+              ),
+            ),
+            optional('Overall Web pages', () =>
+              searchConsole({ ...base, ...current, dimensions: ['page'] }, g),
+            ),
+          ])
+        : [null, null, null]
       const toPages = (
         rows: { keys: string[]; clicks: number; impressions: number }[],
       ) =>
@@ -132,54 +154,123 @@ export const reports = [
           clicks: x.clicks,
           impressions: x.impressions,
         }))
-      const a = analyzeAiFeatures({
+      const options = {
         ai: toPages(aiNow.rows),
+        periods: {
+          current: { ...current, ...scope },
+          previous: previous ? { ...previous, ...scope } : null,
+          overall: overall ? { ...current, ...scope } : null,
+        },
         previousAi: aiBefore ? toPages(aiBefore.rows) : null,
-        overall: toPages(overall.data.rows),
-        daily: daily.rows.map((d) => ({
-          date: d.keys[0] ?? '',
-          clicks: d.clicks,
-          impressions: d.impressions,
-        })),
+        overall: overall ? toPages(overall.data.rows) : null,
+        daily: daily
+          ? daily.rows.map((d) => ({
+              date: d.keys[0] ?? '',
+              clicks: d.clicks,
+              impressions: d.impressions,
+            }))
+          : null,
+        capped: {
+          ai: aiNow.truncated,
+          previousAi: aiBefore?.truncated,
+          overall: overall?.data.rows.length === maxRows,
+        },
         minImpressions: input.minImpressions,
         limit: input.limit,
-      })
-      if (aiBefore?.truncated || aiNow.truncated) {
-        a.totals.aiClicksChangePct = null
-        a.totals.aiImpressionsChangePct = null
       }
-      if (aiNow.truncated || overall.data.rows.length === maxRows) {
-        a.totals.aiShareOfImpressions = null
-        a.totals.aiShareOfClicks = null
+      // A malformed optional series must not erase a valid primary result.
+      // Validate each in isolation before it can affect comparisons.
+      if (options.daily) {
+        try {
+          aiSeries(options.daily, current)
+        } catch {
+          options.daily = null
+          failedSources.push('Daily AI series')
+          reasons.push(
+            'Invalid or duplicate daily AI dates or metrics were returned. The daily series was omitted.',
+          )
+        }
       }
+      for (const key of ['previousAi', 'overall'] as const) {
+        const data = options[key]
+        if (!data) continue
+        try {
+          validateAiPages(data)
+        } catch {
+          options[key] = null
+          const label =
+            key === 'previousAi' ? 'Previous AI pages' : 'Overall Web pages'
+          failedSources.push(label)
+          reasons.push(
+            `${label} omitted because Google returned invalid page rows.`,
+          )
+        }
+      }
+      const a = analyzeAiFeatures(options)
+      reasons.push(...a.warnings)
+      if (aiBefore?.truncated)
+        reasons.push(
+          'Previous AI page row limit reached. Comparison coverage may differ between windows.',
+        )
+      if (aiNow.truncated || overall?.data.rows.length === maxRows)
+        reasons.push('Row limit reached. Pages beyond it are not included.')
       if (a.medianIsZero)
         reasons.push(
           'The median AI CTR is zero, so no page is flagged as under-clicked.',
         )
-      const { findings, medianIsZero: _z, ...result } = a
+      if (a.medianPageAiCtr === null)
+        reasons.push(
+          'No page met the impression floor. The median AI CTR is unavailable.',
+        )
+      const { findings, medianIsZero: _z, warnings: _w, ...result } = a
       const r = report(
         'search.ai-features',
         {
           site: input.site,
-          window: { startDate: w.startDate, endDate: w.endDate, days: w.days },
-          previousWindow: hasPrevious
-            ? { startDate: p.startDate, endDate: p.endDate }
-            : null,
+          window: w,
+          previousWindow: previous,
           ...result,
+          failedSources,
           requests:
             aiNow.requests +
             (aiBefore?.requests ?? 0) +
-            daily.requests +
-            overall.data.requests,
+            (daily?.requests ?? 0) +
+            (overall?.data.requests ?? 0),
         },
         reasons,
         findings,
       )
+      if (failedSources.length)
+        r.coverage.reasons.push(
+          'Request counts cover completed responses only. Failed requests may also consume quota.',
+        )
       if (!aiNow.rows.length) {
         r.coverage.status = 'unavailable'
         r.coverage.reasons.push(
-          'Google returned no AI feature rows. It omits rows when a property has no AI Overview or AI Mode impressions in the period; that is not an error.',
+          'Google returned no AI feature rows. Check eligibility, dates and property coverage. An empty result does not establish zero exposure.',
         )
+      }
+      // Bound serialization even at limit=1000 with long, escaped page URLs.
+      // Preserve totals and list sizes, and trim only presentation.
+      if (Buffer.byteLength(JSON.stringify(r, null, 2)) > 1_980_000) {
+        r.coverage.reasons.push(
+          'Ranked tables or findings shortened for the 2 MB output limit. Request a smaller batch.',
+        )
+        while (Buffer.byteLength(JSON.stringify(r, null, 2)) > 1_980_000) {
+          const lists = [
+            r.data.topPages,
+            r.data.shownNotClicked,
+            r.data.declining,
+            r.findings,
+          ].sort((a, b) => b.length - a.length)
+          const longest = lists[0]
+          if (!longest?.length)
+            throw new GwgError(
+              'OUTPUT_LIMIT',
+              'Shorten the requested reporting period.',
+            )
+          longest.length = Math.floor(longest.length / 2)
+        }
       }
       return r
     },

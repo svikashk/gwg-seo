@@ -4,10 +4,11 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 
 ## 01 / Protect decisions from weak evidence
 
+- [x] Independently review the 37 additional reports against the original 111. Fix unit and currency comparisons in AI fact checks, query identity in migration plans, inbound versus outbound DNS claims and mismatched AI search periods. Retain the fixture versus live distinction.
 - [x] Review all 111 baseline reports for correctness, evidence and test coverage. The initial two-site audit exercised 29 tasks with 28 passes on both sites. The optional renderer was subsequently tested against a local Chromium fixture.
 - [x] Keep absent Search Console and Analytics rows distinct from zeros, preserve successful Bing sections on partial failures, separate estimated query labels from crawler activity, and avoid treating generic dollar prices or recurring payments as proof of a currency or software product.
 - [x] Run small live read-only checks for Search Console, Analytics, URL Inspection and Bing. See README and scripts/verify-google.mjs and scripts/verify-bing.mjs. Positive decay and AI referral cases used fixtures. OAuth login, other properties and all provider failure paths still need separate verification.
-- [ ] Retest the complete long tail of provider-dependent reports against authorized live accounts, review every new report independently and repeat ongoing audit triage. A passed fixture cannot prove vendor behavior.
+- [ ] Retest the complete long tail of provider-dependent reports against authorized live accounts and repeat the independent review as reports change. A passed fixture cannot prove vendor behavior.
 
 ## 02 / Technical, business and outcome workflows
 
@@ -16,6 +17,7 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 - [x] Test business profile, baseline, priority, issue dispositions, approved local changes, verification, calibration, daily checks, scheduling, notifications and weekly reporting with a temporary store and controlled dates. See docs/outcomes.md and docs/review.md.
 - [x] Test HubSpot contact and association reads live with a limited authorized cohort. Distinguish a recorded conversion URL from first touch. Test positive multi-contact deals, ICP, assistant attribution, costs, risk and mixed currencies with synthetic HubSpot and offline exports. See docs/crm.md.
 - [x] Add explicit GA4 event selection, local confirmation, weekly progress, an aggregate browser import and a read-only Salesforce option. Live GA4 discovery and page_view reconciliation passed. Salesforce mappings and role-based attribution passed with fixtures.
+- [x] Add a guided daily decision using the confirmed GA4 event or a saved CRM measure. Compare only matched pages, with explicit consent for a new GA4 read and local save. See docs/commercial-priority.md.
 - [ ] Verify Salesforce with authorized access. Validate positive deal attribution on authorized complete real cohorts. Verify deployment effects and observe the actual 7, 28, 56 and 90 day windows when changes have shipped. No scheduled service or external webhook has been activated by the test suite.
 
 ## 03 / Search, competitive and AI intelligence

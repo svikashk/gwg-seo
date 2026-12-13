@@ -439,34 +439,143 @@ const STOP = new Set(
     ' ',
   ),
 )
-const MONEY =
-  /(?:([$€£])\s?(\d[\d,]*(?:\.\d+)?)(?:\s?([km])\b)?)|(?:\b(\d[\d,]*(?:\.\d+)?)(?:\s?([km])\b)?\s*(?:usd|eur|gbp|dollars?|euros?|pounds?)\b)/gi
+// A bare dollar sign is deliberately distinct from an explicit ISO currency.
+// Comparing numbers without their unit can turn contradictory prices into
+// apparent evidence. Unsupported or conflicting context stays unverified.
+const currencyNames: Record<string, string> = {
+  $: '$',
+  dollar: '$',
+  dollars: '$',
+  us$: 'usd',
+  ca$: 'cad',
+  c$: 'cad',
+  au$: 'aud',
+  a$: 'aud',
+  nz$: 'nzd',
+  hk$: 'hkd',
+  s$: 'sgd',
+  '€': 'eur',
+  euro: 'eur',
+  euros: 'eur',
+  '£': 'gbp',
+  pound: 'gbp',
+  pounds: 'gbp',
+  '₹': 'inr',
+  rupee: 'inr',
+  rupees: 'inr',
+}
+function currencyOf(text: string) {
+  const tags =
+    text
+      .toLowerCase()
+      .replace(
+        /\b(us|canadian|australian|new zealand|singapore)\s+dollars?\b/g,
+        (_, region: string) =>
+          ({
+            us: 'usd',
+            canadian: 'cad',
+            australian: 'aud',
+            'new zealand': 'nzd',
+            singapore: 'sgd',
+          })[region] ?? '',
+      )
+      .match(
+        /\b(?:usd|eur|gbp|cad|aud|nzd|hkd|sgd|jpy|cny|inr|chf|dollars?|euros?|pounds?|rupees?)\b|\b(?:us|ca|c|au|a|nz|hk|s)\$|\p{Sc}/gu,
+      ) ?? []
+  const codes = new Set(tags.map((tag) => currencyNames[tag] ?? tag))
+  if (
+    codes.size > 1 &&
+    [...codes].some((s) =>
+      ['usd', 'cad', 'aud', 'nzd', 'hkd', 'sgd'].includes(s),
+    )
+  )
+    codes.delete('$')
+  return codes.size > 1 ? null : ([...codes][0] ?? '')
+}
 const YEAR = /\b(1[89]\d\d|20\d\d)\b/g
-const NUMBER = /\b\d[\d,]*(?:\.\d+)?\b/g
-
-function toNumber(raw: string, mult?: string) {
-  const n = Number(raw.replace(/,/g, ''))
-  const m = mult?.toLowerCase()
-  return m === 'k' ? n * 1e3 : m === 'm' ? n * 1e6 : n
+const NUMBER =
+  /\d[\d,]*(?:\.\d+)?(?:\s*(thousand|million|billion|trillion|bn|mn|k|m|b)\b)?/gi
+const scale: Record<string, number> = {
+  thousand: 1e3,
+  k: 1e3,
+  million: 1e6,
+  mn: 1e6,
+  m: 1e6,
+  billion: 1e9,
+  bn: 1e9,
+  b: 1e9,
+  trillion: 1e12,
 }
 export function factKind(correct: string): FactKind {
-  if (/[$€£]|\b(usd|eur|gbp|dollars?|euros?|pounds?)\b/i.test(correct))
-    return 'money'
+  if (currencyOf(correct) !== '') return 'money'
   if (/^\s*(in\s+)?(1[89]\d\d|20\d\d)\s*$/i.test(correct)) return 'year'
   if (/\d/.test(correct)) return 'number'
   return 'text'
 }
 export function valuesOf(text: string, kind: FactKind): number[] {
-  if (kind === 'money')
-    return [...text.matchAll(MONEY)].map((m) =>
-      m[2] ? toNumber(m[2], m[3]) : toNumber(m[4] ?? '', m[5]),
-    )
   if (kind === 'year') return [...text.matchAll(YEAR)].map((m) => Number(m[1]))
-  if (kind === 'number')
-    return [...text.matchAll(NUMBER)]
-      .map((m) => toNumber(m[0]))
-      .filter((n) => !(Number.isInteger(n) && n >= 1800 && n <= 2100))
-  return []
+  if (kind === 'text' || (kind === 'money' && !currencyOf(text))) return []
+  const values: number[] = []
+  for (const m of text.matchAll(NUMBER)) {
+    const factor = m[1]?.toLowerCase()
+    const raw = m[0]
+      .slice(0, m[0].length - (factor?.length ?? 0))
+      .trim()
+      .replace(/,$/, '')
+    if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(raw)) return []
+    const value =
+      Number(raw.replaceAll(',', '')) * (factor ? (scale[factor] ?? NaN) : 1)
+    if (!Number.isFinite(value) || value > Number.MAX_SAFE_INTEGER) return []
+    values.push(value)
+  }
+  return values
+}
+
+const unitPatterns: RegExp[] = [
+  /\b(?:per\s+|a\s+|each\s+)(?:month|mo)\b|\/\s*(?:mo|month)\b|\bmonthly\b/i,
+  /\b(?:per\s+|a\s+|each\s+)(?:year|yr)\b|\/\s*(?:yr|year)\b|\b(?:annual(?:ly)?|yearly)\b/i,
+  /(?:\bper\s+|\ba\s+|\/\s*)(?:week|wk)\b|\bweekly\b/i,
+  /(?:\bper\s+|\ba\s+|\/\s*)day\b|\bdaily\b/i,
+  /(?:\bper\s+|\ban\s+|\/\s*)(?:hour|hr)\b|\bhourly\b/i,
+  /(?:\b(?:per|each)\s+|\/\s*)(?:seat|user|license)\b/i,
+  /\b(?:one[- ]time|lifetime)\b/i,
+  /%|\b(?:percent|per cent)\b/i,
+  /\b(?:basis points?|bps)\b/i,
+  /\bpercentage points?\b/i,
+  /(?:\b|\d)(?:seconds?|secs?)\b/i,
+  /(?:\b|\d)(?:milliseconds?|ms)\b/i,
+  /(?:\b|\d)(?:minutes?|mins?)\b/i,
+  /(?:\b|\d)(?:gb|gigabytes?)\b/i,
+  /(?:\b|\d)(?:mb|megabytes?)\b/i,
+  /\d\s*(?:hours?|hrs?)\b/i,
+  /\d\s*days?\b/i,
+  /\d\s*weeks?\b/i,
+  /\d\s*(?:months?|mos?)\b/i,
+  /\d\s*(?:years?|yrs?)\b/i,
+  /\d\s*(?:thousand\s+|million\s+|billion\s+|[kmb]\s+)?(?:customers?|clients?)\b/i,
+  /\d\s*(?:thousand\s+|million\s+|billion\s+|[kmb]\s+)?(?:employees?|people|staff|workers?)\b/i,
+  /\d\s*(?:thousand\s+|million\s+|billion\s+|[kmb]\s+)?users?\b/i,
+  /\d\s*(?:seats?|licenses?)\b/i,
+]
+function units(text: string) {
+  return unitPatterns
+    .map((pattern) => (pattern.test(text) ? '1' : '0'))
+    .join('')
+}
+function incomparable(sentence: string, fact: Fact, kind: FactKind) {
+  if (kind === 'text') return false
+  if (kind === 'year' && [...sentence.matchAll(NUMBER)].length !== 1)
+    return true
+  const reference = `${fact.claim} ${fact.correct}`
+  const expected = currencyOf(reference)
+  const actual = currencyOf(sentence)
+  if (expected === null || actual === null || expected !== actual) return true
+  if (units(sentence) !== units(reference)) return true
+  // Signed or qualified quantities, ranges and malformed suffixes are not
+  // point estimates. Do not silently convert locale-specific decimals.
+  const ambiguous =
+    /[-−<>~±≈]\s*\p{Sc}?\s*\d|\b(?:about|around|approximately|at least|at most|more than|less than|up to|over|under|between)\b|\d\+|\d\s*(?:km|cm|kg|tb|pb)\b/iu
+  return ambiguous.test(sentence) || ambiguous.test(fact.correct)
 }
 const same = (a: number, b: number) => Number.isFinite(a) && a === b
 
@@ -514,17 +623,11 @@ export function checkFact(
   const checks: SentenceCheck[] = []
   for (const sentence of sentences) {
     if (!relevant(sentence, keywords)) continue
-    const currency = (s: string) =>
-      /€|\b(eur|euros?)\b/i.test(s)
-        ? 'EUR'
-        : /£|\b(gbp|pounds?)\b/i.test(s)
-          ? 'GBP'
-          : 'USD'
     if (
-      /\b(not|isn’t|isn't|never|no longer|formerly|previously)\b/i.test(
+      /\b(not|isn’t|isn't|never|no|without|formerly|previously|doesn't|doesn’t|cannot|can't|can’t)\b/i.test(
         sentence,
       ) ||
-      (kind === 'money' && currency(sentence) !== currency(fact.correct))
+      incomparable(sentence, fact, kind)
     ) {
       checks.push({ sentence, verdict: 'unclear', found: [] })
       continue
@@ -544,7 +647,11 @@ export function checkFact(
       continue
     }
     const found = valuesOf(sentence, kind)
-    if (!found.length || expected === undefined) continue
+    if (!found.length || expected === undefined) {
+      if (/\d/.test(sentence))
+        checks.push({ sentence, verdict: 'unclear', found: [] })
+      continue
+    }
     checks.push({
       sentence,
       verdict:
