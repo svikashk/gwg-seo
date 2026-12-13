@@ -354,7 +354,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | --- | --- | --- |
 | `ai.answer-compare` | web | Head-to-head answer-engine comparison of your page against up to 3 competitor pages for one question: word count, answer-first opening, question headings, schema types, freshness, author, outbound citations, lists and tables, internal links and citation-readiness score, as a side-by-side matrix with the gaps where competitors pass and you do not. |
 | `ai.answerability` | web | Assess whether up to 5 pages are easy to quote as answers: question-style headings with direct answers, lists and tables, FAQ/HowTo schema, author and dates, outbound citations, and entity schema. |
-| `ai.bing-citations` | local-file | Analyze the AI Performance export from Bing Webmaster Tools (how often Copilot and Bing AI answers cite your pages): totals, citations by page, day and grounding query, week-over-week trend, how concentrated citations are, and pages cited only once. Bing has no API for this data, so you supply the downloaded CSV. |
+| `ai.bing-citations` | local-file | Analyze a local Bing Webmaster Tools AI Performance CSV. Review citations by page, date and grounding query, check row quality and compare complete weeks by URL. A combined export cannot isolate Copilot or prove visits. |
 | `ai.citation-readiness` | web | Score up to 10 pages 0-100 on how quotable they are for AI answers (direct answer after the H1, question headings, specific numbers, named sources, visible author and date, short paragraphs, lists or tables, a definition sentence), with evidence per check, up to 3 highest-weight missed checks, and up to 5 passages selected by editorial rules. Unlike the page-signal answerability check, this works at passage level. |
 | `ai.citations` | llm, snapshots | URL-level citation ledger from saved AI mention runs: which of your pages AI answers cite, for which prompts and providers, first/last seen and trend, plus competitor URLs cited for the same prompts. Optionally joins GA4 AI-assistant referral sessions per landing page. A fresh run needs allowPaid: true. |
 | `ai.competitor-gaps` | llm, snapshots | From an ai.prompt-run run (new or saved), list prompts where competitors are mentioned or cited but the brand is not, with cited sources to review. Supply promptValues for business priorities and separate mention and citation gaps. |
@@ -560,6 +560,8 @@ and caps time, requests, and pages. Without Playwright the report returns
 `RENDERER_MISSING`.
 
 ## How query wording affects a comparison
+
+See [Bing reporting and worked examples](docs/bing-evidence.md) for daily gaps, crawl evidence, disputed link counts and comparable citation windows.
 
 For an [offline wording review](docs/reporting-evidence.md#how-did-two-reviewers-score-the-same-searches), use `search.agent-queries` with a local CSV and two independent sets of labels. This mode needs no Google account. The Node exports `prepareQueryReview` and `scoreQueryReview` power the same workflow in the browser. Scores measure agreement with the reviewers on this sample.
 

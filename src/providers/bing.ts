@@ -28,6 +28,11 @@ export async function bingValue(
     fetch: context.fetch,
     maxBytes: 8_000_000,
   })
+  if (!Object.hasOwn(data, 'd'))
+    throw new GwgError(
+      'BING_WEBMASTER_RESPONSE',
+      `Bing ${method} omitted its response field. Retry before using these results.`,
+    )
   return data.d ?? null
 }
 
@@ -55,7 +60,7 @@ export async function bingMethod(
 /** Parse Bing's WCF date format, e.g. "/Date(1316156400000-0700)/". */
 export function bingDate(value: unknown): string {
   if (typeof value !== 'string') return ''
-  const match = /\/Date\((-?\d+)([+-]\d{4})?\)\//.exec(value)
+  const match = /^\/Date\((-?\d+)([+-]\d{4})?\)\/$/.exec(value)
   if (!match) return value.slice(0, 40)
   const ms = Number(match[1])
   return Number.isFinite(new Date(ms).getTime())

@@ -190,7 +190,38 @@ export function briefReport(report: Report) {
         )
     }
   }
-  for (const key of fields) {
+  if (report.id === 'ai.bing-citations') {
+    for (const field of ['comparable', 'incomplete']) {
+      if (
+        data.pageWeeks &&
+        typeof data.pageWeeks === 'object' &&
+        Object.hasOwn(data.pageWeeks, field)
+      ) {
+        append(
+          brief.evidence,
+          {
+            ref: `/data/pageWeeks/${field}`,
+            value: (data.pageWeeks as Record<string, unknown>)[field],
+          },
+          180,
+        )
+      }
+    }
+  }
+  const bingFields =
+    report.id === 'ai.bing-citations'
+      ? [
+          'countBasis',
+          'totalCitations',
+          'citedPages',
+          'incomplete',
+          'missingDays',
+          'trend',
+        ]
+      : report.id.startsWith('bing.')
+        ? ['siteUrl']
+        : []
+  for (const key of [...bingFields, ...fields]) {
     if (!Object.hasOwn(data, key)) continue
     const value = data[key]
     if (value === undefined) continue

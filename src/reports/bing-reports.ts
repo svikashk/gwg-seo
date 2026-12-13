@@ -233,7 +233,16 @@ type UrlInfo = {
   anchorCount: number | null
   isPage: boolean | null
   indexed: null
+  basis: 'crawl' | 'discovery' | 'status' | 'none'
   evidence: string
+}
+
+function matchesRequestedUrl(url: string, reported: string) {
+  try {
+    return webUrl(url) === webUrl(reported)
+  } catch {
+    return false
+  }
 }
 
 function urlInfo(url: string, value: unknown, today: string): UrlInfo {
@@ -254,8 +263,20 @@ function urlInfo(url: string, value: unknown, today: string): UrlInfo {
     return {
       ...base,
       knownToBing: false,
+      basis: 'none',
       evidence: 'Bing returned no record for this URL.',
     }
+  if (
+    d.Url != null &&
+    (typeof d.Url !== 'string' || !matchesRequestedUrl(url, d.Url))
+  )
+    throw malformed(method, 'record does not match the requested URL')
+  const count = (key: string) => {
+    const value = optionalNumber(d, key, method)
+    if (value !== null && (!Number.isSafeInteger(value) || value < 0))
+      throw malformed(method, `invalid ${key}`)
+    return value
+  }
   const isPage = d.IsPage
   if (isPage !== undefined && isPage !== null && typeof isPage !== 'boolean')
     throw malformed(method, 'IsPage is not a boolean')
@@ -283,12 +304,19 @@ function urlInfo(url: string, value: unknown, today: string): UrlInfo {
   return {
     url,
     knownToBing,
+    basis: lastCrawled
+      ? 'crawl'
+      : discovered
+        ? 'discovery'
+        : httpStatus
+          ? 'status'
+          : 'none',
     httpStatus: httpStatus || null,
     lastCrawled,
     daysSinceCrawl,
     discovered,
-    documentSize: optionalNumber(d, 'DocumentSize', method),
-    anchorCount: optionalNumber(d, 'AnchorCount', method),
+    documentSize: count('DocumentSize'),
+    anchorCount: count('AnchorCount'),
     isPage: typeof isPage === 'boolean' ? isPage : null,
     indexed: null,
     evidence: !knownToBing
@@ -296,7 +324,7 @@ function urlInfo(url: string, value: unknown, today: string): UrlInfo {
       : lastCrawled
         ? `Bing crawled it on ${lastCrawled}${httpStatus ? ` and got HTTP ${httpStatus}` : ''}. Crawl data does not prove the page is in the index.`
         : discovered
-          ? 'Bing has discovered the URL but reports no crawl date.'
+          ? 'Bing supplied a discovery date but no usable crawl date. Index inclusion remains unknown.'
           : 'Bing returned a status without a crawl or discovery date.',
   }
 }
@@ -350,7 +378,9 @@ const indexCheck = define({
           finding(
             'bing-crawl-error-status',
             r.url,
-            `Bing's last crawl${r.lastCrawled ? ` on ${r.lastCrawled}` : ''} got HTTP ${r.httpStatus}.`,
+            r.lastCrawled
+              ? `Bing's last crawl on ${r.lastCrawled} got HTTP ${r.httpStatus}.`
+              : `Bing reported HTTP ${r.httpStatus} with no usable crawl date. The age of this observation is unknown.`,
             'Request the URL yourself and check the status, then use URL Inspection in Bing Webmaster Tools to request a recrawl if it is fixed.',
           ),
         )
@@ -378,6 +408,16 @@ const indexCheck = define({
       'bing.index-check',
       {
         siteUrl: input.siteUrl,
+        evidenceCoverage: {
+          indexInclusion: 'unknown',
+          crawled: rows.filter((r) => r.basis === 'crawl').length,
+          discoveryOnly: rows.filter((r) => r.basis === 'discovery').length,
+          statusOnly: rows.filter((r) => r.basis === 'status').length,
+          noRecord: rows.filter((r) => r.basis === 'none').length,
+          failed: failures.length,
+          requested: input.urls.length,
+          unique: urls.length,
+        },
         summary: {
           checked: urls.length,
           knownToBing: known.length,
@@ -409,14 +449,35 @@ async function linkPagesFor(
   target: string | null,
   limit: number,
   context: RunContext,
-  accept: (row: Record<string, unknown>, url: string) => void,
+  accept: (
+    row: Record<string, unknown>,
+    url: string,
+    at: { page: number; record: number },
+  ) => void,
 ) {
   const method = target ? 'GetUrlLinks' : 'GetLinkCounts'
+  const field = target ? 'Details' : 'Links'
   let read = 0,
-    total = 0,
+    total: number | null = null,
     skipped = 0,
     accepted = 0
   let firstError: GwgError | undefined
+  const finish = (error?: string) => ({
+    read,
+    total,
+    skipped,
+    error: error ?? firstError?.message,
+    status:
+      error || firstError
+        ? 'partial'
+        : !read
+          ? 'missing'
+          : !accepted
+            ? 'empty'
+            : total === null || read < total
+              ? 'partial'
+              : 'observed',
+  })
   for (let p = 0; p < limit; p++) {
     const part = await readBingPart(async () => {
       const params = {
@@ -425,38 +486,46 @@ async function linkPagesFor(
         ...(target ? { link: target } : {}),
       }
       const d = bingObject(await bingValue(method, params, context), method)
-      const rows = d?.[target ? 'Details' : 'Links'] ?? []
+      const rows = d?.[field]
+      if (d && rows == null) throw malformed(method, `missing ${field} list`)
+      if (rows == null) return null
       if (!Array.isArray(rows)) throw malformed(method, 'expected a list')
-      const pages = d ? (optionalNumber(d, 'TotalPages', method) ?? 1) : 0
-      if (!Number.isSafeInteger(pages) || pages < 0)
+      const pages = d ? optionalNumber(d, 'TotalPages', method) : null
+      if (pages !== null && (!Number.isSafeInteger(pages) || pages < 0))
         throw malformed(method, 'invalid TotalPages')
       return { rows, pages }
     })
     if (part instanceof GwgError) {
       if (!target && !accepted && firstError) throw firstError
       if (!read && !target) throw part
-      return { read, total, skipped, error: part.message }
+      return finish(part.message)
     }
-    if (!part.rows.length && (p < total || part.pages > p + 1))
-      return {
-        read,
-        total,
-        skipped,
-        error: 'Bing returned an empty page before the reported end.',
-      }
+    if (!part) {
+      if (read)
+        return finish(
+          'Bing returned a missing or empty page before the reported end.',
+        )
+      return finish()
+    }
+    if (!part.rows.length && (p < (total ?? 0) || (part.pages ?? 0) > p + 1))
+      return finish('Bing returned an empty page before the reported end.')
+    // Retain the first disclosed bound. Never extend pagination on a moving feed.
+    const changed = read > 0 && total !== part.pages
+    if (!read) total = part.pages
     read++
-    total = Math.max(total, part.pages)
-    for (const value of part.rows) {
+    for (const [index, value] of part.rows.entries()) {
       try {
         const row = bingObject(value, method)
         if (!row || typeof row.Url !== 'string' || !row.Url)
           throw malformed(method, 'a row has no Url')
+        let url: string
         try {
-          webUrl(row.Url)
+          url = webUrl(row.Url)
+          if (url.length > 4096) throw Error()
         } catch {
           throw malformed(method, 'invalid URL')
         }
-        accept(row, row.Url)
+        accept(row, url, { page: p, record: index + 1 })
         accepted++
       } catch (error) {
         if (!(error instanceof GwgError) || error.code !== BING_RESPONSE)
@@ -465,10 +534,17 @@ async function linkPagesFor(
         skipped++
       }
     }
-    if (!part.rows.length || read >= part.pages) break
+    if (
+      changed ||
+      (part.rows.length && part.pages !== null && part.pages < read)
+    )
+      return finish(
+        'Bing returned inconsistent page counts. Check a fresh sample before comparing totals.',
+      )
+    if (!part.rows.length || total === null || read >= total) break
   }
   if (!target && !accepted && firstError) throw firstError
-  return { read, total, skipped, error: firstError?.message }
+  return finish()
 }
 
 const backlinks = define({
@@ -520,7 +596,16 @@ const backlinks = define({
     const linkPages = input.linkPages ?? 1
     const maxRows = input.maxRows ?? 50
     const site = input.siteUrl
-    const counts = new Map<string, number>()
+    type Observation = { count: number; page: number; record: number }
+    const counts = new Map<string, Observation>()
+    const disputed = new Set<string>()
+    const repetitions: {
+      url: string
+      first: Observation
+      next: Observation
+    }[] = []
+    let duplicateRecords = 0,
+      conflictingRecords = 0
     webUrl(site)
     const failures: { url: string; error: string; method: string }[] = []
     const countPages = await linkPagesFor(
@@ -528,11 +613,20 @@ const backlinks = define({
       null,
       maxPages,
       context,
-      (row, url) => {
+      (row, url, at) => {
         const count = optionalNumber(row, 'Count', 'GetLinkCounts')
         if (count === null || !Number.isSafeInteger(count) || count < 0)
           throw malformed('GetLinkCounts', 'expected a nonnegative whole Count')
-        counts.set(url, (counts.get(url) ?? 0) + count)
+        const next = { count, ...at }
+        const first = counts.get(url)
+        if (!first) counts.set(url, next)
+        else {
+          if (first.count !== count) {
+            disputed.add(url)
+            conflictingRecords++
+          } else duplicateRecords++
+          if (repetitions.length < 20) repetitions.push({ url, first, next })
+        }
       },
     )
     if (countPages.error)
@@ -542,13 +636,17 @@ const backlinks = define({
         error: countPages.error,
       })
     const linkedPages = [...counts]
-      .map(([url, inboundLinks]) => ({ url, inboundLinks }))
+      .filter(([url]) => !disputed.has(url))
+      .map(([url, obs]) => ({ url, inboundLinks: obs.count }))
       .sort(
         (a, b) => b.inboundLinks - a.inboundLinks || a.url.localeCompare(b.url),
       )
+    const sum = linkedPages.reduce((t, p) => t + p.inboundLinks, 0)
+    const observedInboundLinks =
+      linkedPages.length && Number.isSafeInteger(sum) ? sum : null
     const targets = linkedPages.slice(0, topN)
     const details = await perItem(targets, async (t) => {
-      const links: { source: string; anchor: string }[] = []
+      const links: { source: string; anchor: string | null }[] = []
       const pageInfo = await linkPagesFor(
         site,
         t.url,
@@ -556,11 +654,17 @@ const backlinks = define({
         context,
         (row, source) => {
           const anchor = row.AnchorText
-          if (anchor != null && typeof anchor !== 'string')
-            throw malformed('GetUrlLinks', 'AnchorText is not text')
+          if (
+            anchor != null &&
+            (typeof anchor !== 'string' || anchor.length > 4096)
+          )
+            throw malformed(
+              'GetUrlLinks',
+              'expected AnchorText up to 4096 characters',
+            )
           links.push({
-            source: source.slice(0, 2048),
-            anchor: (anchor ?? '').trim().slice(0, 200),
+            source,
+            anchor: anchor == null ? null : anchor.trim(),
           })
         },
       )
@@ -568,9 +672,32 @@ const backlinks = define({
     })
     const domains = new Map<string, { links: number; targets: Set<string> }>()
     const anchors = new Map<string, number>()
-    let sampled = 0
+    let sampled = 0,
+      unknownAnchors = 0,
+      hiddenSources = 0,
+      sourceBytes = 0
+    const detailCoverage = {
+      observed: 0,
+      empty: 0,
+      missing: 0,
+      partial: 0,
+      failed: 0,
+    }
+    // Keep incomplete source lists from making the entire report too large.
+    const visible = (links: { source: string; anchor: string | null }[]) => {
+      const shown = []
+      for (const l of links.slice(0, maxRows)) {
+        const bytes = Buffer.byteLength(JSON.stringify(l)) + 100
+        if (sourceBytes + bytes > 650000) break
+        sourceBytes += bytes
+        shown.push(l)
+      }
+      hiddenSources += links.length - shown.length
+      return shown
+    }
     const targetLinks = details.map((d) => {
       if (d.error || !d.value) {
+        detailCoverage.failed++
         failures.push({
           url: d.item.url,
           method: 'GetUrlLinks',
@@ -578,8 +705,13 @@ const backlinks = define({
         })
         return {
           url: d.item.url,
+          countPage: counts.get(d.item.url)?.page,
+          countRecord: counts.get(d.item.url)?.record,
           inboundLinks: d.item.inboundLinks,
           sampledLinks: 0,
+          detailStatus: 'failed',
+          pagesRead: 0,
+          reportedPages: null,
           sources: [],
         }
       }
@@ -589,6 +721,9 @@ const backlinks = define({
           method: 'GetUrlLinks',
           error: d.value.error,
         })
+      const detailStatus =
+        d.value.error && !d.value.read ? 'failed' : d.value.status
+      detailCoverage[detailStatus as keyof typeof detailCoverage]++
       for (const l of d.value.links) {
         sampled++
         const host = sourceHost(l.source) || '(unparseable)'
@@ -596,14 +731,23 @@ const backlinks = define({
         m.links++
         m.targets.add(d.item.url)
         domains.set(host, m)
+        if (l.anchor === null) {
+          unknownAnchors++
+          continue
+        }
         const a = l.anchor.toLowerCase() || '(no anchor text)'
         anchors.set(a, (anchors.get(a) ?? 0) + 1)
       }
       return {
         url: d.item.url,
+        countPage: counts.get(d.item.url)?.page,
+        countRecord: counts.get(d.item.url)?.record,
         inboundLinks: d.item.inboundLinks,
         sampledLinks: d.value.links.length,
-        sources: d.value.links.slice(0, maxRows),
+        detailStatus,
+        pagesRead: d.value.read,
+        reportedPages: d.value.total,
+        sources: visible(d.value.links),
       }
     })
     const topDomains = [...domains]
@@ -620,6 +764,19 @@ const backlinks = define({
         share: round(ratio(links, sampled), 4),
       }))
       .sort((a, b) => b.links - a.links || a.anchor.localeCompare(b.anchor))
+    // Limit the displayed tables independently of their full-sample denominators.
+    function display<T>(items: T[], budget: number) {
+      let size = 0
+      const shown: T[] = []
+      for (const row of items.slice(0, maxRows)) {
+        size += Buffer.byteLength(JSON.stringify(row, null, 2)) + 100
+        if (size > budget) break
+        shown.push(row)
+      }
+      return shown
+    }
+    const shownPages = display(linkedPages, 300000)
+    const shownAnchors = display(anchorText, 150000)
     const findings: Finding[] = []
     let checked: { url: string; httpStatus: number | null }[] = []
     if (input.checkTargets) {
@@ -651,11 +808,12 @@ const backlinks = define({
       for (const c of checked)
         if (c.httpStatus === 404 || c.httpStatus === 410) {
           const t = targets.find((x) => x.url === c.url)
+          if (!t?.inboundLinks) continue
           findings.push(
             finding(
               'bing-links-to-missing-page',
               c.url,
-              `Bing counts ${t?.inboundLinks ?? 0} inbound links to this URL and its last crawl got HTTP ${c.httpStatus}.`,
+              `Bing counts ${t.inboundLinks} inbound links to this URL and reported HTTP ${c.httpStatus}.`,
               'Confirm the current response and check whether a suitable replacement exists before proposing a redirect.',
             ),
           )
@@ -666,7 +824,39 @@ const backlinks = define({
       "Bing's link data is a sample of the links Bing has found, not a full backlink index.",
       `Referring domains and anchor text are built from ${sampled} sampled links across the top ${targets.length} linked pages.`,
     ]
-    if (countPages.total > countPages.read)
+    if (countPages.status === 'missing')
+      reasons.push(
+        'Bing supplied no link list. Confirm the verified property and compare a dated export before drawing conclusions.',
+      )
+    if (countPages.status === 'empty')
+      reasons.push(
+        'The returned list contained no targets. Check a dated export separately. Empty results cannot establish a site total.',
+      )
+    if (duplicateRecords || disputed.size)
+      reasons.push(
+        `Found ${duplicateRecords} identical repeated count records. Each destination contributes once. Withheld ${disputed.size} disputed destinations from totals and follow-up requests.`,
+      )
+    if (linkedPages.length && observedInboundLinks === null)
+      reasons.push(
+        'The combined count exceeds the safe integer range. Only the individual observations are available.',
+      )
+    if (countPages.read && countPages.total === null)
+      reasons.push(
+        'The provider omitted the number of count pages. Only the returned page is available.',
+      )
+    if (detailCoverage.empty || detailCoverage.missing)
+      reasons.push(
+        `Detail lists were empty for ${detailCoverage.empty} targets and missing for ${detailCoverage.missing}. No sample means referring hosts are unknown.`,
+      )
+    if (unknownAnchors)
+      reasons.push(
+        `Missing anchor text on ${unknownAnchors} detail rows. Their links stay in the share denominator. A supplied blank anchor is a separate observation.`,
+      )
+    if (hiddenSources)
+      reasons.push(
+        `Omitted ${hiddenSources} source rows from display for the row or byte limit. Shares use the full detail sample.`,
+      )
+    if (countPages.total !== null && countPages.total > countPages.read)
       reasons.push(
         `Read ${countPages.read} of ${countPages.total} pages of linked URLs.`,
       )
@@ -684,7 +874,10 @@ const backlinks = define({
     if (
       details.some(
         (d) =>
-          d.value && d.value.total > d.value.read && d.value.read < linkPages,
+          d.value &&
+          d.value.total !== null &&
+          d.value.total > d.value.read &&
+          d.value.read < linkPages,
       )
     )
       reasons.push(
@@ -693,14 +886,23 @@ const backlinks = define({
     if (
       details.some(
         (d) =>
-          d.value && d.value.total > linkPages && d.value.read === linkPages,
+          d.value &&
+          d.value.total !== null &&
+          d.value.total > linkPages &&
+          d.value.read === linkPages,
       )
     )
       reasons.push(
         `Link details were capped at ${linkPages} result page(s) per target.`,
       )
-    if (linkedPages.length > maxRows)
-      reasons.push(`Kept ${maxRows} of ${linkedPages.length} linked pages.`)
+    if (linkedPages.length > shownPages.length)
+      reasons.push(
+        `Kept ${shownPages.length} of ${linkedPages.length} destination counts within the row and byte limits.`,
+      )
+    if (shownAnchors.length < anchorText.length)
+      reasons.push(
+        `Kept ${shownAnchors.length} of ${anchorText.length} anchor groups within the row and byte limits.`,
+      )
     if (
       topDomains.length > maxRows ||
       anchorText.length > maxRows ||
@@ -717,9 +919,31 @@ const backlinks = define({
       'bing.backlinks',
       {
         siteUrl: site,
+        evidenceCoverage: {
+          counts: disputed.size
+            ? 'ambiguous'
+            : duplicateRecords ||
+                (linkedPages.length && observedInboundLinks === null)
+              ? 'partial'
+              : countPages.status,
+          siteInboundLinks: null,
+          shownCountRows: shownPages.length,
+          shownAnchorGroups: shownAnchors.length,
+          observedInboundLinks,
+          duplicateRecords,
+          conflictingRecords,
+          disputedTargets: disputed.size,
+          explicitZeroTargets: linkedPages.filter((p) => p.inboundLinks === 0)
+            .length,
+          details: detailCoverage,
+          unknownAnchors,
+          hiddenSources,
+          observedReferringDomains: sampled ? topDomains.length : null,
+          uninspectedTargets: linkedPages.length - targets.length,
+        },
         summary: {
           linkedPages: linkedPages.length,
-          inboundLinks: linkedPages.reduce((t, p) => t + p.inboundLinks, 0),
+          inboundLinks: observedInboundLinks,
           sampledLinks: sampled,
           referringDomains: topDomains.length,
         },
@@ -728,10 +952,11 @@ const backlinks = define({
           reportedPages: countPages.total,
           skippedRows: skipped,
         },
-        topLinkedPages: linkedPages.slice(0, maxRows),
+        topLinkedPages: shownPages,
         topReferringDomains: topDomains.slice(0, maxRows),
-        anchorText: anchorText.slice(0, maxRows),
+        anchorText: shownAnchors,
         targets: targetLinks,
+        repetitions,
         checkedTargets: checked,
         failures,
       },
@@ -741,7 +966,7 @@ const backlinks = define({
     if (!linkedPages.length) {
       result.coverage.status = 'unavailable'
       result.coverage.reasons.push(
-        'Bing returned no inbound links. The site may be unverified or new to Bing; this is not proof of zero links.',
+        'No undisputed destination count was available. Verify the property and compare a fresh export. This is not proof of zero links.',
       )
     }
     return result

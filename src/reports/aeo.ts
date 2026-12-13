@@ -99,7 +99,7 @@ const bingCitations = define({
   category: 'ai',
   requires: ['local-file'],
   description:
-    'Analyze the AI Performance export from Bing Webmaster Tools (how often Copilot and Bing AI answers cite your pages): totals, citations by page, day and grounding query, week-over-week trend, how concentrated citations are, and pages cited only once. Bing has no API for this data, so you supply the downloaded CSV.',
+    'Analyze a local Bing Webmaster Tools AI Performance CSV. Review citations by page, date and grounding query, check row quality and compare complete weeks by URL. A combined export cannot isolate Copilot or prove visits.',
   schema: z
     .strictObject({
       file: z
@@ -124,7 +124,14 @@ const bingCitations = define({
     const result = analyzeBingCitations(body, { limit: input.limit })
     const r = report(
       'ai.bing-citations',
-      result.data ?? { totalCitations: 0 },
+      result.data ?? {
+        totalCitations: null,
+        citedPages: null,
+        rowCount: 0,
+        rowEvidence: result.rowEvidence,
+        trend: null,
+        pageWeeks: null,
+      },
       result.reasons,
       result.findings,
     )

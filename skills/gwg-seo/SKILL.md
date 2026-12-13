@@ -84,7 +84,14 @@ Pick reports by question:
   or supplied.profiles offline with allowPaid false. Mark complete only for fully
   transcribed organic samples. Separate measured points from unknown ones.
 - Bing (free key): `bing.keywords` (Bing impressions and related terms),
-  `bing.index-check`, `bing.backlinks`, `bing.query-pages`.
+  `bing.index-check`, `bing.backlinks`, `bing.query-pages`. Confirm property
+  scope. In bing.overview compare each window with evidenceCoverage. Keep
+  discovery, a recorded crawl and index inclusion separate. Review repeated
+  count records and detailStatus before proposing link recovery. An empty
+  list supplies no site total. With local ai.bing-citations, inspect
+  countBasis, rowEvidence and pageWeeks. Only compare URLs with seven
+  observed dates per week. Keep combined citations separate from individual
+  assistant answers, referrals and conversions.
 - Deeper technical: `site.schema-validate`, `site.hreflang`,
   `site.canonicals`, `site.freshness`, `site.link-suggestions`,
   `site.render-compare` (needs Playwright), `site.cwv-history` (field Core Web

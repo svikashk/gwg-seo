@@ -100,7 +100,7 @@ export const issues: IssueEntry[] = [
     meaning:
       'One page holds more than half of the Bing AI citations in the export.',
     whyItMatters:
-      'AI visibility depends on a single page; losing it would remove most citations.',
+      'One URL accounted for most references in this export. Check the scope before prioritizing it.',
     verify:
       'In Bing Webmaster Tools AI Performance, filter to the page and review its grounding queries.',
     falsePositives: 'Small exports with few citations overall.',
@@ -112,7 +112,8 @@ export const issues: IssueEntry[] = [
     whyItMatters:
       'A drop can follow content changes, indexing issues, or competitor pages.',
     verify:
-      'Compare the two weeks by page in Bing Webmaster Tools and check recent edits and indexing.',
-    falsePositives: 'Partial final days in the export; holiday weeks.',
+      'Check pageWeeks for two complete seven-day periods on the same URL. Review recent edits only after confirming its decline.',
+    falsePositives:
+      'Incomplete reporting days, changed filters or holiday weeks.',
   },
 ]

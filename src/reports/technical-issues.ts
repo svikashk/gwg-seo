@@ -732,9 +732,9 @@ const BASE: Entry[] = [
   ),
   row(
     'bing-links-to-missing-page',
-    'Bing counts inbound links to a URL whose last crawl returned 404 or 410.',
-    'Those links no longer pass value to a live page.',
-    'Confirm the URL is gone and 301 it to the closest live page.',
+    'Bing supplied a positive link count and reported a 404 or 410 for the same destination.',
+    'Readers following the link might reach a missing page.',
+    'Check the live response and the referring page. Recommend a redirect only when a replacement answers the original request.',
     'Bing link and crawl data can lag behind a recent fix.',
   ),
   row(

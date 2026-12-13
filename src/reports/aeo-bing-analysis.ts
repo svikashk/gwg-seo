@@ -4,8 +4,8 @@ import { addDays, pctChange, ratio, round } from './shared.js'
 
 /*
  * Pure analysis of a Bing Webmaster Tools AI Performance export (citations of
- * your pages in Copilot and Bing AI answers). Bing offers no API for this
- * report, so the input is the CSV a site owner downloads. No network, file or
+ * pages in Microsoft AI experiences). The input is a CSV a site owner
+ * downloads. No network, file or
  * credential access: the same function runs in the CLI, MCP and the browser.
  */
 
@@ -21,7 +21,11 @@ export type BingCitationsOptions = {
 const MAX_ROWS = 200_000
 
 /** Minimal RFC 4180 CSV reader: quoted fields, doubled quotes, CRLF, BOM. */
-export function parseCsv(input: string, maxRows = MAX_ROWS): string[][] {
+export function parseCsv(
+  input: string,
+  maxRows = MAX_ROWS,
+  strict = false,
+): string[][] {
   const body = input.replace(/^﻿/, '')
   const firstLine = body.slice(0, body.search(/\r?\n|$/))
   const counts = [',', ';', '\t'].map(
@@ -31,7 +35,13 @@ export function parseCsv(input: string, maxRows = MAX_ROWS): string[][] {
   const rows: string[][] = []
   let row: string[] = [],
     field = '',
-    quoted = false
+    quoted = false,
+    closed = false
+  const invalid = () =>
+    new GwgError(
+      'CSV_FORMAT',
+      'Fix misplaced or unfinished quotes in the CSV. Quote the entire field and double each internal quote.',
+    )
   for (let i = 0; i < body.length; i++) {
     const c = body[i]
     if (quoted) {
@@ -39,23 +49,47 @@ export function parseCsv(input: string, maxRows = MAX_ROWS): string[][] {
         if (body[i + 1] === '"') {
           field += '"'
           i++
-        } else quoted = false
+        } else {
+          quoted = false
+          closed = true
+        }
       } else field += c
-    } else if (c === '"' && field === '') quoted = true
+    } else if (c === '"' && field === '' && (!strict || !closed)) quoted = true
     else if (c === delimiter) {
+      if (strict && row.length >= 127)
+        throw new GwgError(
+          'CSV_FORMAT',
+          'Use at most 128 columns in the citation export.',
+        )
+      closed = false
       row.push(field)
       field = ''
     } else if (c === '\n' || c === '\r') {
       if (c === '\r' && body[i + 1] === '\n') i++
       row.push(field)
       field = ''
-      if (row.some((v) => v.trim())) rows.push(row)
+      closed = false
+      if ((strict && row.length > 1) || row.some((v) => v.trim()))
+        rows.push(row)
       row = []
       if (rows.length > maxRows) break
-    } else field += c
+    } else {
+      if (strict && (c === '"' || (closed && c !== ' '))) throw invalid()
+      field += c
+    }
+    if (strict && field.length > 16384)
+      throw new GwgError(
+        'CSV_FORMAT',
+        'Keep each CSV field within 16,384 characters.',
+      )
   }
+  if (strict && quoted) throw invalid()
   row.push(field)
-  if (row.some((v) => v.trim()) && rows.length <= maxRows) rows.push(row)
+  if (
+    ((strict && row.length > 1) || row.some((v) => v.trim())) &&
+    rows.length <= maxRows
+  )
+    rows.push(row)
   return rows
 }
 
@@ -70,7 +104,15 @@ export function bingColumns(headers: string[]) {
   const names = headers.map(norm)
   const used = new Set<number>()
   const pick = (test: (h: string) => boolean) => {
-    const i = names.findIndex((h, idx) => !used.has(idx) && test(h))
+    const matches = names.flatMap((h, idx) =>
+      !used.has(idx) && test(h) ? [idx] : [],
+    )
+    if (matches.length > 1)
+      throw new GwgError(
+        'CSV_HEADERS',
+        'Several columns match the same field. Keep one page, one citation count, one date and one grounding query column at most. Analyze different reporting surfaces separately.',
+      )
+    const i = matches[0] ?? -1
     if (i >= 0) used.add(i)
     return i
   }
@@ -96,22 +138,31 @@ export function bingColumns(headers: string[]) {
 }
 
 function toNumber(value: string) {
-  const v = value.replace(/[\s,]/g, '')
-  return /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : Number.NaN
+  const v = value.trim()
+  if (
+    !/^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:\.0+)?$/.test(
+      v,
+    )
+  )
+    return Number.NaN
+  return Number(v.replace(/[\s,]/g, ''))
 }
 
 /** ISO dates, ISO date-times and US month/day/year; returns YYYY-MM-DD or ''. */
 export function toDay(value: string) {
   const v = value.trim()
-  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(v)
+  let m =
+    /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:[zZ]|[+-](?:(?:0\d|1[0-3]):?[0-5]\d|14:?00))?)?$/.exec(
+      v,
+    )
   if (m) return iso(Number(m[1]), Number(m[2]), Number(m[3]))
-  m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(v)
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v)
   if (m) return iso(Number(m[3]), Number(m[1]), Number(m[2]))
   return ''
 }
 function iso(y: number, mo: number, d: number) {
   const date = new Date(Date.UTC(y, mo - 1, d))
-  return date.getUTCMonth() === mo - 1 && date.getUTCDate() === d
+  return y >= 1000 && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d
     ? date.toISOString().slice(0, 10)
     : ''
 }
@@ -125,19 +176,43 @@ export function analyzeBingCitations(
   csvText: string,
   opts: BingCitationsOptions = {},
 ) {
+  if (csvText.length > 10_000_000)
+    throw new GwgError(
+      'IMPORT_LIMIT',
+      'Keep the citation export under ten million characters.',
+    )
   const limit = opts.limit ?? 25
   const concentration = opts.concentration ?? 0.5
   const decline = opts.decline ?? 0.3
   const reasons = [
-    'Source: a Bing Webmaster Tools AI Performance CSV export. Bing has no API for this report, so numbers are only as current as the export.',
-    'Citations count how often Copilot and Bing AI answers cited your pages; they are not clicks or visits.',
+    'This analysis uses only the submitted Bing AI Performance export. Confirm the property, date filters, reporting surfaces and export limits before comparing.',
+    'A citation count cannot establish clicks, visits, conversions or the source of an individual answer. A combined export cannot isolate Copilot.',
   ]
   const findings: Finding[] = []
-  const rows = parseCsv(csvText, MAX_ROWS + 1)
+  const evidence = {
+    accepted: 0,
+    skipped: 0,
+    undated: 0,
+    duplicates: 0,
+    conflicts: 0,
+    excluded: 0,
+    examples: [] as { record: number; reason: string; first?: number }[],
+  }
+  const example = (record: number, reason: string, first?: number) => {
+    if (evidence.examples.length < 10)
+      evidence.examples.push({ record, reason, ...(first ? { first } : {}) })
+  }
+  const unavailable = () => ({
+    status: 'unavailable' as const,
+    data: null,
+    rowEvidence: evidence,
+    reasons,
+    findings,
+  })
+  const rows = parseCsv(csvText, MAX_ROWS + 1, true)
   const truncated = rows.length > MAX_ROWS + 1
   const header = rows[0]
-  if (!header)
-    return { status: 'unavailable' as const, data: null, reasons, findings }
+  if (!header) return unavailable()
   const cols = bingColumns(header)
   if (cols.page < 0)
     throw new GwgError(
@@ -146,44 +221,113 @@ export function analyzeBingCitations(
     )
   if (cols.citations < 0)
     reasons.push(
-      'No citations column was found. Counts and shares describe rows only. Citation counts, trend and findings are unverified.',
+      'No citations column was found. Counts and shares describe rows only. Citation totals, trend and findings are unavailable.',
     )
   if (truncated) reasons.push(`Read the first ${MAX_ROWS} rows of the export.`)
+  if (header.some((h) => h.length > 256))
+    throw new GwgError(
+      'CSV_HEADERS',
+      'Use short column labels of up to 256 characters each.',
+    )
   const byPage = new Map<string, number>()
   const byDate = new Map<string, number>()
   const byQuery = new Map<string, number>()
-  let total = 0,
-    skipped = 0,
-    undated = 0
-  for (const r of rows.slice(1, MAX_ROWS + 1)) {
-    const page = (r[cols.page] ?? '').trim().slice(0, 2048)
-    const n = cols.citations < 0 ? 1 : toNumber(r[cols.citations] ?? '')
-    if (!page || !Number.isFinite(n) || n < 0) {
-      skipped++
+
+  const basis = cols.citations >= 0
+  const daily =
+    cols.date >= 0 && !/^(week|period)$/.test(norm(header[cols.date] ?? ''))
+  const seen = new Map<string, number>()
+  const disputed = new Set<number>()
+  const entries: {
+    page: string
+    n: number
+    query: string
+    day: string
+    record: number
+  }[] = []
+  for (const [i, r] of rows.slice(1, MAX_ROWS + 1).entries()) {
+    const record = i + 1
+    const page = (r[cols.page] ?? '').trim()
+    const n = basis ? toNumber(r[cols.citations] ?? '') : 1
+    const query = (r[cols.query] ?? '').trim()
+    const day = daily ? toDay(r[cols.date] ?? '') : ''
+    let reason = ''
+    if (r.length !== header.length) reason = 'column count'
+    else if (
+      !page ||
+      page.length > 2048 ||
+      /[\p{Cc}]/u.test(page) ||
+      /^(?:grand )?total(?:s)?$/i.test(page)
+    )
+      reason = 'invalid page or summary row'
+    else if (!Number.isSafeInteger(n) || n < 0)
+      reason = 'invalid citation count'
+    else if (query.length > 500) reason = 'query exceeds 500 characters'
+    if (reason) {
+      evidence.skipped++
+      example(record, reason)
       continue
     }
+    if (basis && day) {
+      // A dated export has no occurrence identifier. A second observation
+      // at identical grain may be a repeated or conflicting extract.
+      const key = JSON.stringify([page, day, query])
+      const first = seen.get(key)
+      if (first !== undefined) {
+        const prev = entries[first]
+        if (prev) {
+          disputed.add(first)
+          const conflict = prev.n !== n
+          if (conflict) evidence.conflicts++
+          else evidence.duplicates++
+          example(
+            record,
+            conflict ? 'conflicting count' : 'repeated count',
+            prev.record,
+          )
+          continue
+        }
+      }
+      seen.set(key, entries.length)
+    }
+    entries.push({ page, n, query, day, record })
+  }
+  let total = 0
+  for (const [i, { page, n, query, day, record }] of entries.entries()) {
+    if (disputed.has(i)) continue
+    if (!Number.isSafeInteger(total + n))
+      throw new GwgError(
+        'CSV_NUMBER',
+        'The combined count is too large for exact addition. Use a smaller export.',
+      )
+    evidence.accepted++
     total += n
     add(byPage, page, n)
-    if (cols.date >= 0) {
-      const day = toDay(r[cols.date] ?? '')
+    if (daily) {
       if (day) add(byDate, day, n)
-      else undated++
+      else {
+        evidence.undated++
+        example(record, 'unrecognized date')
+      }
     }
-    if (cols.query >= 0) {
-      const q = (r[cols.query] ?? '').trim().slice(0, 500)
-      if (q) add(byQuery, q, n)
-    }
+    if (query) add(byQuery, query, n)
   }
+  const excluded = disputed.size + evidence.duplicates + evidence.conflicts
+  evidence.excluded = excluded
+  const { skipped, undated } = evidence
   if (skipped)
     reasons.push(
-      `${skipped} rows had no page or an invalid citation count and were skipped.`,
+      `${skipped} rows had invalid fields or counts. Use a page per row, whole nonnegative counts and matching column widths.`,
     )
   if (undated)
     reasons.push(
-      `${undated} rows had an unrecognized date and are not in the daily series.`,
+      `${undated} rows had an unrecognized date. Their counts remain in the page totals but leave the daily series. Check ISO or US month/day/year dates.`,
     )
-  if (!byPage.size)
-    return { status: 'unavailable' as const, data: null, reasons, findings }
+  if (excluded)
+    reasons.push(
+      `Excluded ${excluded} records with repeated page, date and grounding query combinations. Check for overlapping exports or separate dimensions before summing. Repeated counts: ${evidence.duplicates}. Conflicts: ${evidence.conflicts}.`,
+    )
+  if (!byPage.size) return unavailable()
   const pages = ranked(byPage)
   const top5 = pages.slice(0, 5).reduce((s, [, n]) => s + n, 0)
   const once = pages.filter(([, n]) => n === 1).map(([p]) => p)
@@ -203,6 +347,7 @@ export function analyzeBingCitations(
     : []
   const incomplete = !!(
     skipped ||
+    excluded ||
     undated ||
     truncated ||
     cols.citations < 0 ||
@@ -211,6 +356,10 @@ export function analyzeBingCitations(
   )
   if (cols.date < 0)
     reasons.push('No date column, so no daily series or trend.')
+  else if (!daily)
+    reasons.push(
+      'Week and Period can describe grouped intervals. Use a daily Date column before comparing weeks.',
+    )
   else if (!lastDay || !firstDay || firstDay > addDays(lastDay, -13))
     reasons.push(
       'The export covers fewer than 14 days, so no week-over-week trend.',
@@ -234,12 +383,65 @@ export function analyzeBingCitations(
     const prior7 = sum(addDays(lastDay, -13), addDays(lastDay, -7))
     trend = { last7, prior7, changePct: pctChange(prior7, last7), lastDay }
   }
-  const share = (n: number) => round(ratio(n, total), 4)
+  const weekly = new Map<
+    string,
+    { prior: Map<string, number>; last: Map<string, number> }
+  >()
+  if (trend && lastDay) {
+    const from = addDays(lastDay, -13)
+    const boundary = addDays(lastDay, -6)
+    for (const { page, day, n } of entries) {
+      if (day < from) continue
+      const days = weekly.get(page) ?? {
+        prior: new Map<string, number>(),
+        last: new Map<string, number>(),
+      }
+      add(day < boundary ? days.prior : days.last, day, n)
+      weekly.set(page, days)
+    }
+  }
+  const week = (days: Map<string, number>) =>
+    days.size === 7 ? [...days.values()].reduce((a, b) => a + b, 0) : null
+  const comparisons = [...weekly]
+    .map(([page, { prior, last }]) => {
+      const prior7 = week(prior),
+        last7 = week(last)
+      return {
+        page,
+        priorDays: prior.size,
+        lastDays: last.size,
+        prior7,
+        last7,
+        change: last7 === null || prior7 === null ? null : last7 - prior7,
+        changePct:
+          last7 === null || prior7 === null ? null : pctChange(prior7, last7),
+      }
+    })
+    .sort(
+      (a, b) =>
+        (a.change ?? Infinity) - (b.change ?? Infinity) ||
+        a.page.localeCompare(b.page),
+    )
+  const comparable = comparisons.filter((p) => p.change !== null).length
+  const pageWeeks = trend
+    ? {
+        comparable,
+        incomplete: comparisons.length - comparable,
+        rows: comparisons.slice(0, limit),
+      }
+    : null
+  if (pageWeeks?.incomplete)
+    reasons.push(
+      `Only ${comparable} of ${comparisons.length} pages in the final 14 days have a count on every date. A missing page on a reported date has an unknown count. Check the original export before assigning a decline to that page.`,
+    )
+  const share = (n: number) => (total ? round(ratio(n, total), 4) : null)
   const [topPage, topCount] = pages[0] ?? ['', 0]
   if (
     cols.citations >= 0 &&
     !truncated &&
     !skipped &&
+    !excluded &&
+    !undated &&
     pages.length > 1 &&
     topCount > total * concentration
   )
@@ -247,17 +449,24 @@ export function analyzeBingCitations(
       finding(
         'citations-concentrated',
         topPage,
-        `This page holds ${pct(share(topCount))} of ${total} Bing AI citations.`,
+        `This page holds ${pct(ratio(topCount, total))} of ${total} Bing AI citations.`,
         'In Bing Webmaster Tools, open AI Performance and filter to this page to see which grounding queries cite it; check whether related pages answer adjacent questions as directly.',
       ),
     )
-  if (trend && trend.prior7 > 0 && trend.last7 <= trend.prior7 * (1 - decline))
+  if (
+    trend &&
+    trend.prior7 > 0 &&
+    (trend.prior7 - trend.last7) / trend.prior7 >= decline &&
+    trend.last7 < trend.prior7
+  )
     findings.push(
       finding(
         'citations-declining',
-        topPage,
+        (comparisons[0]?.change ?? 0) < 0 ? (comparisons[0]?.page ?? '') : '',
         `Citations in the 7 days to ${trend.lastDay} were ${trend.last7}, down from ${trend.prior7} the week before (${trend.changePct}%).`,
-        'Compare the two weeks by page in Bing Webmaster Tools AI Performance; check recent edits, indexing status and robots rules for the pages that lost the most.',
+        (comparisons[0]?.change ?? 0) < 0
+          ? 'Check the largest observed page decline among complete pairs. Confirm the export scope and review page changes separately.'
+          : 'No complete page pair showed a decline. Verify the date coverage for each URL before selecting a page.',
       ),
     )
   return {
@@ -273,25 +482,39 @@ export function analyzeBingCitations(
         date: cols.date >= 0 ? (header[cols.date] ?? '') : '',
         query: cols.query >= 0 ? (header[cols.query] ?? '') : '',
       },
-      totalCitations: total,
+      rowEvidence: evidence,
+      rowCount: evidence.accepted,
+      totalCitations: basis ? total : null,
+      citedPages: basis ? pages.filter(([, n]) => n > 0).length : null,
+      pageWeeks,
       pages: pages.length,
       firstDay: firstDay ?? null,
       lastDay: lastDay ?? null,
       top5Share: share(top5),
       byPage: pages.slice(0, limit).map(([page, citations]) => ({
         page,
-        citations,
+        ...(basis ? { citations } : { citations: null, rows: citations }),
         share: share(citations),
       })),
-      byDate: series.map(([date, citations]) => ({ date, citations })),
+      byDate: series.map(([date, citations]) => ({
+        date,
+        ...(basis ? { citations } : { citations: null, rows: citations }),
+      })),
       byQuery:
         cols.query >= 0
           ? ranked(byQuery)
               .slice(0, limit)
-              .map(([query, citations]) => ({ query, citations }))
+              .map(([query, citations]) => ({
+                query,
+                ...(basis
+                  ? { citations }
+                  : { citations: null, rows: citations }),
+              }))
           : null,
       trend,
-      pagesCitedOnce: { count: once.length, sample: once.slice(0, limit) },
+      pagesCitedOnce: basis
+        ? { count: once.length, sample: once.slice(0, limit) }
+        : null,
     },
     reasons,
     findings,

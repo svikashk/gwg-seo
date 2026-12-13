@@ -1,9 +1,97 @@
 import { z } from 'zod'
-import { report, webUrl } from '../model.js'
-import { bingMethod } from '../providers/bing.js'
+import { GwgError, report, webUrl } from '../model.js'
+import { bingValue } from '../providers/bing.js'
 import { num } from '../providers/dataforseo.js'
-import { bingBucket, bingDay } from './bing-analysis.js'
-import { define, isoDay, ratio, round } from './shared.js'
+import {
+  BING_RESPONSE,
+  bingBucket,
+  bingDay,
+  malformed,
+} from './bing-analysis.js'
+import { daysBetween, define, isoDay, ratio, round } from './shared.js'
+
+// Keep the raw response size separate from usable observations, aggregated
+// keys and the number of displayed rows. A failed call has no known row count.
+type Row = Record<string, unknown>
+type Series = {
+  method: string
+  rows: Row[]
+  received: number | null
+  failure?: 'invalid' | 'failed'
+  used: number
+  dates: Set<string>
+  undatedRows: number
+  latestReportedDate: string | null
+}
+function series(
+  method: string,
+  result: PromiseSettledResult<unknown> | undefined,
+): Series {
+  const value = result?.status === 'fulfilled' ? result.value : null
+  const rows = Array.isArray(value)
+    ? value.filter(
+        (r): r is Row =>
+          r !== null && typeof r === 'object' && !Array.isArray(r),
+      )
+    : []
+  let failure: Series['failure']
+  if (result?.status === 'rejected') {
+    failure =
+      result.reason instanceof GwgError && result.reason.code === BING_RESPONSE
+        ? 'invalid'
+        : 'failed'
+  } else if (
+    value !== null &&
+    (!Array.isArray(value) || (value.length > 0 && !rows.length))
+  )
+    failure = 'invalid'
+  return {
+    method,
+    rows,
+    received: Array.isArray(value) ? value.length : null,
+    failure,
+    used: 0,
+    dates: new Set(),
+    undatedRows: 0,
+    latestReportedDate: null,
+  }
+}
+
+function span(input: Series, daily: boolean) {
+  const dates = [...input.dates].sort()
+  const firstDate = dates[0] ?? null,
+    lastDate = dates.at(-1) ?? null
+  return {
+    firstDate,
+    lastDate,
+    dates: dates.length,
+    undatedRows: input.undatedRows,
+    latestReportedDate: input.latestReportedDate,
+    missingDays:
+      daily && firstDate && lastDate
+        ? daysBetween(firstDate, lastDate) - dates.length
+        : null,
+  }
+}
+
+function section(input: Series, total: number, limit: number, gap = false) {
+  const { received, used } = input
+  const shown = Math.min(total, limit)
+  let status: string
+  if (input.failure) status = input.failure
+  else if (received === null) status = 'missing'
+  else if (!received) status = 'empty'
+  else if (!used) status = 'invalid'
+  else if (received !== used || input.undatedRows || total > shown || gap)
+    status = 'partial'
+  else status = 'observed'
+  return { status, received, used, shown }
+}
+function accept(input: Series, date: string | null) {
+  input.used++
+  if (date) input.dates.add(date)
+  else input.undatedRows++
+}
 
 export const bingOverview = define({
   id: 'bing.overview',
@@ -34,20 +122,25 @@ export const bingOverview = define({
       'GetPageStats',
       'GetCrawlStats',
       'GetCrawlIssues',
-    ]
+    ] as const
     const responses = await Promise.allSettled(
-      methods.map((m) => bingMethod(m, p, context)),
+      methods.map((m) => bingValue(m, p, context)),
     )
-    const failures = methods.filter(
-      (_, i) => responses[i]?.status === 'rejected',
-    )
-    if (
-      failures.length === methods.length &&
-      responses[0]?.status === 'rejected'
-    )
-      throw responses[0].reason
-    const [traffic = [], queries = [], pages = [], crawl = [], issues = []] =
-      responses.map((r) => (r.status === 'fulfilled' ? r.value : []))
+    const get = (method: (typeof methods)[number]) =>
+      series(method, responses[methods.indexOf(method)])
+    const traffic = get('GetRankAndTrafficStats'),
+      queries = get('GetQueryStats'),
+      pages = get('GetPageStats'),
+      crawl = get('GetCrawlStats'),
+      issues = get('GetCrawlIssues')
+    const inputs = [traffic, queries, pages, crawl, issues]
+    const failures = inputs
+      .filter((input) => input.failure)
+      .map((input) => input.method)
+    if (failures.length === methods.length) {
+      if (responses[0]?.status === 'rejected') throw responses[0].reason
+      throw malformed(traffic.method, 'expected a list of objects')
+    }
     const count = (v: unknown) => {
       const n = num(v)
       return n !== null && Number.isSafeInteger(n) && n >= 0 ? n : null
@@ -62,23 +155,21 @@ export const bingOverview = define({
       }
     }
     const today = isoDay(context.now ?? new Date())
-    let skipped = 0,
-      ambiguous = 0,
-      undated = 0
+    let ambiguous = 0
     // Withhold both conflicting observations. Choosing a winner by order
     // could double traffic or raise a crawl alert on an ambiguous date.
-    const buckets = (rows: Record<string, unknown>[], weekly = false) => {
+    const buckets = (input: Series, weekly = false) => {
       const seen = new Map<string, number>()
-      const batches = rows.map((r) => {
+      const batches = input.rows.map((r) => {
         const day = bingDay(r.Date)
         if (!day || day > today) {
           if (weekly && r.Date == null) {
-            undated++
             return { r, key: null }
           }
-          skipped++
           return null
         }
+        if (!input.latestReportedDate || input.latestReportedDate < day)
+          input.latestReportedDate = day
         const key = JSON.stringify([
           day,
           weekly && typeof r.Query === 'string' ? r.Query.trim() : '',
@@ -101,9 +192,9 @@ export const bingOverview = define({
           clicks = count(r.Clicks),
           impressions = count(r.Impressions)
         if (!date || clicks === null || impressions === null) {
-          skipped++
           return []
         }
+        accept(traffic, date)
         return [{ date, clicks, impressions }]
       })
       .sort((a, b) => a.date.localeCompare(b.date))
@@ -114,10 +205,18 @@ export const bingOverview = define({
       }),
       { clicks: 0, impressions: 0 },
     )
+    const clickTotal =
+      daily.length && Number.isSafeInteger(totals.clicks) ? totals.clicks : null
+    const impressionTotal =
+      daily.length && Number.isSafeInteger(totals.impressions)
+        ? totals.impressions
+        : null
+    const overflow =
+      daily.length > 0 && (clickTotal === null || impressionTotal === null)
     // Query/page stats are weekly buckets; aggregate per key across them.
-    const aggregate = (rows: Record<string, unknown>[], pages = false) => {
+    const aggregate = (input: Series, pages = false) => {
       const map = new Map<string, Record<string, unknown>[]>()
-      for (const r of buckets(rows, true)) {
+      for (const r of buckets(input, true)) {
         const key = typeof r.Query === 'string' ? r.Query.trim() : ''
         if (
           !key ||
@@ -126,7 +225,6 @@ export const bingOverview = define({
           count(r.Clicks) === null ||
           count(r.Impressions) === null
         ) {
-          skipped++
           continue
         }
         const group = map.get(key) ?? []
@@ -137,14 +235,24 @@ export const bingOverview = define({
         map.set(key, group)
       }
       return [...map]
-        .map(([key, group]) => {
+        .flatMap(([key, group]) => {
           const m = bingBucket(group, key, 'Bing overview')
-          return {
-            ...m,
-            ctr: m.impressions
-              ? round(ratio(m.clicks, m.impressions), 4)
-              : null,
-          }
+          if (
+            !Number.isSafeInteger(m.clicks) ||
+            !Number.isSafeInteger(m.impressions)
+          )
+            return []
+          for (const row of group) accept(input, bingDay(row.Date))
+          if (!Number.isFinite(m.avgImpressionPosition))
+            m.avgImpressionPosition = null
+          return [
+            {
+              ...m,
+              ctr: m.impressions
+                ? round(ratio(m.clicks, m.impressions), 4)
+                : null,
+            },
+          ]
         })
         .sort(
           (a, b) =>
@@ -175,40 +283,111 @@ export const bingOverview = define({
         if (
           r.date &&
           Object.entries(r).some(([key, v]) => key !== 'date' && v !== null)
-        )
+        ) {
+          accept(crawl, r.date)
           return true
-        skipped++
+        }
         return false
       })
       .sort((a, b) => a.date.localeCompare(b.date))
-    const crawlIssues = issues
+    const crawlIssues = issues.rows
       .map((r) => ({
         url: address(r.Url),
-        httpCode: count(r.HttpCode),
+        httpCode: count(r.HttpCode) || null,
         issues: count(r.Issues),
         inLinks: count(r.InLinks),
       }))
       .filter((r) => {
         if (
           r.url &&
-          (r.httpCode === null ||
-            r.httpCode === 0 ||
-            (r.httpCode >= 100 && r.httpCode <= 599)) &&
+          (r.httpCode === null || (r.httpCode >= 100 && r.httpCode <= 599)) &&
           (r.issues !== null || r.httpCode !== null)
-        )
+        ) {
+          issues.used++
           return true
-        skipped++
+        }
         return false
       })
       .sort(
         (a, b) =>
           (b.inLinks ?? -1) - (a.inLinks ?? -1) || a.url.localeCompare(b.url),
       )
-    const reasons = [
-      'Bing data only; it does not represent Google or other search engines.',
-      'Bing query and page stats are reported in weekly buckets over roughly the last six months and were summed per key.',
-      'Bing can delay or sample statistics for low-traffic sites.',
+    const window = {
+      traffic: span(traffic, true),
+      queries: span(queries, false),
+      pages: span(pages, false),
+      crawl: span(crawl, true),
+    }
+    const skipped =
+      inputs.reduce(
+        (sum, input) => sum + (input.received ?? 0) - input.used,
+        0,
+      ) - ambiguous
+    const missingStatuses = crawlDaily.filter(
+      (r) => r.code4xx === null || r.code5xx === null,
+    ).length
+    const positionMissing = (rows: typeof topQueries) =>
+      rows.some((row) => row.impressions && row.avgImpressionPosition === null)
+    const evidenceCoverage = {
+      GetRankAndTrafficStats: section(
+        traffic,
+        daily.length,
+        daily.length,
+        !!window.traffic.missingDays || overflow,
+      ),
+      GetQueryStats: section(
+        queries,
+        topQueries.length,
+        maxRows,
+        positionMissing(topQueries),
+      ),
+      GetPageStats: section(
+        pages,
+        topPages.length,
+        maxRows,
+        positionMissing(topPages),
+      ),
+      GetCrawlStats: section(
+        crawl,
+        crawlDaily.length,
+        crawlDaily.length,
+        !!window.crawl.missingDays || missingStatuses > 0,
+      ),
+      GetCrawlIssues: section(issues, crawlIssues.length, maxRows),
+    }
+    const notes = [
+      'Bing can delay or sample results. Observed means the usable response for this method, not total site coverage.',
+      'Missing crawl metrics remain unknown. A reported index count does not establish whether a particular page is included.',
+      'Weekly query and page totals cover their own returned buckets. Keep them separate from daily site totals.',
+      'Each window describes accepted dates before display limits. Missing days count gaps between the first and last usable daily dates only. No edge dates were assumed.',
     ]
+    const reasons: string[] = []
+    const undated = window.queries.undatedRows + window.pages.undatedRows
+    for (const [name, entry] of Object.entries(evidenceCoverage)) {
+      if (entry.status === 'empty')
+        reasons.push(
+          `${name} returned an empty list. No measurements were supplied.`,
+        )
+      if (entry.status === 'missing')
+        reasons.push(
+          `${name} returned a null payload. Verify property access and retry.`,
+        )
+      if (entry.status === 'invalid' && !failures.includes(name))
+        reasons.push(
+          `${name} returned no usable rows. Check the response fields and dates.`,
+        )
+    }
+    for (const key of ['traffic', 'crawl'] as const) {
+      const w = window[key]
+      if (w.missingDays)
+        reasons.push(
+          `Missing ${w.missingDays} daily ${key} observation(s) between ${w.firstDate} and ${w.lastDate}. Totals exclude those days.`,
+        )
+    }
+    if (missingStatuses)
+      reasons.push(
+        `Unknown 4xx or 5xx counts on ${missingStatuses} crawl day(s). Do not assume zero errors.`,
+      )
     if (failures.length)
       reasons.push(
         `Bing did not return usable responses for ${failures.join(', ')}. Retry before comparing those sections.`,
@@ -225,13 +404,13 @@ export const bingOverview = define({
       reasons.push(
         `Skipped ${skipped} incomplete rows. Totals include only observed rows.`,
       )
+    if (overflow)
+      reasons.push(
+        'A daily sum exceeded the safe integer range. The affected total and CTR are unknown. Read individual dates instead.',
+      )
     if (!daily.length)
       reasons.push('No daily traffic observations. Traffic totals are unknown.')
-    if (
-      [...topQueries, ...topPages].some(
-        (m) => m.impressions && m.avgImpressionPosition === null,
-      )
-    )
+    if (positionMissing(topQueries) || positionMissing(topPages))
       reasons.push(
         'Position is unavailable where one or more weekly buckets lack a valid average.',
       )
@@ -243,8 +422,13 @@ export const bingOverview = define({
       if (list.length > maxRows)
         reasons.push(`Kept ${maxRows} of ${list.length} ${name}.`)
     const latest = crawlDaily.at(-1)
+    const recent = latest && latest.date === window.crawl.latestReportedDate
+    if (latest && !recent)
+      reasons.push(
+        `The newest reported crawl day (${window.crawl.latestReportedDate}) was unusable. Review earlier errors separately. No current alert was issued.`,
+      )
     const findings = []
-    if (latest && ((latest.code5xx ?? 0) > 0 || (latest.code4xx ?? 0) > 0))
+    if (recent && ((latest.code5xx ?? 0) > 0 || (latest.code4xx ?? 0) > 0))
       findings.push({
         code: 'bing-crawl-errors',
         severity: 'review' as const,
@@ -258,14 +442,17 @@ export const bingOverview = define({
       {
         siteUrl,
         totals: {
-          clicks: daily.length ? totals.clicks : null,
-          impressions: daily.length ? totals.impressions : null,
-          ctr: totals.impressions
-            ? round(ratio(totals.clicks, totals.impressions), 4)
-            : null,
+          clicks: clickTotal,
+          impressions: impressionTotal,
+          ctr:
+            impressionTotal && clickTotal !== null
+              ? round(ratio(clickTotal, impressionTotal), 4)
+              : null,
           days: daily.length,
         },
         failures,
+        evidenceCoverage,
+        window,
         daily,
         topQueries: topQueries.slice(0, maxRows),
         topPages: topPages.slice(0, maxRows),
@@ -274,6 +461,7 @@ export const bingOverview = define({
       },
       reasons,
       findings,
+      notes,
     )
     if (
       !daily.length &&
@@ -284,7 +472,7 @@ export const bingOverview = define({
     ) {
       result.coverage.status = 'unavailable'
       result.coverage.reasons.push(
-        'Bing returned no data. The site may be unverified, new, or have no Bing traffic yet; this is not proof of zero traffic.',
+        'No usable Bing data. Check the response for each method and verify site access before interpreting traffic.',
       )
     }
     return result

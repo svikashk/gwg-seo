@@ -20,6 +20,79 @@ function mainTable(r: Report): {
   columns?: string[]
 } {
   const d = fields(r)
+  if (r.id === 'bing.backlinks' && record(d.evidenceCoverage)) {
+    const e = d.evidenceCoverage
+    const pages: Row[] = rows(d.topLinkedPages) ? d.topLinkedPages : [{}]
+    const details = rows(d.targets) ? d.targets : []
+    return {
+      key: 'Bing link observations',
+      items: pages.map((p) => {
+        const target = details.find((t) => t.url === p.url)
+        return {
+          url: p.url ?? null,
+          inboundLinks: p.inboundLinks ?? null,
+          counts: e.counts,
+          siteInboundLinks: e.siteInboundLinks,
+          observedInboundLinks: e.observedInboundLinks,
+          detailStatus:
+            target?.detailStatus ?? (p.url ? 'not requested' : null),
+          sampledLinks: target?.sampledLinks ?? null,
+          countPage: target?.countPage ?? null,
+          countRecord: target?.countRecord ?? null,
+          siteUrl: d.siteUrl,
+          coverage: r.coverage.status,
+        }
+      }),
+    }
+  }
+  if (
+    r.id === 'bing.index-check' &&
+    rows(d.urls) &&
+    record(d.evidenceCoverage)
+  ) {
+    const e = d.evidenceCoverage
+    return {
+      key: 'Bing URL observations',
+      items: d.urls.map((row) => ({
+        url: row.url,
+        basis: row.basis,
+        indexed: row.indexed,
+        indexInclusion: e.indexInclusion,
+        lastCrawled: row.lastCrawled,
+        httpStatus: row.httpStatus,
+        discovered: row.discovered,
+        ...row,
+        failedRequests: e.failed,
+      })),
+    }
+  }
+  if (r.id === 'ai.bing-citations' && rows(d.byPage) && record(d.rowEvidence)) {
+    const w =
+      record(d.pageWeeks) && rows(d.pageWeeks.rows) ? d.pageWeeks.rows : []
+    // The most-cited and largest-loss lists are sorted separately. Do not
+    // silently drop a losing page when it falls outside the volume table.
+    const listed = new Set(d.byPage.map((row) => row.page))
+    const extra = w
+      .filter((row) => !listed.has(row.page))
+      .map(({ page }) => ({ page, citations: null, share: null }))
+    return {
+      key: 'Microsoft citation export',
+      items: [...d.byPage, ...extra].map((row) => {
+        const week = w.find((item) => item.page === row.page)
+        return {
+          ...row,
+          countBasis: d.countBasis,
+          inPageRanking: listed.has(row.page),
+          prior7: week?.prior7 ?? null,
+          last7: week?.last7 ?? null,
+          change: week?.change ?? null,
+          priorDays: week?.priorDays ?? null,
+          lastDays: week?.lastDays ?? null,
+          coverage: r.coverage.status,
+        }
+      }),
+    }
+  }
   if (r.id === 'issues.list' && Array.isArray(d.reviews))
     return {
       key: 'reviews',
@@ -284,7 +357,21 @@ function highlights(value: Report) {
   }
   if (typeof d.summary === 'string')
     for (const line of d.summary.split(/\n+/)) if (line) items.push(line)
-  for (const key of ['summary', 'totals', 'trafficScope']) {
+  if (value.id === 'ai.bing-citations' && record(d.rowEvidence)) {
+    items.push(
+      `Count basis: ${text(d.countBasis)} / Citation total: ${text(d.totalCitations)} / Pages with measured citations: ${text(d.citedPages)}`,
+    )
+    if (record(d.pageWeeks))
+      items.push(
+        `URLs with two full weeks: ${text(d.pageWeeks.comparable)} / Incomplete URLs: ${text(d.pageWeeks.incomplete)}`,
+      )
+  }
+  for (const key of [
+    'summary',
+    'totals',
+    'trafficScope',
+    ...(value.id.startsWith('bing.') ? ['evidenceCoverage'] : []),
+  ]) {
     const v = d[key]
     if (!record(v)) continue
     const metrics = Object.entries(v)
@@ -350,8 +437,7 @@ function preview(value: Report, markdown: boolean) {
     '</tr></thead><tbody>' +
     matrix
       .map(
-        (row) =>
-          '<tr>' + row.map((s) => `<td>${html(s)}</td>`).join('') + '</tr>',
+        (row) => `<tr>${row.map((s) => `<td>${html(s)}</td>`).join('')}</tr>`,
       )
       .join('') +
     '</tbody></table></div>'
