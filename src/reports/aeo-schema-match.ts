@@ -1,6 +1,6 @@
 import type { Finding } from '../model.js'
 import { type ParsedPage, spaceBlocks } from './ai-html.js'
-import { parseDate } from './deep-site-lib.js'
+import { schemaDate as parseDate } from './deep-site-schema.js'
 import { finding } from './search-lib.js'
 
 /*
@@ -105,9 +105,26 @@ export function pricesIn(value: string) {
   const out: { amount: number; currencies: string[]; text: string }[] = []
   for (const m of value.matchAll(re)) {
     const sym = (m[1] ?? m[4] ?? '').toUpperCase()
-    const currencies = SYMBOLS[sym] ?? [sym]
+    let currencies = SYMBOLS[sym] ?? [sym]
+    let text = m[0].trim().replace(/[.,]$/, '')
+    // A nearby code can disambiguate a symbol, for example "$49 CAD".
+    if (currencies.length > 1) {
+      const before = value
+        .slice(Math.max(0, m.index - 6), m.index)
+        .match(/\b([a-z]{3})\s*$/i)?.[1]
+      const after = value
+        .slice(m.index + m[0].length, m.index + m[0].length + 8)
+        .match(/^\s*([a-z]{3})\b(?!\s*\d)/i)?.[1]
+      const codes = [before, after]
+        .map((x) => x?.toUpperCase())
+        .filter((x): x is string => !!x && currencies.includes(x))
+      if (codes.length) {
+        currencies = [...new Set(codes)]
+        text = `${text} ${currencies.join('/')}`
+      }
+    }
     for (const amount of numbersIn((m[2] ?? m[3] ?? '').replace(/[.,]$/, '')))
-      out.push({ amount, currencies, text: m[0].trim() })
+      out.push({ amount, currencies, text })
     if (out.length > 500) break
   }
   return out
@@ -193,13 +210,18 @@ const nameOf = (v: unknown) => str(v) || str(obj(v)?.name)
 
 /** Compare one page's JSON-LD claims with its visible text. */
 export function matchSchema(p: ParsedPage, now: Date) {
-  const body = p.document.body
   for (const el of Array.from(
-    p.document.querySelectorAll(
-      '[hidden],[aria-hidden="true"],[style*="display:none" i],[style*="display: none" i]',
-    ),
+    p.document.querySelectorAll('[hidden],[aria-hidden="true" i],[style]'),
   ))
-    el.remove()
+    if (
+      el.hasAttribute('hidden') ||
+      el.getAttribute('aria-hidden')?.toLowerCase() === 'true' ||
+      /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(
+        el.getAttribute('style') ?? '',
+      )
+    )
+      el.remove()
+  const body = p.document.body
   spaceBlocks(p.document)
   const raw = (body?.textContent ?? '').replace(/\s+/g, ' ').slice(0, 400_000)
   const visible = loose(raw)
@@ -337,12 +359,12 @@ export function matchSchema(p: ParsedPage, now: Date) {
           if (!Number.isFinite(amount)) continue
           const near = prices.filter((x) => same(x.amount, amount))
           // A model number cannot outweigh an explicit, different price.
-          const plain = !prices.length && numbers.some((x) => same(x, amount))
+
           const wrongCurrency =
             !!currency &&
             near.length > 0 &&
             !near.some((x) => x.currencies.includes(currency))
-          const ok = (near.length > 0 || plain) && !wrongCurrency
+          const ok = near.length > 0 && !wrongCurrency
           const shown = [...new Set(prices.map((x) => x.text))].slice(0, 5)
           claim({
             type,
@@ -351,7 +373,14 @@ export function matchSchema(p: ParsedPage, now: Date) {
             visible: ok,
             code: 'schema-price-mismatch',
             note: ok
-              ? ''
+              ? currency &&
+                !near.some(
+                  (x) =>
+                    x.currencies.length === 1 &&
+                    x.currencies.includes(currency),
+                )
+                ? 'The amount is visible, but the currency symbol is ambiguous. Confirm the currency code separately.'
+                : ''
               : wrongCurrency
                 ? `The amount is shown with a different currency (${near[0]?.text}).`
                 : shown.length
@@ -364,7 +393,9 @@ export function matchSchema(p: ParsedPage, now: Date) {
           const keyName = availability
             .replace(/^https?:\/\/schema\.org\//i, '')
             .toLowerCase()
-          const rule = AVAILABILITY[keyName]
+          const rule = Object.hasOwn(AVAILABILITY, keyName)
+            ? AVAILABILITY[keyName]
+            : undefined
           if (rule) {
             const contradicts = rule.contradicts.test(visible)
             const ok = rule.says.test(visible) && !contradicts

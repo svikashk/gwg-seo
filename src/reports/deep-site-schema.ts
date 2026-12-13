@@ -175,10 +175,22 @@ const present = (v: unknown) =>
   v !== undefined &&
   v !== null &&
   !(typeof v === 'string' && !v.trim()) &&
-  !(Array.isArray(v) && !v.length)
+  !(v && typeof v === 'object' && !Object.keys(v).length)
 
 const isoDate =
   /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/
+
+export function schemaDate(value: string) {
+  const v = value.trim()
+  if (!isoDate.test(v)) return Number.NaN
+  const day = Date.parse(v.slice(0, 10))
+  if (
+    !Number.isFinite(day) ||
+    new Date(day).toISOString().slice(0, 10) !== v.slice(0, 10)
+  )
+    return Number.NaN
+  return Date.parse(v)
+}
 
 const first = (v: unknown) => (Array.isArray(v) ? v[0] : v)
 
@@ -197,10 +209,15 @@ export function validateJsonLd(blocks: unknown[], maxEntities = 200) {
   const checks: EntityCheck[] = [],
     unknownTypes = new Set<string>()
   let missingContext = 0,
-    visited = 0
+    visited = 0,
+    truncated = false
   const visit = (value: unknown, path: string, topLevel: boolean) => {
-    if (visited++ > 3000 || checks.length >= maxEntities) return
+    if (visited++ > 3000 || checks.length >= maxEntities) {
+      truncated = true
+      return
+    }
     if (Array.isArray(value)) {
+      if (value.length > 100) truncated = true
       for (const [i, v] of value.slice(0, 100).entries())
         visit(v, `${path}[${i}]`, topLevel)
       return
@@ -210,12 +227,19 @@ export function validateJsonLd(blocks: unknown[], maxEntities = 200) {
     if (obj['@graph']) visit(obj['@graph'], `${path}.@graph`, true)
     const types = typesOf(obj)
     for (const type of types) {
-      const rule = RULES[type]
+      if (checks.length >= maxEntities) {
+        truncated = true
+        break
+      }
+      const rule = Object.hasOwn(RULES, type) ? RULES[type] : undefined
       if (!rule) {
         unknownTypes.add(type)
         continue
       }
-      if (rule.nestedOnly && topLevel) continue
+      if (rule.nestedOnly && topLevel) {
+        unknownTypes.add(type)
+        continue
+      }
       const check: EntityCheck = {
         type,
         path,
@@ -233,7 +257,10 @@ export function validateJsonLd(blocks: unknown[], maxEntities = 200) {
         check.warnings.push(`missing recommended ${missingRec.join(', ')}`)
       for (const p of rule.dates ?? []) {
         const v = first(obj[p])
-        if (present(v) && (typeof v !== 'string' || !isoDate.test(v.trim())))
+        if (
+          present(v) &&
+          (typeof v !== 'string' || !Number.isFinite(schemaDate(v)))
+        )
           check.errors.push(`${p} is not an ISO 8601 date`)
       }
       for (const p of rule.urls ?? []) {
@@ -253,7 +280,9 @@ export function validateJsonLd(blocks: unknown[], maxEntities = 200) {
           const positions = items
             .map((i) => Number((i as Record<string, unknown>)?.position))
             .filter(Number.isFinite)
-          const sortedOk = positions.every((p, i) => p === i + 1)
+          const sortedOk =
+            positions.length === items.length &&
+            positions.every((p, i) => p === i + 1)
           if (!sortedOk)
             check.warnings.push('ListItem positions are not 1..n in order')
         }
@@ -262,7 +291,9 @@ export function validateJsonLd(blocks: unknown[], maxEntities = 200) {
         const value = Number(obj.ratingValue),
           best = Number(obj.bestRating ?? 5),
           worst = Number(obj.worstRating ?? 1)
-        if (!Number.isFinite(value) || value > best || value < worst)
+        if (!Number.isFinite(best) || !Number.isFinite(worst) || best <= worst)
+          check.errors.push('invalid rating scale')
+        else if (!Number.isFinite(value) || value > best || value < worst)
           check.errors.push(
             `ratingValue ${String(obj.ratingValue)} is outside ${worst}-${best}`,
           )
@@ -286,7 +317,7 @@ export function validateJsonLd(blocks: unknown[], maxEntities = 200) {
             : c && typeof c === 'object'
               ? [String((c as Record<string, unknown>)['@vocab'] ?? '')]
               : []
-      ).some((x) => /schema\.org/i.test(x))
+      ).some((x) => /^https?:\/\/schema\.org\/?$/i.test(x.trim()))
     }
     if (Array.isArray(b) ? !b.every(ctxOk) : !ctxOk(b)) missingContext++
     visit(block, `block[${i}]`, true)
@@ -295,6 +326,6 @@ export function validateJsonLd(blocks: unknown[], maxEntities = 200) {
     checks,
     unknownTypes: [...unknownTypes].sort().slice(0, 50),
     missingContext,
-    capped: checks.length >= maxEntities || visited > 3000,
+    capped: truncated,
   }
 }

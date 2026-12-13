@@ -47,6 +47,7 @@ const LOOKUP_TERMS = new Set([
 
 /** Parse one SPF record into terms. Pure. */
 export function parseSpf(record: string) {
+  let reachedAll = false
   const terms = record
     .trim()
     .split(/\s+/)
@@ -58,16 +59,21 @@ export function parseSpf(record: string) {
       const body =
         qualifier === raw[0] && /^[+\-~?]/.test(raw) ? raw.slice(1) : raw
       const m = body.match(/^([a-z0-9]+)(?:[:=](.*))?$/i)
-      const name = (m?.[1] ?? body).toLowerCase()
+      const cidr = body.match(/^(a|mx)(\/\d+(?:\/\/\d+)?|\/\/\d+)$/i)
+      const name = (m?.[1] ?? cidr?.[1] ?? body).toLowerCase()
+      const active = !reachedAll
+      if (name === 'all') reachedAll = true
       return {
         raw,
         qualifier,
         name,
-        value: m?.[2] ?? '',
-        lookup: LOOKUP_TERMS.has(name),
+        value: m?.[2] ?? cidr?.[2] ?? '',
+        lookup: active && LOOKUP_TERMS.has(name),
       }
     })
   const all = terms.find((t) => t.name === 'all')
+  if (all)
+    for (const term of terms) if (term.name === 'redirect') term.lookup = false
   return {
     terms,
     directLookups: terms.filter((t) => t.lookup).length,
@@ -133,10 +139,21 @@ export async function countSpfLookups(
       spf = recs[0] as string
     }
     const parsed = parseSpf(spf)
+    if (spf.trim().split(/\s+/).length > 101)
+      errors.push(`Stopped at 100 SPF terms at ${d}.`)
+    if (
+      parsed.terms.some(
+        (t) =>
+          t.lookup &&
+          ['include', 'redirect'].includes(t.name) &&
+          t.value.includes('%'),
+      )
+    )
+      errors.push(`SPF macros at ${d} were not expanded.`)
     total += parsed.directLookups
     tree.push({ domain: d, lookups: parsed.directLookups, depth })
     for (const t of parsed.terms)
-      if (t.name === 'include' && t.value && !t.value.includes('%'))
+      if (t.lookup && t.name === 'include' && t.value && !t.value.includes('%'))
         await walk(t.value.toLowerCase(), depth + 1)
     if (parsed.redirect && !parsed.all && !parsed.redirect.includes('%'))
       await walk(parsed.redirect.toLowerCase(), depth + 1)
@@ -318,7 +335,7 @@ export async function dnsCheck(
       finding(
         'dmarc-policy-none',
         at,
-        `DMARC policy is p=none, so spoofed mail is reported but not rejected or quarantined.`,
+        `DMARC policy is p=none, which requests no quarantine or rejection. Check reporting separately.`,
         'Review aggregate (rua) reports, then move to p=quarantine and later p=reject.',
       ),
     )
@@ -359,6 +376,10 @@ export async function dnsCheck(
     reasons.push(
       'DKIM was not checked: selectors cannot be listed from DNS, pass dkimSelectors.',
     )
+  if (spf?.expansionNotes.length)
+    reasons.push(
+      'SPF expansion was incomplete. Check expansionNotes before interpreting the count.',
+    )
   if (errors.length)
     reasons.push(`Some lookups failed: ${errors.slice(0, 10).join('; ')}.`)
   const result = report(
@@ -383,6 +404,10 @@ export async function dnsCheck(
     !a.length &&
     !aaaa.length &&
     !mx.length &&
+    !cname.length &&
+    !caa.length &&
+    !dmarcTxt.length &&
+    !dkim.some((d) => d.found) &&
     !ns.length &&
     !soa &&
     !txt.length

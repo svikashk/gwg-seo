@@ -1,4 +1,4 @@
-import { GwgError } from '../model.js'
+import { GwgError, webUrl } from '../model.js'
 import { parseCsv } from './aeo-bing-analysis.js'
 import { tokens } from './deep-site-lib.js'
 import { cmp } from './search-lib.js'
@@ -13,10 +13,7 @@ export type RedirectRow = { line: number; oldUrl: string; newUrl: string }
 
 const absolute = (v: string) => {
   try {
-    const u = new URL(v.trim())
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return undefined
-    u.hash = ''
-    return u.href
+    return webUrl(v.trim())
   } catch {
     return undefined
   }
@@ -35,16 +32,18 @@ export function parseRedirectMap(text: string, maxRows = 5000) {
   let oldCol = 0,
     newCol = 1
   if (head.length && !absolute(head[0] ?? '')) {
-    start = 1
     const o = head.findIndex((h) => /^(old|from|source)([ _-]?url)?$/.test(h))
     const n = head.findIndex((h) =>
       /^(new|to|target|destination)([ _-]?url)?$/.test(h),
     )
-    if (o >= 0) oldCol = o
-    if (n >= 0) newCol = n
+    if (o >= 0 && n >= 0) {
+      start = 1
+      oldCol = o
+      newCol = n
+    }
   }
   const seen = new Set<string>()
-  for (let i = start; i < table.length; i++) {
+  for (let i = start; i < Math.min(table.length, start + maxRows); i++) {
     const r = table[i] ?? []
     const oldUrl = absolute(r[oldCol] ?? '')
     let newUrl: string | undefined
@@ -58,7 +57,8 @@ export function parseRedirectMap(text: string, maxRows = 5000) {
     if (!oldUrl || !newUrl) {
       rejected.push({
         line: i + 1,
-        reason: 'needs absolute old_url and new_url',
+        reason:
+          'needs an absolute HTTP(S) old_url and a valid target without credentials',
       })
       continue
     }
@@ -67,7 +67,6 @@ export function parseRedirectMap(text: string, maxRows = 5000) {
       continue
     }
     seen.add(oldUrl)
-    if (rows.length >= maxRows) break
     rows.push({ line: i + 1, oldUrl, newUrl })
   }
   if (!rows.length && !rejected.length)
@@ -138,15 +137,17 @@ export function planRedirects(
 ) {
   const minScore = options.minScore ?? 0.35
   const prep = (e: PlanEntry) => {
-    const segs = pathTokens(e.url)
-    const { pathname, search } = new URL(e.url)
+    const url = webUrl(e.url)
+    const segs = pathTokens(url)
+    const { pathname, search } = new URL(url)
     return {
       ...e,
+      url,
       exactKey: pathname + search,
       search,
       tokens: new Set(segs),
       slug: new Set(
-        (pathOf(e.url).split('/').pop() ?? '').split(/[-_.]+/).filter(Boolean),
+        (pathOf(url).split('/').pop() ?? '').split(/[-_.]+/).filter(Boolean),
       ),
       titleTokens: new Set(tokens(e.title ?? '')),
     }
@@ -172,10 +173,15 @@ export function planRedirects(
     bestScore: number
     ambiguous?: boolean
   }[] = []
+  const unchanged: string[] = []
   for (const o of olds) {
     const exact = byPath.get(o.exactKey)
     if (exact === null) {
       unmatchedOld.push({ url: o.url, bestScore: 1, ambiguous: true })
+      continue
+    }
+    if (exact?.url === o.url) {
+      unchanged.push(o.url)
       continue
     }
     let tied = false
@@ -231,7 +237,7 @@ export function planRedirects(
       basis: best.basis,
     })
   }
-  const targeted = new Set(pairs.map((p) => p.newUrl))
+  const targeted = new Set([...unchanged, ...pairs.map((p) => p.newUrl)])
   const unmatchedNew = news
     .filter((n) => !targeted.has(n.url))
     .map((n) => n.url)
@@ -241,6 +247,7 @@ export function planRedirects(
   for (const p of pairs) counts[p.confidence]++
   return {
     pairs,
+    unchanged,
     counts,
     unmatchedOld: unmatchedOld.sort((a, b) => cmp(a.url, b.url)),
     unmatchedNew,

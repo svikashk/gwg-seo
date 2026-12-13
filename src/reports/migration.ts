@@ -14,7 +14,7 @@ import {
 import { finding } from './search-lib.js'
 import { define, type RunContext, url } from './shared.js'
 import { type CrawlRecord, loadCrawl } from './technical-crawl.js'
-import { Prober } from './technical-links.js'
+import { classify, Prober } from './technical-links.js'
 
 /*
  * Site migration reports. migration-check verifies a redirect map against the
@@ -36,6 +36,8 @@ type RowResult = {
   finalUrl: string
   finalStatus: number
   outcome: 'ok' | 'issues' | 'unverified'
+  htmlUrl: string
+  htmlStatus: number | null
   indexable: boolean | null
   canonical: string
   title: string
@@ -59,6 +61,8 @@ async function checkRow(
     finalUrl: row.oldUrl,
     finalStatus: 0,
     outcome: 'ok',
+    htmlUrl: '',
+    htmlStatus: null,
     indexable: null,
     canonical: '',
     title: '',
@@ -83,9 +87,9 @@ async function checkRow(
     seen.add(current)
     const p = await prober.hop(current)
     result.finalStatus = p.status
-    if (p.outcome === 'unverified' || (p.outcome === 'blocked' && !p.status)) {
+    if (p.outcome === 'unverified' || p.outcome === 'blocked') {
       result.outcome = 'unverified'
-      result.reason = p.reason || 'blocked'
+      result.reason = p.reason || `HTTP_${p.status}`
       break
     }
     if (p.outcome !== 'redirect') break
@@ -143,7 +147,7 @@ async function checkRow(
       `Redirect statuses ${result.hops.map((h) => h.status).join(', ')}; a permanent move should use 301 or 308.`,
       'Check the redirect rule type in the server, CDN or platform settings.',
     )
-  if (result.finalStatus >= 400 || result.finalStatus < 200) {
+  if (result.finalStatus !== 200) {
     flag(
       'migration-target-error',
       'error',
@@ -157,6 +161,35 @@ async function checkRow(
       result.finalUrl,
       new URL(result.finalUrl).origin,
     )
+    result.htmlUrl = response.url
+    result.htmlStatus = response.status
+    if (
+      response.url !== result.finalUrl ||
+      response.redirects.length ||
+      classify(response.status) === 'blocked'
+    ) {
+      result.outcome = 'unverified'
+      result.reason =
+        classify(response.status) === 'blocked'
+          ? `HTTP_${response.status}`
+          : 'GET_REDIRECT'
+      flag(
+        'migration-unverified',
+        'review',
+        `Fetching the document returned HTTP ${response.status} at ${response.url}. The destination HTML could not be verified.`,
+        'Check the full GET path from the old URL and compare it with HEAD.',
+      )
+      return { result, findings }
+    }
+    if (response.status !== 200) {
+      flag(
+        'migration-target-error',
+        'error',
+        `The destination returned HTTP ${response.status} when fetching the document.`,
+        'Request the destination with GET and compare the response with HEAD.',
+      )
+      return { result, findings }
+    }
     const page = inspectHtml(response)
     result.indexable = !isNoindex(page)
     result.canonical = page.canonicals[0] ?? ''
@@ -168,6 +201,13 @@ async function checkRow(
         'error',
         'The destination carries a noindex directive.',
         'View the destination source and HTTP headers for robots meta or X-Robots-Tag.',
+      )
+    if (result.indexable && page.canonicals.length !== 1)
+      flag(
+        'migration-canonical-count',
+        'review',
+        `The destination declares ${page.canonicals.length} usable HTML canonical links.`,
+        'Confirm the intended destination and check for a single self-canonical link in the HTML or an equivalent HTTP header.',
       )
     if (result.canonical && !sameUrl(result.canonical, page.url))
       flag(
@@ -198,8 +238,8 @@ async function checkRow(
       ),
     )
     result.issues.push('migration-unverified')
+    result.outcome = 'unverified'
   }
-  if (result.issues.length) result.outcome = 'issues'
   return { result, findings }
 }
 
@@ -265,7 +305,12 @@ async function migrationCheck(
     ),
   )
   let unmapped: string[] = []
-  if (crawl) {
+  const unmappedChecked = !!crawl && !map.truncated && !map.rejected.length
+  if (crawl && !unmappedChecked)
+    reasons.push(
+      'Map was truncated or included rejected rows. Unmapped pages were not checked.',
+    )
+  if (crawl && unmappedChecked) {
     const mapped = map.rows.map((r) => r.oldUrl)
     unmapped = crawl.pages
       .filter(
@@ -304,7 +349,8 @@ async function migrationCheck(
         ok: count('ok'),
         withIssues: count('issues'),
         unverified: count('unverified'),
-        unmappedOldUrls: unmapped.length,
+        unmappedChecked,
+        unmappedOldUrls: unmappedChecked ? unmapped.length : null,
         issues: issueCounts,
       },
       results,
@@ -360,6 +406,7 @@ async function migrationPlan(
   const cap = 2000
   const reasons = [
     'A proposal only: review every pair before adding it to redirect rules. Nothing was applied.',
+    'Identical old and new URLs appear in unchanged and are excluded from the proposed redirects.',
     'Scores combine URL path word overlap and, when both titles are known, title word overlap. Many old URLs may share one target.',
   ]
   if (olds.length > cap || news.length > cap)
@@ -395,6 +442,7 @@ async function migrationPlan(
       oldCount: Math.min(cap, olds.length),
       newCount: Math.min(cap, news.length),
       counts: plan.counts,
+      unchanged: plan.unchanged,
       pairs: plan.pairs.slice(0, limit),
       unmatchedOld: plan.unmatchedOld,
       unmatchedNew: plan.unmatchedNew.slice(0, 1000),

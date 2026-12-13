@@ -166,7 +166,38 @@ fixture a 410 qualified, a recovered 200 did not, and a link missing from the
 source was excluded. Open the article and identify a replacement that answers
 the same question. These checks send no outreach.
 
-## Compare nearby businesses
+## Read dated local observations without an account
+
+Use your own permitted observations in `supplied`. The following examples use
+fictional IDs and numbers. Each command makes zero requests. The separate
+`dryRun` option previews calls only. Leave it out to calculate the results.
+
+```sh
+gwg-seo reports run local.maps-grid --params '{"keyword":"bike repair","placeId":"ChIJMill","latitude":42,"longitude":-73,"radiusKm":2,"supplied":{"observedOn":"2026-10-28","cells":[{"row":1,"col":1,"organic":[{"rank":3,"placeId":"ChIJMill"},{"rank":1,"placeId":"ChIJHill"}]},{"row":1,"col":2,"complete":true,"organic":[{"rank":1,"placeId":"ChIJHill"}]},{"row":2,"col":0,"organic":[{"rank":1,"placeId":"ChIJHill"}]},{"row":2,"col":2,"organic":[{"rank":7,"placeId":"ChIJMill"}]}]},"allowPaid":false}'
+gwg-seo reports run local.business-profiles --params '{"placeId":"ChIJMill","competitors":["ChIJHill","ChIJTown"],"supplied":{"observedOn":"2026-10-28","profiles":[{"placeId":"ChIJMill","reviews":80,"rating":4.6},{"placeId":"ChIJHill","reviews":120,"rating":4.3}]},"allowPaid":false}'
+```
+
+Record one UTC calendar day (`observedOn`) per comparison. The date, location
+and source are your assertions. The report cannot verify them. Use the exact
+grid settings of your source. Zero-based rows run south and columns run east
+from the northwest corner. Use distinct organic ranks within depth, never
+sponsored placements. Keep unreadable IDs as null. Mark a cell `complete`
+only when you transcribed the entire returned sample. An exact hit can stand
+alone. Without a match, empty, incomplete or unidentified samples stay unknown.
+Only the provider path fetches data. Missing cells are never filled remotely.
+
+Of nine points, three were measured. The target appeared at 3 and 7, once
+in the top three, with a mean rank of 5 when found. The eastern sample was
+a miss and six points remained unknown. Rival counts include measured points
+only. The next command compares two branches with a third absent. Hill had
+40 more reviews and a rating 0.3 below Mill. Town stayed unknown. Omit missing
+profile fields. Zero reviews is a measurement. Do not infer why a branch ranks.
+
+To reproduce the offline checks, run `node --test test/local-observations.test.mjs`
+after building. These fixtures exercise the same calculations as the CLI,
+library and local MCP. No live provider result is claimed.
+
+## Preview live local research
 
 ```sh
 node dist/cli.js reports run local.maps-grid --params '{"keyword":"bike repair","placeId":"ChIJTarget","latitude":42,"longitude":-73,"radiusKm":2,"size":3,"dryRun":true}'

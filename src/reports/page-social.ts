@@ -233,7 +233,7 @@ export function checkCardImage(
         `Check the response headers for ${at} and serve image/${fmt}.`,
       ),
     )
-  if (image.bytes !== null && image.bytes > X_CARD_IMAGE.maxBytes)
+  if (image.bytes !== null && image.bytes >= X_CARD_IMAGE.maxBytes)
     f.push(
       finding(
         'social-image-heavy',
@@ -268,12 +268,12 @@ export function checkCardImage(
         ),
       )
     const ratio = width / height
-    if (Math.abs(ratio - spec.ratio) / spec.ratio > 0.1)
+    if (10 * Math.abs(width - height * spec.ratio) > height * spec.ratio)
       f.push(
         finding(
           'social-image-aspect',
           pageUrl,
-          `Share image ratio is ${round(ratio, 2)}:1; ${card || 'summary'} cards use ${spec.ratio}:1, so the preview will be cropped.`,
+          `Share image ratio is ${round(ratio, 2)}:1; ${card || 'summary'} cards use ${spec.ratio}:1, so the preview may be cropped.`,
           'Check which part of the image survives a center crop, or supply an image at the card ratio.',
         ),
       )
@@ -290,46 +290,74 @@ export async function socialCards(input: { url: string }, ctx: RunContext) {
     'Fetched HTML only; JavaScript was not executed.',
     'Image dimensions come from file headers in the first 64 KB; pixels are not decoded.',
   ]
-  if (tags.missingRequired.length)
+  if (response.status >= 400) {
+    reasons.push(
+      `HTTP ${response.status}. The response describes an error page. No image was requested.`,
+    )
     findings.push(
       finding(
-        'og-required-missing',
+        'page-http-error',
         u,
-        `Missing Open Graph required properties: ${tags.missingRequired.join(', ')}.`,
-        'View source and add the missing <meta property="og:..."> tags in <head>.',
-        tags.missingRequired.includes('og:image') ||
-          tags.missingRequired.includes('og:title')
-          ? 'error'
-          : 'review',
+        `The page returned HTTP ${response.status}.`,
+        'Restore the page before checking its preview.',
+        'error',
       ),
     )
-  if (!tags.x.card)
-    findings.push(
-      finding(
-        'twitter-card-missing',
-        u,
-        `No twitter:card tag; X ${tags.x.effectiveCard ? 'may fall back to a summary card from Open Graph' : 'has no card to render'}.`,
-        'Add <meta name="twitter:card" content="summary_large_image"> (or summary) and post a test link.',
-      ),
+  } else {
+    if (
+      (tags.og['og:image']?.[0] && !tags.ogImage.url) ||
+      (tags.x.image.value && !tags.xImage.url)
     )
-  if (tags.ogImage.relative)
-    findings.push(
-      finding(
-        'og-image-relative',
-        u,
-        `og:image is a relative URL (${tags.og['og:image']?.[0]}).`,
-        'Use an absolute https:// URL; some preview crawlers do not resolve relative image URLs.',
-      ),
-    )
-  if (tags.xImage.url && !tags.x.imageAlt.value)
-    findings.push(
-      finding(
-        'social-image-alt-missing',
-        u,
-        'No twitter:image:alt or og:image:alt describes the share image.',
-        'Add a short description of the image (X allows up to 420 characters).',
-      ),
-    )
+      findings.push(
+        finding(
+          'social-image-invalid',
+          u,
+          'An Open Graph or X image value could not be resolved as a public web URL.',
+          'Supply an absolute HTTPS image URL without credentials.',
+          'error',
+        ),
+      )
+    if (tags.missingRequired.length)
+      findings.push(
+        finding(
+          'og-required-missing',
+          u,
+          `Missing Open Graph required properties: ${tags.missingRequired.join(', ')}.`,
+          'View source and add the missing <meta property="og:..."> tags in <head>.',
+          tags.missingRequired.includes('og:image') ||
+            tags.missingRequired.includes('og:title')
+            ? 'error'
+            : 'review',
+        ),
+      )
+    if (!tags.x.card)
+      findings.push(
+        finding(
+          'twitter-card-missing',
+          u,
+          `No twitter:card tag; X ${tags.x.effectiveCard ? 'may fall back to a summary card from Open Graph' : 'has no card to render'}.`,
+          'Add <meta name="twitter:card" content="summary_large_image"> (or summary) and post a test link.',
+        ),
+      )
+    if (tags.ogImage.relative)
+      findings.push(
+        finding(
+          'og-image-relative',
+          u,
+          `og:image is a relative URL (${tags.og['og:image']?.[0]}).`,
+          'Use an absolute https:// URL; some preview crawlers do not resolve relative image URLs.',
+        ),
+      )
+    if (tags.xImage.url && !tags.x.imageAlt.value)
+      findings.push(
+        finding(
+          'social-image-alt-missing',
+          u,
+          'No twitter:image:alt or og:image:alt describes the share image.',
+          'Add a short description of the image (X allows up to 420 characters).',
+        ),
+      )
+  }
   let image: {
     url: string
     status: number | null
@@ -339,7 +367,7 @@ export async function socialCards(input: { url: string }, ctx: RunContext) {
     info: ImageInfo
     error?: string
   } | null = null
-  if (tags.xImage.url) {
+  if (tags.xImage.url && response.status < 400) {
     const network = new Network({
       timeoutMs: 8000,
       ...ctx.network,
@@ -402,5 +430,6 @@ export async function socialCards(input: { url: string }, ctx: RunContext) {
     reasons,
     findings,
   )
+  if (response.status >= 400) result.coverage.status = 'unavailable'
   return result
 }

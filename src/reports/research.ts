@@ -36,7 +36,7 @@ import {
   provider,
   target,
 } from './deep-offsite-links.js'
-import { normalizeDomain } from './keywords.js'
+import { normalizeDomain, serpItems } from './keywords.js'
 import { dedupe } from './keywords-saved.js'
 import {
   type BriefSource,
@@ -97,12 +97,7 @@ async function results(keyword: string, input: Market, ctx: RunContext) {
     { keyword, ...region(input), depth: 10 },
     ctx,
   )
-  if (!Array.isArray(result[0]?.items))
-    throw new GwgError(
-      'DATAFORSEO_RESPONSE',
-      'Missing SERP item list. Check the provider task before retrying.',
-    )
-  const all = items(result, 200)
+  const all = serpItems(result, 200)
   const organic = all
     .filter((i) => i.type === 'organic')
     .map((i) => ({
@@ -300,6 +295,11 @@ const pages = define({
         'INVALID_INPUT',
         'Use country/date for Ahrefs, or locationCode/languageCode for DataForSEO.',
       )
+    if (input.date && input.date > isoDay(ctx.now ?? new Date()))
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Choose today or an earlier observation date.',
+      )
     const path = viaAhrefs
       ? 'site-explorer/top-pages'
       : 'dataforseo_labs/google/relevant_pages/live'
@@ -309,11 +309,6 @@ const pages = define({
           ? ahrefsCall(path, 1, limit, [1, 1, 10, 1])
           : labsCall(path, 1, limit),
       ])
-    if (input.date && input.date > isoDay(ctx.now ?? new Date()))
-      throw new GwgError(
-        'INVALID_INPUT',
-        'Choose today or an earlier observation date.',
-      )
     if (viaAhrefs) requirePaidAhrefs(input.allowPaid)
     else requirePaid(input.allowPaid)
     const scope = viaAhrefs
@@ -552,15 +547,87 @@ const placeId = z
   .trim()
   .regex(/^[A-Za-z0-9_-]{4,250}$/)
   .describe('Google Maps Place ID, exact match only.')
+const organicObservation = z.strictObject({
+  rank: z.number().int().min(1).max(100),
+  placeId: placeId
+    .nullable()
+    .describe('Exact organic Place ID, or null when unreadable. Exclude ads.'),
+  title: z.string().trim().min(1).max(200).optional(),
+})
+const savedGrid = z
+  .strictObject({
+    observedOn: z.iso.date(),
+    cells: z
+      .array(
+        z.strictObject({
+          row: z.number().int().min(0).max(6),
+          col: z.number().int().min(0).max(6),
+          organic: z.array(organicObservation).max(100),
+          complete: z
+            .boolean()
+            .optional()
+            .describe(
+              'Set true only for a complete transcription of the returned organic sample. Otherwise misses stay unknown.',
+            ),
+        }),
+      )
+      .min(1)
+      .max(49),
+  })
+  .describe(
+    'Offline grid. Zero-based rows from north and columns from west. Omitted cells stay unknown.',
+  )
+const savedProfiles = z
+  .strictObject({
+    observedOn: z.iso.date(),
+    profiles: z
+      .array(
+        z.strictObject({
+          placeId,
+          name: z.string().trim().min(1).max(180).optional(),
+          category: z.string().trim().min(1).max(180).optional(),
+          website: z
+            .string()
+            .max(2048)
+            .refine(
+              (v) => !!safe(v),
+              'Use a public HTTP(S) website without credentials.',
+            )
+            .optional(),
+          rating: z.number().min(1).max(5).optional(),
+          reviews: z
+            .number()
+            .int()
+            .min(0)
+            .max(Number.MAX_SAFE_INTEGER)
+            .optional(),
+        }),
+      )
+      .min(1)
+      .max(10),
+  })
+  .describe(
+    'Offline comparison of dated public profile observations. Omit unknown fields.',
+  )
+function checkObservationDate(day: string | undefined, ctx: RunContext) {
+  if (day && day > isoDay(ctx.now ?? new Date()))
+    throw new GwgError(
+      'INVALID_INPUT',
+      'observedOn must be today or earlier in UTC.',
+    )
+}
+const suppliedNotice =
+  'User-supplied observations. The date, identifiers, sample scope and values were not independently verified. No provider requests were made.'
 const mapsGrid = define({
   id: 'local.maps-grid',
   category: 'keywords',
   requires: ['dataforseo'],
   description:
-    'Sample organic Google Maps listings at a coordinate grid for a query, matching exact place IDs and reporting coverage separately from misses.',
+    'Measure organic Google Maps visibility by exact Place ID across a grid. Use supplied observations offline or preview a paid sample with dryRun.',
   schema: z.strictObject({
     keyword,
     placeId,
+    supplied: savedGrid.optional(),
     latitude: z.number().min(-85).max(85),
     longitude: z.number().min(-180).max(180),
     radiusKm: z.number().min(0.1).max(25),
@@ -585,47 +652,111 @@ const mapsGrid = define({
         'INVALID_INPUT',
         'Grid crosses the date line. Reduce radiusKm or change the center.',
       )
+    const supplied = input.supplied
+    checkObservationDate(supplied?.observedOn, ctx)
+    const saved = new Map<string, z.infer<typeof savedGrid>['cells'][number]>()
+    for (const cell of supplied?.cells ?? []) {
+      const key = `${cell.row},${cell.col}`
+      if (cell.row >= size || cell.col >= size || saved.has(key))
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Use unique zero-based coordinates within this grid.',
+        )
+      const ranks = new Set<number>()
+      const ids = new Set<string>()
+      for (const l of cell.organic) {
+        if (
+          l.rank > depth ||
+          ranks.has(l.rank) ||
+          (l.placeId && ids.has(l.placeId))
+        )
+          throw new GwgError(
+            'INVALID_INPUT',
+            'Use distinct organic ranks within depth and one row per Place ID at each point.',
+          )
+        ranks.add(l.rank)
+        if (l.placeId) ids.add(l.placeId)
+      }
+      saved.set(key, cell)
+    }
     const path = 'serp/google/maps/live/advanced'
     if (input.dryRun)
-      return costPreview('local.maps-grid', [
-        mapsCall(path, points.length, depth, input.keyword),
-      ])
-    requirePaid(input.allowPaid)
+      return costPreview(
+        'local.maps-grid',
+        supplied ? [] : [mapsCall(path, points.length, depth, input.keyword)],
+      )
+    if (!supplied) requirePaid(input.allowPaid)
     const language = (input.languageCode ?? 'en').toLowerCase()
     const batch = await paidBatch(points, async (point) => {
-      const { result, cost } = await dataForSeo(
-        path,
-        {
-          keyword: input.keyword,
-          location_coordinate: `${point.lat},${point.lng},${zoom}z`,
-          language_code: language,
-          depth,
-        },
-        ctx,
-      )
-      if (!Array.isArray(result[0]?.items))
+      const cell = saved.get(`${point.row},${point.col}`)
+      const { result, cost } = supplied
+        ? { result: [], cost: 0 }
+        : await dataForSeo(
+            path,
+            {
+              keyword: input.keyword,
+              location_coordinate: `${point.lat},${point.lng},${zoom}z`,
+              language_code: language,
+              depth,
+            },
+            ctx,
+          )
+      if (!supplied && !Array.isArray(result[0]?.items))
         throw new GwgError('DATAFORSEO_RESPONSE', 'Missing Maps item list.')
-      const listings = items(result, 200)
-        .filter((i) => i.type === 'maps_search')
-        .map((i) => ({
-          placeId: str(i.place_id, 250),
-          title: str(i.title, 200),
-          rank: num(i.rank_group),
-        }))
-        .filter((i) => i.rank !== null && i.rank > 0 && i.rank <= depth)
-      const match = listings.find((l) => l.placeId === input.placeId)
+      const listingItems = supplied ? [] : items(result, 200)
+      const malformed =
+        !supplied &&
+        (listingItems.some((i) => !str(i.type)) ||
+          (Array.isArray(result[0]?.items) && result[0].items.length > 200))
+      const raw = supplied
+        ? (cell?.organic ?? []).map((l) => ({
+            placeId: l.placeId ?? '',
+            title: l.title ?? '',
+            rank: l.rank,
+          }))
+        : listingItems
+            .filter((i) => i.type === 'maps_search')
+            .map((i) => ({
+              placeId: placeId.safeParse(i.place_id).data ?? '',
+              title: str(i.title, 200),
+              rank: num(i.rank_group),
+            }))
+      const listings = raw
+        .filter(
+          (i): i is { placeId: string; title: string; rank: number } =>
+            i.rank !== null &&
+            Number.isInteger(i.rank) &&
+            i.rank > 0 &&
+            i.rank <= depth,
+        )
+        .sort((a, b) => a.rank - b.rank)
+      const identified = raw.filter((l) => l.placeId)
+      const conflicts =
+        new Set(listings.map((l) => l.rank)).size !== listings.length ||
+        new Set(identified.map((l) => l.placeId)).size !== identified.length
+      const incomplete =
+        malformed ||
+        (supplied && !cell?.complete) ||
+        listings.length !== raw.length ||
+        listings.some((i) => !i.placeId)
+      const match = conflicts
+        ? undefined
+        : listings.find((l) => l.placeId === input.placeId)
       return {
         cost,
         value: {
           ...point,
+          ...(supplied
+            ? { recorded: !!cell, complete: cell?.complete ?? false }
+            : {}),
           observed: listings.length,
           rank: match?.rank ?? null,
           state: match
             ? 'found'
-            : !listings.length || listings.some((i) => !i.placeId)
+            : !listings.length || incomplete || conflicts
               ? 'unknown'
               : 'not-in-sample',
-          top: listings.filter((i) => i.placeId).slice(0, 3),
+          top: conflicts ? [] : listings.filter((i) => i.placeId).slice(0, 3),
         },
       }
     })
@@ -660,7 +791,13 @@ const mapsGrid = define({
       report(
         'local.maps-grid',
         {
-          ...meta(batch.cost),
+          ...(supplied
+            ? {
+                provider: 'supplied',
+                costUsd: 0,
+                observedOn: supplied.observedOn,
+              }
+            : meta(batch.cost)),
           keyword: input.keyword,
           placeId: input.placeId,
           language,
@@ -670,6 +807,8 @@ const mapsGrid = define({
           depth,
           requested: points.length,
           measured: measured.length,
+          unknown: cells.length - measured.length,
+          notInSample: measured.length - ranks.length,
           found: ranks.length,
           top3: ranks.filter((n) => n <= 3).length,
           meanRankWhenFound: ranks.length
@@ -683,7 +822,7 @@ const mapsGrid = define({
           skipped: batch.skipped,
         },
         [
-          ...batchReasons(batch, 'grid points'),
+          ...(supplied ? [suppliedNotice] : batchReasons(batch, 'grid points')),
           'Rows run north to south. Radius measures center to edge, using a local flat-earth approximation. Paid listings are excluded. Unknown cells are excluded from coverage. Mean rank excludes misses. This is a sample, not a citywide average.',
         ],
       ),
@@ -696,23 +835,58 @@ const profiles = define({
   category: 'keywords',
   requires: ['dataforseo'],
   description:
-    'Compare public Google Business Profile ratings, review counts, categories and websites for exact Place IDs. Preview with dryRun.',
+    'Compare Google Business Profile ratings, reviews, categories and websites by exact Place ID. Use supplied observations offline or preview paid requests with dryRun.',
   schema: z.strictObject({
     placeId,
     competitors: z.array(placeId).min(1).max(9),
+    supplied: savedProfiles.optional(),
     ...settings,
   }),
   run: async (input, ctx) => {
     const ids = [...new Set([input.placeId, ...input.competitors])]
     if (ids.length < 2)
       throw new GwgError('INVALID_INPUT', 'Choose at least one other profile.')
+    const supplied = input.supplied
+    checkObservationDate(supplied?.observedOn, ctx)
+    const saved = new Map<
+      string,
+      z.infer<typeof savedProfiles>['profiles'][number]
+    >()
+    for (const p of supplied?.profiles ?? []) {
+      if (
+        !ids.includes(p.placeId) ||
+        saved.has(p.placeId) ||
+        Object.keys(p).length < 2
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Use each requested Place ID at most once and include at least one observed profile field.',
+        )
+      saved.set(p.placeId, p)
+    }
     const path = 'business_data/google/my_business_info/live'
     if (input.dryRun)
-      return costPreview('local.business-profiles', [
-        businessInfoCall(path, ids.length),
-      ])
-    requirePaid(input.allowPaid)
+      return costPreview(
+        'local.business-profiles',
+        supplied ? [] : [businessInfoCall(path, ids.length)],
+      )
+    if (!supplied) requirePaid(input.allowPaid)
     const batch = await paidBatch(ids, async (id) => {
+      if (supplied) {
+        const p = saved.get(id)
+        return {
+          cost: 0,
+          value: {
+            placeId: id,
+            matched: !!p,
+            name: p?.name ?? null,
+            category: p?.category ?? null,
+            website: safe(p?.website) || null,
+            rating: p?.rating ?? null,
+            reviews: p?.reviews ?? null,
+          },
+        }
+      }
       const { result, cost } = await dataForSeo(
         path,
         { keyword: `place_id:${id}`, ...region(input) },
@@ -720,6 +894,8 @@ const profiles = define({
       )
       const p = items(result, 10).find((i) => i.place_id === id)
       const rating = obj(p?.rating)
+      const stars = num(rating.value),
+        reviews = num(rating.votes_count)
       return {
         cost,
         value: {
@@ -728,8 +904,11 @@ const profiles = define({
           name: str(p?.title, 180) || null,
           category: str(p?.category, 180) || null,
           website: safe(p?.url) || null,
-          rating: num(rating.value),
-          reviews: num(rating.votes_count),
+          rating: stars !== null && stars >= 1 && stars <= 5 ? stars : null,
+          reviews:
+            reviews !== null && Number.isSafeInteger(reviews) && reviews >= 0
+              ? reviews
+              : null,
         },
       }
     })
@@ -749,15 +928,25 @@ const profiles = define({
       report(
         'local.business-profiles',
         {
-          ...meta(batch.cost),
-          ...region(input),
+          ...(supplied
+            ? {
+                provider: 'supplied',
+                costUsd: 0,
+                observedOn: supplied.observedOn,
+              }
+            : { ...meta(batch.cost), ...region(input) }),
           target: input.placeId,
           profiles: rows,
           failures: batch.failures,
           skipped: batch.skipped,
         },
         [
-          ...batchReasons(batch, 'profile requests'),
+          ...(supplied
+            ? [suppliedNotice]
+            : batchReasons(batch, 'profile requests')),
+          ...(!targetRow?.matched
+            ? ['Target profile unavailable. No differences can be calculated.']
+            : []),
           'Only public fields on matched Place IDs are compared. Missing fields remain null. Rating and review gaps do not establish what caused a ranking difference.',
         ],
       ),

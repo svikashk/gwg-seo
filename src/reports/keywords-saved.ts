@@ -109,7 +109,7 @@ export const savedReport = define({
         )
       next = merged.slice(0, MAX_SAVED)
     } else {
-      const drop = new Set(keywords.map((k) => k.toLowerCase().trim()))
+      const drop = new Set(dedupe(keywords).map((k) => k.toLowerCase()))
       next = existing.filter((k) => !drop.has(k.toLowerCase()))
     }
     const value: KeywordList = {

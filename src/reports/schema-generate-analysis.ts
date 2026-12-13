@@ -47,12 +47,30 @@ export function suggestStructuredData(html: string, pageUrl: string) {
     if (!href) return undefined
     try {
       const u = new URL(href, pageUrl)
-      return u.protocol === 'http:' || u.protocol === 'https:'
+      return !u.username &&
+        !u.password &&
+        (u.protocol === 'http:' || u.protocol === 'https:')
         ? u.href
         : undefined
     } catch {
       return undefined
     }
+  }
+  // Remove hidden descendants before extracting textContent from any visible parent.
+  for (const el of Array.from(
+    document.querySelectorAll(
+      'script,style,template,noscript,[hidden],[aria-hidden="true" i],[style]',
+    ),
+  )) {
+    if (
+      el.matches(
+        'script,style,template,noscript,[hidden],[aria-hidden="true" i]',
+      ) ||
+      /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(
+        el.getAttribute('style') ?? '',
+      )
+    )
+      el.remove()
   }
   const visible = (el: Element | null | undefined) => {
     for (let e = el; e; e = e.parentElement)
@@ -103,9 +121,7 @@ export function suggestStructuredData(html: string, pageUrl: string) {
       json.logo = logoUrl
       sources.logo = `img src in ${logo?.closest('footer') ? 'footer' : 'header'}`
     }
-    const scope = footer
-      ? Array.from(footer.querySelectorAll('a[href]'))
-      : q('a[href]')
+    const scope = footer ? Array.from(footer.querySelectorAll('a[href]')) : []
     const same = [
       ...new Set(
         scope
@@ -126,7 +142,18 @@ export function suggestStructuredData(html: string, pageUrl: string) {
         ? 'footer a[href] to profile sites'
         : 'a[href] to profile sites'
     }
-    entities.push(entity('Organization', json, sources, []))
+    entities.push(
+      entity(
+        'Organization',
+        json,
+        sources,
+        same.length
+          ? [
+              'Confirm every footer profile belongs to this organization before using sameAs.',
+            ]
+          : [],
+      ),
+    )
   } else
     notes.push(
       'No Organization suggested: no og:site_name and no logo image with alt text.',
@@ -179,7 +206,7 @@ export function suggestStructuredData(html: string, pageUrl: string) {
         acc += `/${s}`
         const last = i === segs.length - 1
         path.push({
-          name: last && headline ? headline : decodeURIComponent(s),
+          name: last && headline ? headline : decodeSegment(s),
           item: `${page.origin}${acc}${last && page.pathname.endsWith('/') ? '/' : last ? '' : '/'}`,
         })
       }
@@ -277,10 +304,22 @@ export function suggestStructuredData(html: string, pageUrl: string) {
         n.remove()
     return clean(copy.textContent, 400)
   }
-  const priceEl = q(
+  const priceEls = q(
     '[itemprop="price"], [class*="price" i], [id*="price" i], [data-price]',
-  ).find((e) => PRICE.test(visibleText(e)))
-  if (priceEl && headline) {
+  ).filter((e) => PRICE.test(visibleText(e)))
+  const prices = new Set(
+    priceEls.flatMap((e) =>
+      Array.from(visibleText(e).matchAll(new RegExp(PRICE.source, 'g')), (m) =>
+        m[0].replace(/\s+/g, ''),
+      ),
+    ),
+  )
+  const priceEl = priceEls[0]
+  if (prices.size > 1)
+    notes.push(
+      'Multiple prices detected. Verify the offer and variant manually before adding Product or SoftwareApplication markup.',
+    )
+  else if (priceEl && headline) {
     const text = visibleText(priceEl)
     const m = text.match(PRICE)
     const price = (m?.[2] ?? '').replace(/,/g, '')
@@ -409,6 +448,14 @@ export function suggestStructuredData(html: string, pageUrl: string) {
     entities,
     jsonLd: graph.length ? block : null,
     notes,
+  }
+}
+
+function decodeSegment(s: string) {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
   }
 }
 

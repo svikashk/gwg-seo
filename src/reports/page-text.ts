@@ -84,7 +84,7 @@ export function analyzeText(text: string, keyword?: string) {
         densityPct: round(((count * n) / wordCount) * 100, 2),
       }))
   }
-  const passive = [...text.matchAll(PASSIVE)].map((m) => m[0]).slice(0, 50)
+  const passive = Array.from(text.matchAll(PASSIVE), (m) => m[0])
   let kw = null
   if (keyword?.trim() && tokens(keyword).length) {
     const k = tokens(keyword)
@@ -170,17 +170,19 @@ export async function pageText(
   ]
   let text = input.text ?? ''
   let placement = null
+  let status: number | null = null
   let url = 'text:input'
   if (input.url) {
     const response = await fetchHtmlPage(input.url, ctx)
+    status = response.status
     const page = inspectHtml(response, { keepText: true, keepExtras: true })
     url = page.url
-    text = page.text ?? ''
+    text = status >= 400 ? '' : (page.text ?? '')
     reasons.push(
       'Visible text is all body text in the fetched HTML (navigation and footer included); JavaScript was not executed.',
       ...page.truncated,
     )
-    if (input.keyword)
+    if (input.keyword && status < 400)
       placement = keywordPlacement(input.keyword, {
         title: page.title,
         h1: page.headings,
@@ -190,6 +192,20 @@ export async function pageText(
   }
   const analysis = analyzeText(text, input.keyword)
   const f: Finding[] = []
+  if (status !== null && status >= 400) {
+    reasons.push(
+      `HTTP ${status}. The error document was excluded from copy analysis.`,
+    )
+    f.push(
+      finding(
+        'page-http-error',
+        url,
+        `The page returned HTTP ${status}.`,
+        'Check the destination before reviewing the copy.',
+        'error',
+      ),
+    )
+  }
   if (analysis.words && analysis.words < 300 && input.url)
     f.push(
       finding(
@@ -228,7 +244,12 @@ export async function pageText(
     )
   const result = report(
     'page.text',
-    { source: input.url ? url : 'text', ...analysis, placement },
+    {
+      source: input.url ? url : 'text',
+      ...analysis,
+      placement,
+      ...(status !== null ? { status } : {}),
+    },
     reasons,
     f,
   )

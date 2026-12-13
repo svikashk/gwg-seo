@@ -4,7 +4,7 @@ import { type Finding, failure, GwgError, report } from '../model.js'
 import { Network, resolvePublic } from '../network.js'
 import { finding } from './search-lib.js'
 import type { RunContext } from './shared.js'
-import { statusChain } from './site-headers.js'
+import { chainError, statusChain } from './site-headers.js'
 
 const DAY = 86_400_000
 
@@ -168,13 +168,23 @@ export async function tlsCheck(
         'error',
       ),
     )
+  if (cert?.notYetValid)
+    findings.push(
+      finding(
+        'tls-not-yet-valid',
+        at,
+        `Certificate validity begins at ${cert.validFrom}.`,
+        verify,
+        'error',
+      ),
+    )
   if (cert?.daysToExpiry !== null && cert?.daysToExpiry !== undefined) {
     if (cert.daysToExpiry < 0)
       findings.push(
         finding(
           'tls-expired',
           at,
-          `Certificate expired ${-cert.daysToExpiry} days ago (${cert.validTo}).`,
+          `Certificate expired at ${cert.validTo}.`,
           verify,
           'error',
         ),
@@ -189,7 +199,11 @@ export async function tlsCheck(
         ),
       )
   }
-  if (!hs.authorized && hs.authorizationError)
+  if (
+    !hs.authorized &&
+    hs.authorizationError &&
+    hs.authorizationError !== 'ERR_TLS_CERT_ALTNAME_INVALID'
+  )
     findings.push(
       finding(
         'tls-untrusted-chain',
@@ -221,15 +235,39 @@ export async function tlsCheck(
         ...ctx.network,
         maxRequests: 12,
       })
-      const { hops } = await statusChain(network, `http://${host}/`, 5)
+      const { hops, loop } = await statusChain(network, `http://${host}/`, 5)
       const last = hops[hops.length - 1]
+      const error = chainError(hops, loop)
       redirect = {
         from: `http://${host}/`,
         chain: hops.map((h) => ({ url: h.url, status: h.status })),
         endsOnHttps:
-          !!last && last.url.startsWith('https:') && last.status < 400,
+          error || !last
+            ? null
+            : last.url.startsWith('https:') && last.status < 400,
+        ...(error ? { error } : {}),
       }
-      if (!redirect.endsOnHttps)
+      if (error)
+        findings.push(
+          finding(
+            'http-redirect-incomplete',
+            redirect.from,
+            `The HTTP redirect check stopped (${error}).`,
+            'Inspect the last recorded hop and its Location header before deciding where HTTP requests end.',
+            'error',
+          ),
+        )
+      else if (last?.url.startsWith('https:') && last.status >= 400)
+        findings.push(
+          finding(
+            'http-redirect-target-error',
+            redirect.from,
+            `The HTTPS destination returned HTTP ${last.status}.`,
+            'Check the destination URL and the status it serves to anonymous visitors.',
+            'error',
+          ),
+        )
+      else if (!redirect.endsOnHttps)
         findings.push(
           finding(
             'http-not-redirected',

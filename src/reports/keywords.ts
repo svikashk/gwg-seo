@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { searchConsole } from '../google.js'
-import { type Finding, GwgError, report } from '../model.js'
+import { type Finding, GwgError, report, webUrl } from '../model.js'
 import {
   costPreview,
   dryRun,
@@ -143,6 +143,38 @@ function rankedRow(item: Record<string, unknown>) {
   }
 }
 
+// Validate the whole sample before using absence as evidence. Dropping a
+// malformed organic result could falsely evict a competitor from its baseline.
+export function serpItems(result: Record<string, unknown>[], max: number) {
+  const raw = result[0]?.items
+  const invalid = () =>
+    new GwgError(
+      'DATAFORSEO_RESPONSE',
+      'Incomplete or invalid SERP item list. Check the provider task before retrying.',
+    )
+  if (!Array.isArray(raw) || raw.length > max) throw invalid()
+  const all = items(result, max)
+  if (all.length !== raw.length) throw invalid()
+  for (const item of all) {
+    if (!str(item.type).trim()) throw invalid()
+    if (item.type !== 'organic') continue
+    const rank = num(item.rank_group)
+    if (
+      !rank ||
+      !Number.isInteger(rank) ||
+      rank < 1 ||
+      typeof item.url !== 'string'
+    )
+      throw invalid()
+    try {
+      webUrl(item.url)
+    } catch {
+      throw invalid()
+    }
+  }
+  return all
+}
+
 async function liveSerp(
   kw: string,
   input: Market & { depth?: number },
@@ -154,14 +186,14 @@ async function liveSerp(
     context,
   )
   const first = result[0] ?? {}
-  const all = items(result, 300)
+  const all = serpItems(result, 300)
   const organic = all
     .filter((i) => i.type === 'organic')
     .map((i) => ({
       position: num(i.rank_group),
       absolutePosition: num(i.rank_absolute),
-      domain: str(i.domain, 253).toLowerCase(),
-      url: str(i.url),
+      domain: new URL(String(i.url)).hostname.toLowerCase(),
+      url: str(i.url, 4096),
       title: str(i.title, 300),
       description: str(i.description, 500),
     }))
@@ -726,7 +758,7 @@ const dataForSeoReports: ReportDefinition[] = [
         ])
       requirePaid(input.allowPaid)
       const serp = await liveSerp(input.keyword, input, context)
-      return report(
+      const result = report(
         'keywords.serp',
         {
           keyword: input.keyword,
@@ -739,6 +771,13 @@ const dataForSeoReports: ReportDefinition[] = [
           'One live SERP snapshot for one location and language; results vary by user, device, time, and personalization.',
         ],
       )
+      if (!serp.organic.length) {
+        result.coverage.reasons.push(
+          'No organic rows were returned. Domain visibility is unknown.',
+        )
+        if (!serp.features.length) result.coverage.status = 'unavailable'
+      }
+      return result
     },
   }),
   define({
@@ -862,6 +901,14 @@ const dataForSeoReports: ReportDefinition[] = [
         reasons.push(`Checked the first 100 of ${keywords.length} keywords.`)
         keywords = keywords.slice(0, 100)
       }
+      if (
+        !keywords.length ||
+        keywords.some((k) => !seoKeyword.safeParse(k).success)
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Check the saved list before ranking. Supply at least one keyword and keep each selected phrase within 80 characters.',
+        )
       const depth = input.depth ?? 100
       const batch = await paidBatch(keywords, async (kw) => {
         const serp = await liveSerp(kw, { ...input, depth }, context)

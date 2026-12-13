@@ -55,7 +55,9 @@ Pick reports by question:
   `links.unlinked-mentions` (supplied URLs skip paid discovery).
   `links.referring-domains` and `competitors.top-pages` also support Ahrefs.
 - Local business: `local.maps-grid` and `local.business-profiles`. Verify Place IDs
-  and report measured points separately from failed or missing samples.
+  and ask for dated observations first. Use supplied.observedOn and supplied.cells
+  or supplied.profiles offline with allowPaid false. Mark complete only for fully
+  transcribed organic samples. Separate measured points from unknown ones.
 - Bing (free key): `bing.keywords` (Bing impressions and related terms),
   `bing.index-check`, `bing.backlinks`, `bing.query-pages`.
 - Deeper technical: `site.schema-validate`, `site.hreflang`,

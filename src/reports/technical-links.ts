@@ -166,7 +166,7 @@ export async function linkCheck(
   const probing = toProbe.slice(0, maxTargets)
   if (toProbe.length > probing.length)
     reasons.push(
-      `Verified ${probing.length} of ${toProbe.length} unique targets; raise maxTargets to check the rest.`,
+      `Attempted ${probing.length} of ${toProbe.length} unique targets; raise maxTargets to check the rest.`,
     )
   const hosts = new Set(probing.map((t) => new URL(t).host)).size
   const prober = new Prober({
@@ -256,7 +256,9 @@ export async function linkCheck(
       start,
       pagesCrawled: data.pages.length,
       uniqueTargets: all.length,
-      verified: probes.length,
+      attempted: probes.length,
+      unattempted: all.length - probes.length,
+      verified: probes.length - counts.blocked - counts.unverified,
       counts,
       requests: prober.session.network.requests,
       issues,

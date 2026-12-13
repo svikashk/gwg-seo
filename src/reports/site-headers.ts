@@ -66,10 +66,14 @@ export function parseHsts(value: string) {
     .split(';')
     .map((p) => p.trim().toLowerCase())
     .filter(Boolean)
-  const age = parts.find((p) => p.startsWith('max-age'))
-  const n = age ? Number(age.split('=')[1]?.replace(/"/g, '').trim()) : NaN
+  const ages = parts.filter((p) => /^max-age(?:\s|=|$)/.test(p))
+  const age =
+    ages.length === 1
+      ? ages[0]?.match(/^max-age\s*=\s*(?:"(\d+)"|(\d+))$/)
+      : null
+  const n = Number(age?.[1] ?? age?.[2])
   return {
-    maxAge: Number.isFinite(n) ? n : null,
+    maxAge: Number.isSafeInteger(n) ? n : null,
     includeSubDomains: parts.includes('includesubdomains'),
     preload: parts.includes('preload'),
   }
@@ -86,6 +90,43 @@ export function parseCacheControl(value: string) {
   return out
 }
 
+// Ignore separators inside quoted parameters or angle-bracket targets.
+export function canonicalLinks(value: string): string[] {
+  const links: string[] = []
+  let target = ''
+  let seenRel = false
+  for (const part of value.matchAll(
+    /<([^>]*)>|"(?:[^"\\]|\\.)*"|,|;\s*rel\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^,;\s]+))/gi,
+  )) {
+    if (part[0] === ',' || part[1] !== undefined) {
+      target = part[1] ?? ''
+      seenRel = false
+    } else if (
+      !seenRel &&
+      target &&
+      (part[2] !== undefined || part[3] !== undefined)
+    ) {
+      seenRel = true
+      if (
+        (part[2] ?? part[3] ?? '')
+          .toLowerCase()
+          .split(/\s+/)
+          .includes('canonical')
+      )
+        links.push(target)
+    }
+  }
+  return links
+}
+
+export function chainError(hops: Hop[], loop: boolean) {
+  if (loop) return 'REDIRECT_LOOP'
+  const last = hops.at(-1)
+  if (last?.location) return 'REDIRECT_LIMIT'
+  if (last && REDIRECT.includes(last.status)) return 'REDIRECT_NO_LOCATION'
+  return null
+}
+
 /** Pure header analysis for one final response. */
 export function analyzeHeaders(headers: Record<string, string>, url: string) {
   const https = url.startsWith('https:')
@@ -94,14 +135,16 @@ export function analyzeHeaders(headers: Record<string, string>, url: string) {
   const present = Object.fromEntries(SECURITY.map((k) => [k, h(k)]))
   const missing = SECURITY.filter((k) => {
     if (k === 'strict-transport-security' && !https) return false
-    if (k === 'x-frame-options' && /frame-ancestors/i.test(csp)) return false
+    if (
+      k === 'x-frame-options' &&
+      /(?:^|[;,])\s*frame-ancestors\s+[^\s;,]/i.test(csp)
+    )
+      return false
     return !h(k)
   })
   const contentType = h('content-type') ?? ''
   const charset = contentType.match(/charset\s*=\s*"?([^;"\s]+)/i)?.[1] ?? null
-  const canonical = [
-    ...(h('link') ?? '').matchAll(/<([^>]+)>\s*;[^,]*rel="?canonical"?/gi),
-  ].map((m) => m[1] ?? '')
+  const canonical = canonicalLinks(h('link') ?? '')
   const serverTiming = (h('server-timing') ?? '')
     .split(',')
     .map((s) => s.trim())
@@ -160,6 +203,18 @@ function chainFindings(hops: Hop[], loop: boolean, start: string): Finding[] {
         'error',
       ),
     )
+  else if (chainError(hops, loop))
+    f.push(
+      finding(
+        last?.location ? 'redirect-limit-reached' : 'redirect-location-missing',
+        start,
+        last?.location
+          ? 'The redirect limit was reached before a final response.'
+          : 'The redirect response had no Location target.',
+        'Inspect the last redirect and its target before changing internal links.',
+        'error',
+      ),
+    )
   else if (last && last.status >= 400)
     f.push(
       finding(
@@ -171,7 +226,12 @@ function chainFindings(hops: Hop[], loop: boolean, start: string): Finding[] {
       ),
     )
   const redirects = hops.filter((h) => h.location)
-  if (redirects.length > 1)
+  if (
+    redirects.length > 1 &&
+    !chainError(hops, loop) &&
+    last &&
+    last.status < 400
+  )
     f.push(
       finding(
         'redirect-chain-multi',
@@ -205,7 +265,16 @@ function headerFindings(a: ReturnType<typeof analyzeHeaders>, url: string) {
         `Run curl -sI "${url}" and add Strict-Transport-Security with a max-age once every subdomain serves HTTPS.`,
       ),
     )
-  else if (a.security.hsts?.maxAge === 0)
+  else if (url.startsWith('https:') && a.security.hsts?.maxAge === null)
+    f.push(
+      finding(
+        'hsts-max-age-invalid',
+        url,
+        'The HTTPS response does not have a single readable HSTS max-age.',
+        'Check the raw header for a missing, malformed, repeated or oversized max-age.',
+      ),
+    )
+  else if (url.startsWith('https:') && a.security.hsts?.maxAge === 0)
     f.push(
       finding(
         'hsts-disabled',
@@ -264,7 +333,7 @@ export async function httpHeaders(
   const session = new CrawlSession({}, network)
   const reasons = [
     'Headers come from GET requests that stop after the response headers; bodies were not downloaded.',
-    'Each URL was fetched once from one location; CDNs can vary headers by region, device or cookie.',
+    'Probes run from one location. CDNs can vary headers by region, device or cookie.',
   ]
   const findings: Finding[] = []
   let detail = null
@@ -278,10 +347,16 @@ export async function httpHeaders(
     )
     const last = hops[hops.length - 1] as Hop
     const analysis = analyzeHeaders(headers, last.url)
+    const error = chainError(hops, loop)
+    if (error)
+      reasons.push(
+        `Redirect check incomplete (${error}). Headers describe the last observed hop.`,
+      )
     detail = {
       url: start,
-      finalUrl: last.url,
-      finalStatus: last.status,
+      finalUrl: error ? null : last.url,
+      finalStatus: error ? null : last.status,
+      ...(error ? { error } : {}),
       chain: hops,
       totalMs: hops.reduce((s, h) => s + h.ms, 0),
       headers,
@@ -289,7 +364,7 @@ export async function httpHeaders(
     }
     findings.push(
       ...chainFindings(hops, loop, start),
-      ...headerFindings(analysis, last.url),
+      ...(error ? [] : headerFindings(analysis, last.url)),
     )
   }
   let bulk = null
@@ -312,11 +387,13 @@ export async function httpHeaders(
         try {
           const { hops, loop } = await statusChain(network, url, 10, session)
           const last = hops[hops.length - 1] as Hop
+          const error = chainError(hops, loop)
           rows[i] = {
             url,
             status: hops[0]?.status ?? null,
-            finalUrl: last.url,
-            finalStatus: last.status,
+            finalUrl: error ? null : last.url,
+            finalStatus: error ? null : last.status,
+            ...(error ? { error } : {}),
             redirects: hops.filter((h) => h.location).length,
             ms: hops.reduce((s, h) => s + h.ms, 0),
           }
@@ -346,7 +423,9 @@ export async function httpHeaders(
     }
     bulk = { total: rows.length, byFinalStatusClass: counts, rows }
     if (rows.some((r) => r.error))
-      reasons.push('Some URLs could not be fetched; see the error codes.')
+      reasons.push(
+        'Some URLs could not be checked to completion. See the error codes.',
+      )
   }
   const result = report(
     'site.http-headers',

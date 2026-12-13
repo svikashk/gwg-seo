@@ -832,6 +832,7 @@ test('issues.next gives today plus two alternates with a cited why', async () =>
   )
   assert.equal(none.coverage.status, 'unavailable')
   assert.equal(none.data.today, null)
+  assert.match(none.data.summary, /No evidence to rank yet.*issues\.sync/)
   await assert.rejects(
     runReport(
       'issues.next',

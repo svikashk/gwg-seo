@@ -355,8 +355,8 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `links.overview` | dataforseo | Backlink profile summary for a domain from the DataForSEO Backlinks API: rank, backlinks, referring domains, broken links, and monthly new vs lost backlinks and referring domains. Paid; requires allowPaid: true. |
 | `links.referring-domains` | dataforseo, ahrefs | Top referring domains for a domain with rank, backlink count, nofollow share, first seen, and spam score, from the DataForSEO Backlinks API or the Ahrefs API (either one). Paid; requires allowPaid: true. |
 | `links.unlinked-mentions` | web, dataforseo | Find brand mentions in DataForSEO Content Analysis or supplied URLs. Check current HTML for brand text and links before suggesting review. |
-| `local.business-profiles` | dataforseo | Compare public Google Business Profile ratings, review counts, categories and websites for exact Place IDs. Preview with dryRun. |
-| `local.maps-grid` | dataforseo | Sample organic Google Maps listings at a coordinate grid for a query, matching exact place IDs and reporting coverage separately from misses. |
+| `local.business-profiles` | dataforseo | Compare Google Business Profile ratings, reviews, categories and websites by exact Place ID. Use supplied observations offline or preview paid requests with dryRun. |
+| `local.maps-grid` | dataforseo | Measure organic Google Maps visibility by exact Place ID across a grid. Use supplied observations offline or preview a paid sample with dryRun. |
 
 Use `reports describe <id>` for the exact input schema. `reports run <id>
 --params '<json>'` supports every declared input. Unknown properties are rejected.
@@ -434,6 +434,8 @@ written into reports. `setup.status` shows which keys are present without printi
 
 Paid reports refuse to run unless the input includes `"allowPaid": true`, and
 they cap requests per run. DataForSEO responses report their cost in `costUsd`.
+For free Maps and business profile analysis, [use dated observations](docs/competitive-research.md#read-dated-local-observations-without-an-account) in `supplied`. Both reports run offline and leave missing points unknown.
+
 Preview DataForSEO and Ahrefs reports first with `"dryRun": true` to see the
 request count, pricing basis and estimate in dollars or Ahrefs units.
 Estimates cannot cap spending. Missing charges remain unknown.

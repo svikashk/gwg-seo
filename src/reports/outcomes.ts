@@ -1160,7 +1160,9 @@ async function nextReport(
         `Why: ${top.why}`,
         ...alts.map((a, i) => `Alternate ${i + 1}: ${line(a)}`),
       ].join('\n\n')
-    : 'Nothing to fix: no open, accepted or regressed issues.'
+    : issues.length
+      ? 'No open, accepted or regressed issues in this ledger. Review the last sync and outstanding shipment checks before concluding work is complete.'
+      : 'No evidence to rank yet. Confirm the project and run issues.sync to populate the empty ledger.'
   const summary = commercial
     ? baseSummary +
       '\n\n' +

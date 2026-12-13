@@ -8,6 +8,7 @@ import { type Finding, report, webUrl } from '../model.js'
 import type { ResponseData } from '../network.js'
 import { finding } from './search-lib.js'
 import type { RunContext } from './shared.js'
+import { canonicalLinks } from './site-headers.js'
 
 /**
  * Advance widths for printable ASCII (code points 32 to 126) in thousandths
@@ -85,9 +86,9 @@ export function analyzeMeta(
   const { document } = parseHTML(html)
   const clean = (v: string | null | undefined, max = 1000) =>
     (v ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
-  const titles = Array.from(document.querySelectorAll('title')).map((t) =>
-    clean(t.textContent),
-  )
+  const titles = Array.from(document.querySelectorAll('title'))
+    .filter((t) => !t.closest('svg,template'))
+    .map((t) => clean(t.textContent))
   const descriptions = Array.from(
     document.querySelectorAll('meta[name="description" i]'),
   ).map((m) => clean(m.getAttribute('content')))
@@ -148,10 +149,8 @@ export function analyzeMeta(
     .slice(0, 10)
     .map((l) => absolute(l.getAttribute('href')))
     .filter((x): x is string => !!x)
-  const headerCanonicals = [
-    ...(headers.link ?? '').matchAll(/<([^>]+)>\s*;[^,]*rel="?canonical"?/gi),
-  ]
-    .map((m) => absolute(m[1] ?? ''))
+  const headerCanonicals = canonicalLinks(headers.link ?? '')
+    .map((href) => absolute(href))
     .filter((x): x is string => !!x)
   const canonicalSet = [...new Set([...htmlCanonicals, ...headerCanonicals])]
 
