@@ -177,6 +177,7 @@ export {
   sentences,
   syllables,
 } from './reports/page-text.js'
+export { analyzeQueryFile } from './reports/query-file.js'
 export { prepareQueryReview, scoreQueryReview } from './reports/query-review.js'
 export { analyzeQueryTrace } from './reports/query-trace.js'
 export {

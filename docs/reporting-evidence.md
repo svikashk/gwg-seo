@@ -49,6 +49,37 @@ I checked wordingOnly alongside the diagnostic score. The default wording-only f
 - Compare earlier saved snapshots only with matching audience rules, search surface and thresholds. Rebuild a baseline if a snapshot predates the wording-only filter.
 - In a branded split, the native classification and a brand-term fallback use different units. Check totalsBasis. A clipped query-pair fallback cannot support a change estimate.
 
+## How do I check a query export offline?
+
+I replayed this fictional CSV in the browser and the local package. The first term had an operator that scored three points from wording alone. Ten clicks on 100 impressions lowered the score to one. That moved it into the uncertain group. The repeated row counted once, leaving 200 impressions and 15 clicks.
+
+```csv
+Query,Clicks,Impressions
+site:kiln.example glazes,10,100
+kiln,5,100
+site:kiln.example glazes,10,100
+```
+
+Save the example as `queries.csv`. Run this locally in a project with the package installed. The command keeps private search text out of command history.
+
+```sh
+node --input-type=module -e 'import {readFileSync} from "node:fs"; console.log(JSON.stringify({sourceCsv:readFileSync("queries.csv","utf8"),limit:1}))' | npx --no-install gwg-seo reports run search.agent-queries --params-stdin --format json
+```
+
+The first result points to source record 1. With a display limit of one, the second result is available at `offset: 1`. Keep the source unchanged until `nextOffset` is null. Use the original overall counts once across all slices. A display limit does not change the classifier.
+
+| Input change | What I checked |
+| --- | --- |
+| Both click counts known | Wording alone put 50% of supplied impressions in the agent-like group. The diagnostic with click signals put 0% there. |
+| First query’s clicks blank on both copies | All rows reverted to wording alone. The missing count stayed unknown. |
+| Both copies show zero clicks | The score stayed at three. I kept the measured zero and the click-aware basis. |
+| Same query against two different page URLs | I added the pairs for that query. A missing page metric left the query total unknown. |
+| Repeated key with conflicting measurements | I checked the export dates and removed the unintended breakdown before trying again. |
+
+Use a single period and property. Supply `Query`, `Top queries` or `Keyword`. An optional `Page` column requires full URLs. Estimated `Volume` belongs in a query-only list. Leave missing counts blank. Keep exact case, including uppercase search operators. Split exports above 10,000 records or two million characters without separating pages of the same query. Inspect original exports for clipped terms. The tool rejects queries over 4,096 characters and trailing ellipses.
+
+The Node helper `analyzeQueryFile(sourceCsv)` returns all diagnostic rows. Use `includeQueries: true` only in a private environment to include source text. Local MCP uses the same report parameters. A calling agent may still receive a file you paste. Keep sensitive input on your own device. The file diagnostic uses no Google account. Independent scoring uses the separate `review.sourceCsv` mode below. Live data needs an authorized property and dates. Live JSON can contain the existing query previews. In a live CSV the first column identifies the first usable source record instead of a classifier rule. The rules remain in JSON as `signalCatalog`.
+
 ## How did two reviewers score the same searches?
 
 I tested the scoring rules with a fictional kiln shop. A customer might search for `site:kiln.example glazes` to find a specific guide. The operator scored three points, enough for the agent-like group. Two fictional reviewers called it human-like. That disagreement between the model and the reviewers mattered because excluding those searches could hide demand for the guide.

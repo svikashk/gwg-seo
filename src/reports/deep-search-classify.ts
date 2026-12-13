@@ -159,7 +159,11 @@ export function classifyQuery(
 
   const clicks = metrics.clicks ?? 0
   const impressions = metrics.impressions ?? 0
-  if (metrics.clicks !== undefined) {
+  if (
+    typeof metrics.clicks === 'number' &&
+    Number.isFinite(metrics.clicks) &&
+    metrics.clicks >= 0
+  ) {
     if (impressions >= 10 && clicks / impressions >= 0.05)
       add(
         'has-clicks',

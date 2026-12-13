@@ -416,3 +416,73 @@ test('FAQ and topic evidence survives agent summaries and empty downloads', asyn
     }
   }
 })
+
+test('agent page warning uses the exact share and exports query diagnostics, not signal definitions', async () => {
+  const check = (agent, extra = {}) =>
+    run(
+      'agent-queries',
+      [
+        ['site:kiln.example glazes', 'kiln', 0, agent, 8],
+        ['kiln', 'kiln', 1, 10000 - agent, 8],
+      ],
+      extra,
+    )
+  for (const [n, flag] of [
+    [7996, false],
+    [8000, true],
+    [8001, true],
+  ]) {
+    const r = await check(n)
+    assert.equal(
+      r.findings.some((f) => f.code === 'agent-research-page'),
+      flag,
+    )
+    assert.equal(r.data.pagesByAgentShare[0].agentShare, n / 10000)
+    const csv = table(r)
+    assert.deepEqual(
+      csv.map((x) => x.pattern),
+      ['agent-like', 'human-like'],
+    )
+    assert.equal(csv[0].impressions, String(n))
+    assert.equal(csv[0].observedRows, '2')
+    assert.equal(csv[0].scope, 'returned-query-page-pairs')
+    assert.equal(csv[0].record, '1')
+    assert.ok(!('query' in csv[0]))
+    assert.equal(r.data.totals.uncertain.ctr, null)
+  }
+  const short = await check(7996, { maxRows: 1 })
+  assert.deepEqual(short.findings, [])
+  assert.equal(table(short)[0].sampleOnly, 'true')
+  const display = await check(8000, { limit: 1, includeQueries: true })
+  assert.equal(display.data.observedRows, 2)
+  assert.equal(table(display)[0].hidden, '1')
+  assert.equal(table(display)[0].query, 'site:kiln.example glazes')
+  assert.doesNotMatch(JSON.stringify(briefReport(display)), /site:kiln/)
+  const none = await run('agent-queries', [])
+  assert.deepEqual(
+    [table(none)[0].shown, table(none)[0].coverage],
+    ['0', 'unavailable'],
+  )
+})
+
+test('an ambiguous threshold pair is rejected before any Google read', async () => {
+  let calls = 0
+  await assert.rejects(
+    runReport(
+      'search.agent-queries',
+      { site, ...dates, humanThreshold: 3, agentThreshold: 3 },
+      {
+        env: {},
+        google: {
+          accessToken: 'fixture',
+          fetch: async () => {
+            calls++
+            throw Error()
+          },
+        },
+      },
+    ),
+    { code: 'INVALID_INPUT' },
+  )
+  assert.equal(calls, 0)
+})

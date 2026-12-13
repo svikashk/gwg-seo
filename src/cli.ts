@@ -19,7 +19,7 @@ import { loginGoogle } from './google.js'
 import { importSearchCsv } from './import.js'
 import { installSkill, mcpConfig, packageVersion } from './install.js'
 import { serveMcp } from './mcp.js'
-import { encoded, failure, GwgError, type Report } from './model.js'
+import { encoded, failure, GwgError, type Report, webUrl } from './model.js'
 import { today } from './priority-setup.js'
 import {
   describeReport,
@@ -88,7 +88,12 @@ never URLs, keywords, or output. Disable: gwg-seo telemetry off,
 GWG_SEO_TELEMETRY=0, or DO_NOT_TRACK=1.
 `
 async function main() {
-  const { values: flags, positionals: args } = parseArgs({
+  const {
+    values: flags,
+    positionals: args,
+    tokens,
+  } = parseArgs({
+    tokens: true,
     allowPositionals: true,
     strict: true,
     options: {
@@ -149,6 +154,53 @@ async function main() {
         `Expected ${count} command arguments. Run gwg-seo --help.`,
       )
   }
+  // parseArgs normally keeps the last occurrence. A conflicting choice
+  // could otherwise save a different project or event than the user saw.
+  const suppliedOptions = new Map<string, string>()
+  for (const token of tokens) {
+    if (token.kind !== 'option' || typeof token.value !== 'string') continue
+    if (
+      ![
+        'project',
+        'event',
+        'label',
+        'property',
+        'site',
+        'url',
+        'params',
+        'start-date',
+        'end-date',
+      ].includes(token.name)
+    )
+      continue
+    if (
+      suppliedOptions.has(token.name) &&
+      suppliedOptions.get(token.name) !== token.value
+    )
+      throw new GwgError(
+        'INVALID_INPUT',
+        `Conflicting --${token.name} options. Supply a single value.`,
+      )
+    suppliedOptions.set(token.name, token.value)
+  }
+  if (
+    command === 'project' &&
+    flags.project !== undefined &&
+    flags.project !== name
+  )
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Use one project name. The positional name and --project differ.',
+    )
+  if (
+    command === 'project' &&
+    (action === 'add' || action === 'conversions') &&
+    (flags.params !== undefined || flags['params-stdin'])
+  )
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Use --property, --event and --label for project setup. JSON parameters belong to reports run.',
+    )
   const format = flags.format ?? 'json'
   if (!['json', 'html', 'markdown', 'csv', 'evidence-csv'].includes(format))
     throw new GwgError(
@@ -282,6 +334,25 @@ async function main() {
         throw new GwgError('PARAMS_JSON', '--params must be a JSON object.')
       }
     }
+    for (const [key, value] of Object.entries({
+      project: flags.project,
+      property: flags.property,
+      eventName: flags.event,
+      site: flags.site,
+      url: url ?? flags.url,
+      startDate: flags['start-date'],
+      endDate: flags['end-date'],
+    })) {
+      if (
+        value !== undefined &&
+        Object.hasOwn(params, key) &&
+        params[key] !== value
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          `Conflicting ${key} in report parameters and command options. Supply one value.`,
+        )
+    }
     const schema = describeReport(id).inputSchema,
       properties = schema.properties ?? {}
     if (flags.project) {
@@ -295,7 +366,8 @@ async function main() {
         url: p.url,
         site:
           (id.startsWith('crm.') && params.offline) ||
-          (id === 'search.agent-queries' && params.review)
+          (id === 'search.agent-queries' &&
+            (params.review !== undefined || params.sourceCsv !== undefined))
             ? undefined
             : p.searchConsoleSite,
         property: p.analyticsProperty,
@@ -497,22 +569,55 @@ async function main() {
       const old = await store.read<import('./store.js').Project>(
         `project-${projectName}`,
       )
-      const keep =
-        old &&
+      if (flags.property !== undefined && !/^\d{1,20}$/.test(flags.property))
+        throw new GwgError(
+          'INVALID_PROPERTY',
+          'Choose a numeric GA4 property ID.',
+        )
+      if (flags.site !== undefined && !flags.site.trim())
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Supply a Search Console property or omit --site.',
+        )
+      if (old && (old.name !== projectName || old.url !== webUrl(url)))
+        throw new GwgError(
+          'PROJECT_CHANGED',
+          'That project already points to a different URL or name. Inspect it with project show or choose a new name to keep its history separate.',
+        )
+      if (old && flags.event) {
+        // Configure against the original record. No field is replaced on
+        // cancellation, an unobserved event, a failed read, or a dry preview.
+        const result = await setupGoal(projectName)
+        if (!result?.saved) {
+          await emit(result)
+          return
+        }
+        const updated = await store.project(projectName)
+        await emit(
+          flags.site === undefined
+            ? updated
+            : await store.putProject({
+                ...updated,
+                searchConsoleSite: flags.site,
+              }),
+        )
+        return
+      }
+      if (
+        old?.analyticsProperty &&
         flags.property &&
-        old.analyticsProperty === flags.property &&
-        old.url === new URL(url).href
+        old.analyticsProperty !== flags.property
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'This project already has a different GA4 property. Use project conversions with --property and --event to preview the replacement before saving.',
+        )
       const created = await store.putProject({
+        ...old,
         name: projectName,
         url,
-        searchConsoleSite: flags.site,
-        analyticsProperty: flags.property,
-        ...(keep
-          ? {
-              conversionEvent: old.conversionEvent,
-              conversionLabel: old.conversionLabel,
-            }
-          : {}),
+        searchConsoleSite: flags.site ?? old?.searchConsoleSite,
+        analyticsProperty: flags.property ?? old?.analyticsProperty,
       })
       if (flags.property && (!created.conversionEvent || flags.event)) {
         try {

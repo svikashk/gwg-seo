@@ -61,6 +61,43 @@ function mainTable(r: Report): {
 } {
   const d = fields(r)
   if (
+    r.id === 'search.agent-queries' &&
+    (d.mode === 'file' || d.mode === 'live') &&
+    Array.isArray(d.rows)
+  ) {
+    const meta = {
+      scope: d.scope,
+      coverage: r.coverage.status,
+      sampleOnly: d.sampleOnly,
+      observedRows: d.observedRows,
+      hidden: d.hidden,
+      ...(d.mode === 'file'
+        ? {
+            offset: d.offset,
+            nextOffset: d.nextOffset,
+            duplicates: record(d.summary) ? d.summary.duplicates : undefined,
+          }
+        : {
+            site: d.site,
+            startDate: d.startDate,
+            endDate: d.endDate,
+            searchType: d.searchType,
+          }),
+      agentThreshold: record(d.thresholds)
+        ? d.thresholds.agentThreshold
+        : undefined,
+      humanThreshold: record(d.thresholds)
+        ? d.thresholds.humanThreshold
+        : undefined,
+      wordingThreshold: record(d.wordingOnly)
+        ? d.wordingOnly.defaultThreshold
+        : undefined,
+    }
+    return rows(d.rows)
+      ? { key: 'Query patterns', items: d.rows.map((r) => ({ ...r, ...meta })) }
+      : { key: 'summary', items: [{ ...meta, shown: 0 }] }
+  }
+  if (
     [
       'search.topic-map',
       'search.faq-brief',
@@ -725,12 +762,41 @@ function mainTable(r: Report): {
   }
   if (r.id === 'reporting.progress' && rows(d.next))
     return { key: 'next', items: d.next }
-  if (
-    r.id === 'analytics.conversions' &&
-    d.summaryOnly === true &&
-    rows(d.byChannel)
-  )
-    return { key: 'byChannel', items: d.byChannel }
+  if (r.id === 'analytics.conversions') {
+    const key =
+      d.mode === 'discovery'
+        ? 'events'
+        : d.summaryOnly === true
+          ? 'byChannel'
+          : 'rows'
+    const entries = d[key]
+    const context = {
+      property: d.property,
+      eventName: d.eventName,
+      selectionSource: d.selectionSource,
+      startDate: d.startDate,
+      endDate: d.endDate,
+      mode: d.mode,
+      summaryOnly: d.summaryOnly,
+      observed: d.observed,
+      remembered: d.remembered,
+      coverage: r.coverage.status,
+      returnedRows: d.returnedRows,
+      totalRows: d.rowCountKnown === true ? d.totalRows : null,
+      rowCountKnown: d.rowCountKnown,
+      countScope: d.countScope,
+      truncated: d.truncated,
+      thresholded: d.thresholded,
+      sampled: d.sampled,
+      groupedOther: d.groupedOther,
+    }
+    return rows(entries)
+      ? { key, items: entries.map((entry) => ({ ...entry, ...context })) }
+      : {
+          key: 'summary',
+          items: [{ ...context, shown: 0, count: null, keyEvents: null }],
+        }
+  }
   if (
     r.id === 'crm.organic-pipeline' &&
     record(d.exposureReview) &&
@@ -1243,6 +1309,11 @@ function highlights(value: Report) {
     const topics = value.id === 'search.topic-map'
     items.push(
       `Observed query and page pairs: ${text(d.observedRows)} / Sample only: ${text(d.sampleOnly)} / Hidden ${topics ? 'topics' : 'pages'}: ${text(d.hidden)} / ${topics ? 'Queries beyond the clustering cap: ' + text(d.omittedQueries) : 'Hidden questions on shown pages: ' + text(d.hiddenQuestions)}`,
+    )
+  }
+  if (value.id === 'analytics.conversions') {
+    items.push(
+      `GA4 property ${text(d.property)} · ${text(d.startDate)} to ${text(d.endDate)} · ${d.mode === 'discovery' ? 'Event discovery, no selection' : text(d.eventName) + ' (' + text(d.selectionSource) + ')'} · ${text(d.countScope)}`,
     )
   }
   if (typeof d.summary === 'string')

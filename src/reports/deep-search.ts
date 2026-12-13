@@ -7,6 +7,11 @@ import {
   SIGNALS,
 } from './deep-search-classify.js'
 import { buildTopics } from './deep-search-topics.js'
+import {
+  analyzeQueryFile,
+  diagnosticRow,
+  queryThresholds,
+} from './query-file.js'
 import { queryReview, queryReviewReport } from './query-review-report.js'
 import { cmp, fetchRows, finding, pct, type Row, totals } from './search-lib.js'
 import {
@@ -75,6 +80,29 @@ const agentQueries = define({
       .describe(
         'Search Console property for live reads. Omit for offline review.',
       ),
+    sourceCsv: z
+      .string()
+      .min(1)
+      .max(2_000_000)
+      .optional()
+      .describe(
+        'Classify one local export offline. CSV or TSV with Query, optional Page, Clicks, Impressions. Keep volume estimates in query-only lists. Omit site and review.',
+      ),
+    offset: z
+      .number()
+      .int()
+      .min(0)
+      .max(9999)
+      .optional()
+      .describe(
+        'Zero-based first distinct query for the local file, in input order.',
+      ),
+    includeQueries: z
+      .boolean()
+      .optional()
+      .describe(
+        'Include private query text in diagnostic rows only on explicit request. Live Search Console results also have legacy query previews.',
+      ),
     review: queryReview
       .optional()
       .describe('Offline wording review. No Google access. Omit live options.'),
@@ -99,20 +127,88 @@ const agentQueries = define({
         )
       return queryReviewReport(input.review, input.limit ?? 50)
     }
-    if (!input.site)
+    let options: ReturnType<typeof queryThresholds>
+    try {
+      options = queryThresholds(input)
+    } catch {
       throw new GwgError(
         'INVALID_INPUT',
-        'Supply a Search Console site for a live read or review for offline scoring.',
+        'Choose humanThreshold strictly below agentThreshold.',
+      )
+    }
+    const top = input.limit ?? 50
+    if (input.sourceCsv !== undefined) {
+      const allowed = new Set([
+        'sourceCsv',
+        'offset',
+        'limit',
+        'includeQueries',
+        'agentThreshold',
+        'humanThreshold',
+      ])
+      if (
+        Object.entries(input).some(
+          ([k, v]) => v !== undefined && !allowed.has(k),
+        )
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'For offline classification omit site, dates, live options and review. Use sourceCsv with optional offset, limit, includeQueries or thresholds.',
+        )
+      const offset = input.offset ?? 0
+      let analysis: ReturnType<typeof analyzeQueryFile>
+      try {
+        analysis = analyzeQueryFile(input.sourceCsv, {
+          ...options,
+          includeQueries: input.includeQueries,
+        })
+      } catch (e) {
+        throw new GwgError(
+          'INVALID_INPUT',
+          e instanceof Error ? e.message : 'Check the local query export.',
+        )
+      }
+      const { rows, gaps, ...result } = analysis
+      if (offset >= rows.length)
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Offset is outside this file. Start with offset 0 and use nextOffset from each result.',
+        )
+      const slice = rows.slice(offset, offset + top)
+      const nextOffset =
+        offset + slice.length < rows.length ? offset + slice.length : null
+      return report(
+        'search.agent-queries',
+        {
+          mode: 'file',
+          costUsd: 0,
+          scope: 'supplied-file',
+          sampleOnly: true,
+          ...result,
+          offset,
+          nextOffset,
+          hidden: rows.length - slice.length,
+          rows: slice,
+        },
+        gaps,
+        [],
+        [
+          'The supplied file is a sample. Coverage describes file processing only. Labels estimate wording patterns and cannot identify a visitor or its source. Volume is separate from Search Console impressions.',
+          'Record points to the first data row per exact query. Identical measurements for a repeated key count once. A missing value leaves the corresponding query total unknown. Summary counts use the entire file.',
+          'The wording comparison uses default thresholds. Custom thresholds affect the diagnostic only. Never use click-adjusted labels to assign groups for a click comparison.',
+          input.includeQueries
+            ? 'Treat this result as private. It includes the original query wording.'
+            : 'Query text is omitted. Set includeQueries only for a private output.',
+        ],
+      )
+    }
+    if (!input.site || input.offset !== undefined)
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Use site for a Google read without offset, sourceCsv for a local file or review for independent scoring.',
       )
     const w = resolveWindow(input, ctx)
-    const top = input.limit ?? 50
     const minImpr = input.minImpressions ?? 50
-    const options = {
-      agentThreshold:
-        input.agentThreshold ?? CLASSIFIER_DEFAULTS.agentThreshold,
-      humanThreshold:
-        input.humanThreshold ?? CLASSIFIER_DEFAULTS.humanThreshold,
-    }
     const { rows, notes, gaps } = await fetchRows(ctx, {
       site: input.site,
       window: w,
@@ -140,13 +236,18 @@ const agentQueries = define({
             queries: list.length,
             clicks: round(clicks),
             impressions: round(impressions),
-            ctr: round(impressions ? clicks / impressions : 0, 4),
+            ctr: impressions ? round(clicks / impressions, 4) : null,
           },
         ]
       }),
     ) as Record<
       Audience,
-      { queries: number; clicks: number; impressions: number; ctr: number }
+      {
+        queries: number
+        clicks: number
+        impressions: number
+        ctr: number | null
+      }
     >
     const all = totals(rows)
     const agentShare = all.impressions
@@ -246,7 +347,7 @@ const agentQueries = define({
         page,
         impressions: round(p.impressions),
         agentImpressions: round(p.agent),
-        agentShare: round(p.agent / p.impressions, 3),
+        agentShare: round(p.agent / p.impressions, 5),
         agentQueries: p.agentQueries,
         clicks: round(p.clicks),
       }))
@@ -258,17 +359,39 @@ const agentQueries = define({
       )
       .slice(0, top)
 
+    const recordOf = new Map<string, number>()
+    for (const [i, r] of rows.entries())
+      if (r.query && !recordOf.has(r.query)) recordOf.set(r.query, i + 1)
+    const diagnostic = queries.slice(0, top).map((q) =>
+      diagnosticRow(
+        {
+          record: recordOf.get(q.query) ?? 0,
+          query: q.query,
+          clicks: q.clicks,
+          impressions: q.impressions,
+          pairs: q.pages.size,
+          volume: null,
+        },
+        true,
+        { ...options, includeQueries: input.includeQueries },
+      ),
+    )
     const findings: Finding[] = []
     if (all.impressions && agentShare >= 0.5)
       findings.push(
         finding(
           'agent-traffic-dominant',
           input.site,
-          `${pct(agentShare)} of impressions in the read rows come from queries classified as AI-agent (${byAudience.agent.queries} queries, ${byAudience.agent.clicks} clicks).`,
+          `${pct(agentShare)} of impressions in the read rows come from queries with agent-like patterns (${byAudience.agent.queries} queries, ${byAudience.agent.clicks} clicks).`,
           'Spot-check the top agent-like queries. Compare the unfiltered report with audience "human" to see how sensitive CTR and position are to the classification.',
         ),
       )
-    for (const p of pages.filter((x) => x.agentShare >= 0.8).slice(0, 25))
+    for (const p of pages
+      .filter((x) => {
+        const raw = pageMap.get(x.page)
+        return raw && raw.agent / raw.impressions >= 0.8
+      })
+      .slice(0, 25))
       findings.push(
         finding(
           'agent-research-page',
@@ -284,6 +407,12 @@ const agentQueries = define({
         site: input.site,
         startDate: w.startDate,
         endDate: w.endDate,
+        mode: 'live',
+        scope: 'returned-query-page-pairs',
+        basis: 'wording-and-clicks',
+        observedRows: rows.length,
+        hidden: queries.length - diagnostic.length,
+        rows: diagnostic,
         thresholds: options,
         sampleOnly: Boolean(gaps.length),
         searchType: input.searchType ?? 'web',
@@ -313,6 +442,7 @@ const agentQueries = define({
       gaps.length ? [] : findings,
       [
         ...notes,
+        'The diagnostic rows show distinct queries in first-observed order. Record refers to the first usable pair. The display limit does not change totals. The CSV omits query text unless includeQueries is true.',
         'wordingOnly uses the default audience filter on these query pairs. changedByClickSignals counts queries that cross its default agent threshold after adding click signals. Custom thresholds affect the diagnostic only.',
         'Classification is a heuristic built from query wording and click patterns; Google does not label automated queries. Review uncertain queries before acting.',
         'Rows are query+page pairs, so anonymized queries are not included in these totals.',

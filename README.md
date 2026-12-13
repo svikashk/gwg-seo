@@ -603,6 +603,8 @@ and caps time, requests, and pages. Without Playwright the report returns
 
 See [Bing reporting and worked examples](docs/bing-evidence.md) for daily gaps, crawl evidence, disputed link counts and comparable citation windows.
 
+[Classify a CSV locally](docs/reporting-evidence.md#how-do-i-check-a-query-export-offline) with `search.agent-queries` and top-level `sourceCsv`. Keep private wording out of the output by default. Check [GA4 project setup](docs/project-safety.md) before replacing an event or property.
+
 For an [offline wording review](docs/reporting-evidence.md#how-did-two-reviewers-score-the-same-searches), use `search.agent-queries` with a local CSV and two independent sets of labels. This mode needs no Google account. The Node exports `prepareQueryReview` and `scoreQueryReview` power the same workflow in the browser. Scores measure agreement with the reviewers on this sample.
 
 Use `search.agent-queries` to compare wording alone with a diagnostic that includes click behavior. A search operator can appear in a query from a person or a program. Neither label identifies the searcher. For filtered comparisons, `"audience": "agent"` keeps agent-like wording and `"audience": "human"` keeps the rest, including uncertain wording. The same words stay in the same group across periods. Read [the two-day example](docs/reporting-evidence.md) before using the filter to prioritize edits.

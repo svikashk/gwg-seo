@@ -42,6 +42,14 @@ Pick reports by question:
   `search.update-impact`, `search.update-winners-losers`, `site.crawl-compare`.
 - Indexing: `index.inspect`, `index.action-plan` (URL Inspection quota is small),
   `search.sitemaps` (submitted sitemaps, errors, staleness).
+- For `search.agent-queries`, offer local classification with top-level
+  `sourceCsv`, a blind review with `review.sourceCsv`, or an authorized Google
+  read. Never combine them. Keep raw text out of agent output unless requested.
+  Check basis, inputs, missing counts and duplicates. Follow nextOffset on the
+  same local file. Never identify a searcher from a wording score.
+- For GA4, ask which completed action matters. Confirm the project, numeric
+  property, exact event and preview dates before saving a choice. Check
+  countScope and selectionSource on the export. See docs/project-safety.md.
 - Search breakdowns: `search.branded-split`, `search.surfaces` (Web, Image,
   Video, News, Discover, Google News), `search.appearance` (rich results),
   `search.hourly` (fresh drops in the last 24 hours).

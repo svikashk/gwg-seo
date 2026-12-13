@@ -5,9 +5,9 @@ export const issues: IssueEntry[] = [
   {
     code: 'agent-traffic-dominant',
     meaning:
-      'Half or more of Search Console impressions come from queries classified as AI-agent.',
+      'At least half the observed impressions came from queries with agent-like patterns.',
     whyItMatters:
-      'Agent queries rarely click, so they drag down CTR and distort position-based growth reports.',
+      'Low clicks can raise the diagnostic score. Compare the wording-only result before interpreting a change in CTR.',
     verify:
       'Spot-check the top agent queries, then rerun growth reports with audience "human".',
     falsePositives:
@@ -16,9 +16,9 @@ export const issues: IssueEntry[] = [
   {
     code: 'agent-research-page',
     meaning:
-      'Most impressions for this page come from queries classified as AI-agent.',
+      'At least 80% of this page’s observed impressions came from queries with agent-like patterns.',
     whyItMatters:
-      'Assistants are researching the page and may quote it in answers.',
+      'The wording can suggest useful research questions. It cannot identify who searched, prove a crawler fetched the page or establish a citation.',
     verify:
       'Check that facts, prices and dates on the page are current and present in the raw HTML.',
     falsePositives:

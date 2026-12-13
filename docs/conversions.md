@@ -1,5 +1,21 @@
 # Choose the GA4 event that counts for this project
 
+See [project setup and recovery](project-safety.md) for conflicting command options, changes of property and exact event names missing from the discovery list.
+
+## What did the downloaded count include?
+
+I tested a fictional property with 21 combinations of landing page, source and channel. The response showed one combination with six occurrences and five key events. GA4 marked the response as subject to thresholding. The CSV kept the property, exact event, selection source, start and end dates, and the coverage fields beside the counts.
+
+| Field | How I read it |
+| --- | --- |
+| `selectionSource` | `project` used the saved event. `input` used the name I requested. Discovery left the selection empty. |
+| `returnedRows` and `totalRows` | One of 21 rows was visible. An unknown total stays blank in the CSV. |
+| `countScope` | `returned-rows` limited the six occurrences to the supplied breakdown. I checked `thresholded`, `truncated`, `sampled` and `groupedOther` before comparing periods. |
+| `summaryOnly` | I kept channel totals and omitted paths and sources with this setting. I still checked the property and exact event before using the file. |
+
+A single person can trigger an event more than once. I would confirm which completed action the business values and where the event fires before treating it as a conversion. With no usable rows, the export contains a summary with `shown=0` and blank counts. A zero in a measured count is a separate result.
+
+
 A pricing page can gain traffic while completed bookings fall. Start with the action your business actually needs to see. If a sales team wants booked demos, check which event fires **after** the booking succeeds. A click on the calendar button measures an earlier step.
 
 GWG SEO reads events already collected by your Google Analytics 4 property. The choice lives in one local GWG project. It does not create a tag, mark an event as a GA4 key event or change Google Ads settings. Reporting uses the Google Analytics Data API with read-only access. Setup requires no paid research or model provider.

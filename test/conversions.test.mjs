@@ -3,6 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { parse } from 'csv-parse/sync'
+import { briefReport, renderReport } from '../dist/index.js'
 import { describeReport, runReport } from '../dist/registry.js'
 import { conversionEvents } from '../dist/reports/conversions.js'
 import { LocalStore } from '../dist/store.js'
@@ -524,4 +526,93 @@ test('compact event preview in local MCP agrees with the library without sharing
   )
   assert.deepEqual(await store.project(project), initial)
   assert.deepEqual(await store.ids('snapshot-'), [])
+})
+
+test('conversion CSV and brief preserve exact event identity, thresholding and periods across all output modes', async (t) => {
+  const store = await local(t)
+  for (const params of [
+    { discovery: true },
+    { eventName },
+    { summaryOnly: true },
+  ]) {
+    const ctx = fixture({
+      rows: params.discovery ? [discover.rows[0]] : [preview.rows[0]],
+      rowCount: 21,
+      metadata: { subjectToThresholding: true },
+    })
+    const r = await runReport(
+      id,
+      { project, limit: 1, ...params },
+      { store, ...ctx },
+    )
+    const csv = renderReport(r, 'csv')
+    const [one] = parse(csv, { columns: true })
+    assert.deepEqual(
+      [one.property, one.startDate, one.endDate],
+      [property, expectedWindow.startDate, expectedWindow.endDate],
+    )
+    assert.deepEqual(
+      [
+        one.thresholded,
+        one.truncated,
+        one.returnedRows,
+        one.totalRows,
+        one.countScope,
+        one.coverage,
+      ],
+      ['true', 'true', '1', '21', 'returned-rows', 'partial'],
+    )
+    const source = params.discovery
+      ? ''
+      : params.eventName
+        ? 'input'
+        : 'project'
+    assert.equal(one.eventName, params.discovery ? '' : eventName)
+    assert.equal(one.selectionSource, source)
+    if (params.discovery) assert.equal(one.name, eventName)
+    if (params.summaryOnly) {
+      assert.doesNotMatch(csv, /pricing|google|landingPage|sessionSource/)
+      assert.equal(one.count, '6')
+    }
+    const refs = briefReport(r).evidence
+    for (const key of [
+      'property',
+      'eventName',
+      'startDate',
+      'endDate',
+      'selectionSource',
+      'thresholded',
+      'returnedRows',
+      'countScope',
+    ])
+      assert.equal(
+        refs.find((x) => x.ref === '/data/' + key)?.value,
+        r.data[key],
+        key,
+      )
+    for (const format of ['markdown', 'html'])
+      assert.match(renderReport(r, format), /GA4 property 123456/)
+  }
+})
+test('empty conversion CSV preserves unknown counts and never exposes suppressed landing pages', async () => {
+  const r = await runReport(
+    id,
+    { property, eventName, summaryOnly: true },
+    fixture({ rows: [], rowCount: 0 }),
+  )
+  const [one] = parse(renderReport(r, 'csv'), { columns: true })
+  assert.deepEqual(
+    [one.coverage, one.shown, one.count, one.keyEvents, one.eventName],
+    ['unavailable', '0', '', '', eventName],
+  )
+  const unknown = await runReport(
+    id,
+    { property, eventName },
+    fixture({ rows: [preview.rows[0]] }),
+  )
+  const [partial] = parse(renderReport(unknown, 'csv'), { columns: true })
+  assert.deepEqual(
+    [partial.rowCountKnown, partial.totalRows, partial.returnedRows],
+    ['false', '', '1'],
+  )
 })

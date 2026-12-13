@@ -1,0 +1,58 @@
+# Keep GA4 choices attached to the right project
+
+I tested these scenarios with two fictional sites, a temporary local store and simulated GA4 responses. The example IDs and event names are placeholders. Use a project you control and a property you have permission to read.
+
+## Check the project first
+
+```sh
+gwg-seo project show sample
+```
+
+Check the URL, Search Console site and GA4 property together. A property can serve several sites. An event name alone cannot tell you which site collected it. Ask the person responsible for the funnel which completed action counts and whether a retry should count again.
+
+I used `book_demo` for a confirmed booking in the example below. An event fired when someone opened the form would answer a different question. Check the actual trigger before saving the name.
+
+## Keep existing settings during setup
+
+I supplied the Search Console site again on an existing project with the same URL.
+
+```sh
+gwg-seo project add sample --url https://sample.example/ --site sc-domain:sample.example
+gwg-seo project show sample
+```
+
+The second command still showed property `123`, event `book_demo` and label “Demo booked”. The command preserved those fields because I omitted them. If an existing name points to another URL, inspect it and choose a separate name for the other site. The saved history belongs to the original project.
+
+To preview a different property, specify the exact event as well.
+
+```sh
+gwg-seo project conversions sample --property 456 --event Demo_Confirmed --label "Completed meeting"
+```
+
+In an interactive terminal, inspect the event, property, dates, coverage warning and count before accepting the final prompt. Press Enter at confirmation to decline. In a noninteractive run this command returns a preview. Use `--confirm` only after the owner approves that exact change. A successful save changes the local property and weekly event choice. It leaves Google's settings untouched.
+
+| What happened in the exercise | What to do next |
+| --- | --- |
+| Discovery showed a partial list without `Demo_Confirmed`. | Type the exact name, preserving case, or use the command above. The tool requests that event directly. A missing row still leaves its count unknown. |
+| Six occurrences appeared, with zero reported key events. | Check whether the six actions recorded the intended outcome and whether repeats are acceptable. A zero in the key events column cannot settle how Google is configured today. |
+| GA4 returned a 403 or no matching rows during an existing project's replacement. | Check property access, dates and spelling. Keep the previous choice until a positive preview and approval. |
+| Two projects shared a property, but the command selected one and its JSON named the other. | Correct the project before retrying. The CLI refused the conflicting request before reading Google or changing either record. |
+
+For an existing project, `project add` also stages a supplied event before replacing its settings. A property-only change to a different saved GA4 property stops with instructions to preview an event. A brand-new project can still be created when event setup fails. Check `project show` and retry `project conversions` before relying on weekly totals.
+
+## Use a single source for each explicit choice
+
+When running a report, use the command flags or the JSON for project, site, URL, GA4 property, event and dates. If you supply an explicit field twice, both values must agree. This includes JSON passed to `--params-stdin`. Project defaults still fill omitted fields. An explicit property override for a read does not transfer the saved event to that property.
+
+```sh
+gwg-seo reports run analytics.conversions --project sample --params '{"discovery":true}'
+gwg-seo reports run analytics.conversions --project sample --params '{"eventName":"Demo_Confirmed","summaryOnly":true}'
+```
+
+Review aggregate counts before requesting landing paths. For a Node integration, use actual booleans for `configureConversions` options `confirm` and `clear`. A string such as `"false"` raises an input error. For a local MCP integration, read [the exact event and save parameters](conversions.md) before using `remember`.
+
+## Copy this request into your agent
+
+> Use @getwickedgrowth/seo locally. Show the current project, URL, property and saved conversion choice. Ask which completed business action matters and whether repeats count. Ask before reading the specified GA4 property. Show recent choices and warn me if discovery is incomplete. Wait for my exact event name. Preview that event with summaryOnly enabled and include dates, coverage, Organic Search occurrences and key events. Keep missing numbers unknown. Ask before changing any saved choice. If the project or property is ambiguous, stop and ask me to resolve it.
+
+To replay the offline tests in a built checkout, run `node --test test/project-safety.test.mjs`.

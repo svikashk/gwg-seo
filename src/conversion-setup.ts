@@ -33,6 +33,14 @@ export async function configureConversions(
   options: Setup,
   ctx: RunContext = {},
 ) {
+  if (
+    (options.confirm !== undefined && typeof options.confirm !== 'boolean') ||
+    (options.clear !== undefined && typeof options.clear !== 'boolean')
+  )
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Use a boolean for confirm and clear. Only true confirms a change.',
+    )
   const store = ctx.store ?? new LocalStore()
   const current = await store.project(options.project)
   const { ask } = options
@@ -148,7 +156,7 @@ export async function configureConversions(
               : []),
             ...(correction ? [correction] : []),
             question,
-            `Choose a number or type the exact name${events.length > 12 ? ', n for next page' : ''}. Enter to cancel. `,
+            `Choose a number or type the exact name, even if unlisted${events.length > 12 ? ', n for next page' : ''}. Enter to cancel. `,
           ].join('\n'),
         )
       ).trim()
@@ -158,10 +166,12 @@ export async function configureConversions(
         continue
       }
       correction =
-        'No match. Use a listed number or copy the event name with its original capitalization.'
+        'No match. Use a listed number or type an exact case-sensitive GA4 name of up to 40 letters, numbers or underscores, starting with a letter.'
       eventName = /^\d+$/.test(selection)
         ? events[Number(selection) - 1]?.name
-        : events.find((e) => e.name === selection)?.name
+        : /^\p{L}[\p{L}\p{N}_]{0,39}$/u.test(selection)
+          ? selection
+          : undefined
     }
   }
   if (!/^\p{L}[\p{L}\p{N}_]{0,39}$/u.test(eventName))
@@ -226,7 +236,7 @@ export async function configureConversions(
     label =
       (
         await ask(
-          `${eventName} recorded ${totals.count} occurrences across returned channels and ${totals.keyEvents ?? 'unknown'} key events. ${warning}\nWhat does a successful ${eventName} mean? Use a business label without personal data, or press Enter for ${label ?? eventName}. `,
+          `GA4 property ${property}, ${startDate} to ${endDate}. ${eventName} recorded ${totals.count} occurrences across returned channels and ${totals.keyEvents ?? 'unknown'} key events. ${warning}\nWhat does a successful ${eventName} mean? Use a business label without personal data, or press Enter for ${label ?? eventName}. `,
         )
       ).trim() || label
   }

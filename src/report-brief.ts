@@ -592,7 +592,13 @@ export function briefReport(report: Report) {
       : report.id.startsWith('bing.')
         ? ['siteUrl']
         : []
-  for (const key of [...bingFields, ...fields]) {
+  const queryFields =
+    report.id === 'search.agent-queries'
+      ? ['wordingOnly', 'agentImpressionShare', 'thresholds', 'offset']
+      : report.id === 'analytics.conversions'
+        ? ['property', 'selectionSource']
+        : []
+  for (const key of [...bingFields, ...queryFields, ...fields]) {
     if (
       ['site.render-compare', 'site.cwv-history'].includes(report.id) &&
       key === 'sample'
@@ -642,6 +648,13 @@ export function briefReport(report: Report) {
   let samples = 0
   for (const key of tables) {
     if (report.id === 'site.bot-access' && data.http && key === 'crawlers')
+      continue
+    if (
+      report.id === 'search.agent-queries' &&
+      key === 'rows' &&
+      Array.isArray(data.rows) &&
+      data.rows.some((v) => v && typeof v === 'object' && 'query' in v)
+    )
       continue
     const table = data[key]
     if (!Array.isArray(table) || samples >= 6) continue
