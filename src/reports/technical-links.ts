@@ -2,8 +2,16 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { CrawlSession, crawlCore } from '../crawl.js'
 import { searchConsole } from '../google.js'
 import type { Page } from '../html.js'
-import { type Finding, failure, GwgError, report, webUrl } from '../model.js'
+import {
+  coverageGaps,
+  type Finding,
+  failure,
+  GwgError,
+  report,
+  webUrl,
+} from '../model.js'
 import type { NetworkOptions } from '../network.js'
+import { googleNoindex } from '../robots-directives.js'
 import { type RunContext, resolveWindow } from './shared.js'
 
 export type ProbeOutcome =
@@ -53,7 +61,7 @@ export class Prober {
     try {
       await this.slot(url)
       let r = await this.session.network.hop(url, 'HEAD')
-      if ([400, 403, 405, 501].includes(r.status)) {
+      if ([400, 403, 404, 405, 410, 501].includes(r.status)) {
         await this.slot(url)
         r = await this.session.network.hop(url, 'GET')
       }
@@ -135,7 +143,7 @@ export async function linkCheck(
   })
   const data = crawl.result.data as { start: string; pages: Page[] }
   const start = data.start,
-    reasons = [...crawl.result.coverage.reasons]
+    reasons = coverageGaps(crawl.result.coverage)
   const known = new Map<string, number>()
   for (const p of data.pages)
     if (!p.redirects.length) known.set(p.url, p.status)
@@ -165,7 +173,7 @@ export async function linkCheck(
   const probing = toProbe.slice(0, maxTargets)
   if (toProbe.length > probing.length)
     reasons.push(
-      `Verified ${probing.length} of ${toProbe.length} unique targets; raise maxTargets to check the rest.`,
+      `Attempted ${probing.length} of ${toProbe.length} unique targets; raise maxTargets to check the rest.`,
     )
   const hosts = new Set(probing.map((t) => new URL(t).host)).size
   const prober = new Prober({
@@ -255,13 +263,16 @@ export async function linkCheck(
       start,
       pagesCrawled: data.pages.length,
       uniqueTargets: all.length,
-      verified: probes.length,
+      attempted: probes.length,
+      unattempted: all.length - probes.length,
+      verified: probes.length - counts.blocked - counts.unverified,
       counts,
       requests: prober.session.network.requests,
       issues,
     },
     reasons,
     findings,
+    crawl.result.coverage.notes,
   )
   if (!data.pages.length) result.coverage.status = 'unavailable'
   return result
@@ -283,7 +294,7 @@ export async function internalLinks(
     pages: Page[]
     remaining: number
   }
-  const reasons = [...crawl.result.coverage.reasons]
+  const reasons = coverageGaps(crawl.result.coverage)
   const alias = aliasMap(data.pages)
   const resolve = (u: string) => alias.get(u) ?? u
   const inlinks = new Map<string, Set<string>>(),
@@ -339,21 +350,32 @@ export async function internalLinks(
     }))
     .sort((a, b) => b.inlinks - a.inlinks || a.url.localeCompare(b.url))
   const orphanSet = new Set<string>()
+  const dead = new Set(
+    data.pages
+      .filter((page) => page.status === 404 || page.status === 410)
+      .map((page) => page.url),
+  )
   for (const s of crawl.sitemapUrls) {
     const u = resolve(s)
-    if (u !== startFinal && !inlinks.get(u)?.size) orphanSet.add(u)
+    if (u !== startFinal && !dead.has(u) && !inlinks.get(u)?.size)
+      orphanSet.add(u)
   }
   for (const r of rows)
-    if (r.url !== startFinal && r.inlinks === 0) orphanSet.add(r.url)
+    if (r.url !== startFinal && !dead.has(r.url) && r.inlinks === 0)
+      orphanSet.add(r.url)
   const orphans = [...orphanSet].sort()
   const findings: Finding[] = []
   // Zero inlinks only means "orphan" when every discovered page was crawled;
   // in a sampled crawl the linking page may simply not have been visited.
   const exhaustive =
-    data.remaining === 0 && data.pages.length >= crawl.sitemapUrls.length
+    crawl.result.coverage.status === 'complete' &&
+    data.remaining === 0 &&
+    crawl.sitemapUrls.every((url) => crawled.has(resolve(url)))
+  if (orphans.length > 500)
+    reasons.push('Only the first 500 URLs without observed inlinks are shown.')
   if (!exhaustive && orphans.length)
     reasons.push(
-      'Crawl was not exhaustive, so URLs without observed inlinks are listed as orphan candidates without findings. Raise maxPages to cover the whole site before treating them as orphans.',
+      'Crawl was not exhaustive, so URLs without observed inlinks are listed as orphan candidates without findings. Check missing sitemap URLs, failed requests, and depth or page limits before retrying.',
     )
   for (const u of exhaustive ? orphans.slice(0, 500) : [])
     findings.push({
@@ -385,7 +407,7 @@ export async function internalLinks(
           'Check the rendered page; add related links if readers have nowhere to go.',
       })
   }
-  if (crawl.sitemapUrls.length && data.pages.length < crawl.sitemapUrls.length)
+  if (crawl.sitemapUrls.some((url) => !crawled.has(resolve(url))))
     reasons.push(
       'Not every sitemap URL was crawled; inlink counts only include links found on crawled pages.',
     )
@@ -414,6 +436,7 @@ export async function internalLinks(
     },
     reasons,
     findings,
+    crawl.result.coverage.notes,
   )
   if (!data.pages.length) result.coverage.status = 'unavailable'
   return result
@@ -455,10 +478,10 @@ export async function linkRecovery(
     pages: Page[]
     failures: { url: string; code: string }[]
   }
-  const reasons = [...crawl.result.coverage.reasons]
+  const reasons = coverageGaps(crawl.result.coverage)
+  const notes = [...(crawl.result.coverage.notes ?? [])]
   const live = data.pages.filter(
-    (p) =>
-      p.status === 200 && !p.robots.some((r) => /\b(noindex|none)\b/i.test(r)),
+    (p) => p.status === 200 && !googleNoindex(p.robots),
   )
   const liveSet = new Set(live.map((p) => p.url))
   for (const p of data.pages) for (const r of p.redirects) liveSet.add(r.url)
@@ -495,7 +518,9 @@ export async function linkRecovery(
       }
   if (linkCandidates > 500)
     reasons.push('Only 500 uncrawled internal link targets were checked.')
-  let searchRows = 0
+  let searchRows = 0,
+    outsideOrigin = 0,
+    invalidRows = 0
   if (input.site) {
     const w = resolveWindow(input, ctx, 90)
     try {
@@ -509,17 +534,19 @@ export async function linkRecovery(
         },
         ctx.google,
       )
-      reasons.push(...sc.coverage.reasons)
+      reasons.push(...coverageGaps(sc.coverage))
+      notes.push(...(sc.coverage.notes ?? []))
       for (const r of sc.data.rows) {
-        const u = r.keys[0] ?? ''
+        let u: string
         try {
-          if (
-            !sameOrigin(u, data.start) ||
-            liveSet.has(u) ||
-            r.impressions <= 0
-          )
+          u = webUrl(r.keys[0] ?? '')
+          if (!sameOrigin(u, data.start)) {
+            outsideOrigin++
             continue
+          }
+          if (liveSet.has(u) || r.impressions <= 0) continue
         } catch {
+          invalidRows++
           continue
         }
         searchRows++
@@ -533,6 +560,10 @@ export async function linkRecovery(
       )
     }
   }
+  if (outsideOrigin || invalidRows)
+    reasons.push(
+      `${String(outsideOrigin)} Search Console rows outside the crawl origin and ${invalidRows} invalid URLs were excluded. Check scheme and host variants separately.`,
+    )
   const unknown = [...candidates]
     .filter(([, c]) => !c.status)
     .map(([u]) => u)
@@ -541,7 +572,9 @@ export async function linkRecovery(
     ...ctx.network,
     maxRequests: Math.min(5000, unknown.length * 2 + 20),
   })
+  const probeFailures = new Map<string, string>()
   for (const p of await prober.all(unknown)) {
+    if (p.reason) probeFailures.set(p.target, p.reason)
     const c = candidates.get(p.target)
     if (c) c.status = p.status
   }
@@ -577,17 +610,23 @@ export async function linkRecovery(
       return {
         url: u,
         status: c.status,
+        tiedTopSuggestion: Boolean(
+          suggestions[0] &&
+            suggestions[1] &&
+            suggestions[0].score === suggestions[1].score,
+        ),
         evidence: c.source.sort(),
-        clicks: c.clicks,
-        impressions: c.impressions,
+        clicks: c.source.includes('search-console') ? c.clicks : null,
+        impressions: c.source.includes('search-console') ? c.impressions : null,
+        referrerCount: inlinks.get(u)?.length ?? 0,
         linkedFrom: (inlinks.get(u) ?? []).sort().slice(0, 5),
         suggestions,
       }
     })
     .sort(
       (a, b) =>
-        b.impressions - a.impressions ||
-        b.linkedFrom.length - a.linkedFrom.length ||
+        (b.impressions ?? -1) - (a.impressions ?? -1) ||
+        b.referrerCount - a.referrerCount ||
         a.url.localeCompare(b.url),
     )
   const unresolved = [...candidates]
@@ -596,7 +635,12 @@ export async function linkRecovery(
         !(c.status === 404 || c.status === 410) &&
         !(c.status >= 200 && c.status < 400),
     )
-    .map(([u, c]) => ({ url: u, status: c.status }))
+    .map(([u, c]) => ({
+      url: u,
+      status: c.status,
+      reason:
+        probeFailures.get(u) ?? (c.status ? `HTTP_${c.status}` : 'UNVERIFIED'),
+    }))
     .sort((a, b) => a.url.localeCompare(b.url))
   if (unresolved.length)
     reasons.push(
@@ -606,26 +650,38 @@ export async function linkRecovery(
     code: 'broken-url-recoverable',
     severity: 'error',
     url: b.url,
-    observation: `HTTP ${b.status}; ${b.linkedFrom.length} internal referrers, ${b.impressions} Search Console impressions.${b.suggestions[0] ? ` Closest live page: ${b.suggestions[0].url}.` : ''}`,
+    observation: `HTTP ${b.status}; ${b.referrerCount} internal referrers. ${b.impressions === null ? 'No matched Search Console observation.' : `${b.impressions} Search Console impressions.`}${b.tiedTopSuggestion ? ' Multiple suggestions tied for the highest overlap. Review their intent before choosing.' : b.suggestions[0] ? ` Closest live page: ${b.suggestions[0].url}.` : ''}`,
     verify:
       'Confirm a suggested page serves the same intent before adding a 301; otherwise fix or remove the internal links.',
   }))
-  return report(
+  if (broken.length > 500 || unresolved.length > 500)
+    reasons.push(
+      'The broken and unresolved tables each show at most 500 candidates.',
+    )
+  const result = report(
     'site.broken-url-redirects',
     {
       start: data.start,
       pagesCrawled: data.pages.length,
       livePages: live.length,
       searchConsoleCandidates: searchRows,
+      outsideOrigin,
+      invalidRows,
+      brokenCount: broken.length,
+      unresolvedCount: unresolved.length,
       broken: broken.slice(0, 500),
       unresolved: unresolved.slice(0, 500),
     },
+    reasons,
+    findings,
     [
-      ...reasons,
+      ...notes,
       'Suggestions use URL and title word overlap only. They are leads, not verified equivalents.',
     ],
-    findings,
   )
+  if (!data.pages.length && !broken.length)
+    result.coverage.status = 'unavailable'
+  return result
 }
 
 function variants(url: string) {
@@ -681,12 +737,9 @@ export async function redirectTrace(
         seen.add(current)
         const p = await prober.hop(current)
         status = p.status
-        if (
-          p.outcome === 'unverified' ||
-          (p.outcome === 'blocked' && !p.status)
-        ) {
+        if (p.outcome === 'unverified' || p.outcome === 'blocked') {
           outcome = p.outcome === 'blocked' ? 'blocked' : 'error'
-          reason = p.reason
+          reason = p.reason || `HTTP_${p.status}`
           break
         }
         if (p.outcome !== 'redirect') {
@@ -703,7 +756,8 @@ export async function redirectTrace(
           outcome = 'loop'
           break
         }
-        if (hops.length >= maxHops) {
+        if (hops.length > maxHops) {
+          reason = 'MAX_HOPS'
           outcome = 'too-long'
           break
         }
@@ -736,7 +790,9 @@ export async function redirectTrace(
         add(
           'redirect-chain',
           'review',
-          `${hops.length} redirect hops before the final URL.`,
+          outcome === 'too-long'
+            ? `Observed ${hops.length} redirect responses. Stopped before following more than ${maxHops} hops.`
+            : `${hops.length} redirect hops before the final URL.`,
           'Redirect the first URL directly to the final destination.',
         )
       if (temporary && outcome === 'redirected')
@@ -769,6 +825,10 @@ export async function redirectTrace(
       })
   }
   const reasons: string[] = []
+  if (traces.some((t) => t.outcome === 'too-long'))
+    reasons.push(
+      'At least one trace reached the redirect limit before a terminal response. The final field is the last observed response.',
+    )
   if (traces.some((t) => t.outcome === 'error' || t.outcome === 'blocked'))
     reasons.push(
       'Some variants could not be fetched (no TLS, DNS, robots, or access rules); those chains are unverified.',

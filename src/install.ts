@@ -18,6 +18,21 @@ export function mcpConfig() {
     },
   }
 }
+// The installer copies only the skill's guides and their linked references.
+// Never derive filesystem paths from Markdown supplied at runtime.
+const skillGuides = [
+  'commercial-priority.md',
+  'competitive-research.md',
+  'conversions.md',
+  'crm.md',
+  'investment.md',
+  'organic-checkpoints.md',
+  'outcomes.md',
+  'priority-scope.md',
+  'project-safety.md',
+  'scheduled-evidence.md',
+]
+
 export async function installSkill(parent: string) {
   const root = resolve(parent)
   await mkdir(root, { recursive: true })
@@ -37,6 +52,16 @@ export async function installSkill(parent: string) {
       'SKILL_PATH',
       'Skill destination must not be a symbolic link.',
     )
+  // Publish the entry point last so agents never see an incomplete guide set.
+  const docs = join(target, 'docs')
+  await mkdir(docs)
+  for (const guide of skillGuides) {
+    await copyFile(
+      fileURLToPath(new URL(`../docs/${guide}`, import.meta.url)),
+      join(docs, guide),
+      constants.COPYFILE_EXCL,
+    )
+  }
   await copyFile(
     fileURLToPath(new URL('../skills/gwg-seo/SKILL.md', import.meta.url)),
     join(target, 'SKILL.md'),

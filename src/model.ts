@@ -16,7 +16,13 @@ export type Finding = {
 }
 export type Coverage = {
   status: 'complete' | 'partial' | 'unavailable'
+  /** Includes method notes for schema v1 readers. Use coverageGaps for missing evidence. */
   reasons: string[]
+  notes?: string[]
+}
+export function coverageGaps(coverage: Coverage): string[] {
+  const notes = new Set(coverage.notes ?? [])
+  return coverage.reasons.filter((reason) => !notes.has(reason))
 }
 export type Report<T = unknown> = {
   schemaVersion: 1
@@ -31,14 +37,20 @@ export function report<T>(
   data: T,
   reasons: string[] = [],
   findings: Finding[] = [],
+  notes: string[] = [],
 ): Report<T> {
+  // Producers classify notes explicitly. If the same message was also
+  // supplied as a gap, retain the stricter classification.
+  const gaps = new Set(reasons)
+  const method = [...new Set(notes)].filter((note) => !gaps.has(note))
   return {
     schemaVersion: 1,
     id,
     generatedAt: new Date().toISOString(),
     coverage: {
       status: reasons.length ? 'partial' : 'complete',
-      reasons: [...new Set(reasons)],
+      reasons: [...gaps, ...method],
+      ...(method.length ? { notes: method } : {}),
     },
     data,
     findings,

@@ -1,0 +1,60 @@
+{
+  "site": "sc-domain:shop.example",
+  "updateDate": "2026-11-10",
+  "updateEndDate": "2026-11-12",
+  "days": 3,
+  "comparisonEvents": [
+    {
+      "name": "Catalog release",
+      "start": "2026-11-09",
+      "end": "2026-11-14"
+    }
+  ],
+  "dailySample": [
+    {
+      "date": "2026-11-07",
+      "clicks": 20,
+      "impressions": 100
+    },
+    {
+      "date": "2026-11-08",
+      "clicks": 20,
+      "impressions": 100
+    },
+    {
+      "date": "2026-11-09",
+      "clicks": 20,
+      "impressions": 100
+    },
+    {
+      "date": "2026-11-10",
+      "clicks": 997,
+      "impressions": 1000
+    },
+    {
+      "date": "2026-11-11",
+      "clicks": 997,
+      "impressions": 1000
+    },
+    {
+      "date": "2026-11-12",
+      "clicks": 997,
+      "impressions": 1000
+    },
+    {
+      "date": "2026-11-13",
+      "clicks": 10,
+      "impressions": 100
+    },
+    {
+      "date": "2026-11-14",
+      "clicks": 10,
+      "impressions": 100
+    },
+    {
+      "date": "2026-11-15",
+      "clicks": 10,
+      "impressions": 100
+    }
+  ]
+}

@@ -8,7 +8,7 @@ const robotsParser: typeof import('robots-parser').default = createRequire(
 import { SaxesParser } from 'saxes'
 import { inspectHtml, type Page } from './html.js'
 import { failure, GwgError, integer, report, webUrl } from './model.js'
-import { Network, type NetworkOptions } from './network.js'
+import { Network, type NetworkOptions, type ResponseData } from './network.js'
 
 export type CrawlOptions = NetworkOptions & {
   url: string
@@ -20,12 +20,55 @@ export type CrawlOptions = NetworkOptions & {
   /** Keep JSON-LD objects, date signals and subheadings (programmatic use only). */
   keepExtras?: boolean
 }
+// A missing or inaccessible robots file supplies no crawl directives.
+// Treat rate limits and transient client failures as a reason to back off.
+export function robotsUnavailable(status: number) {
+  return status >= 400 && status < 500 && ![408, 425, 429].includes(status)
+}
+
+/** Reject successful error pages before an empty parsed policy can be
+ * mistaken for evidence of permission. Empty and comment-only files are valid. */
+export function robotsBody(response: Pick<ResponseData, 'body' | 'headers'>) {
+  const body = response.body
+  const type = response.headers['content-type'] ?? ''
+  const directives = body
+    .split(/\r\n?|\n/)
+    .map((line) => line.replace(/#.*$/, '').trim())
+    .filter(Boolean)
+  if (directives.some((line) => line.length > 2048))
+    throw new GwgError(
+      'ROBOTS_UNAVAILABLE',
+      'A robots.txt directive exceeded 2,048 characters. Review the original policy before retrying.',
+    )
+  if (
+    /^(?:text\/html|application\/(?:xhtml\+xml|json))/i.test(type) ||
+    /<\s*(?:!doctype|html|body|head)\b/i.test(
+      body.slice(0, 1024).replace(/#.*$/gm, ''),
+    ) ||
+    body.includes(String.fromCharCode(0)) ||
+    body.includes('\uFFFD') ||
+    (directives.length &&
+      !directives.some((line) =>
+        /^(?:user-agent|sitemap)\s*:\s*\S+/i.test(line),
+      ))
+  )
+    throw new GwgError(
+      'ROBOTS_UNAVAILABLE',
+      'The robots.txt response did not contain a usable policy. Check the content type, encoding and body before retrying.',
+    )
+  return body
+}
 export class CrawlSession {
+  readonly policyNotes = new Set<string>()
   readonly network: Network
   private nextRequestAt = new Map<string, number>()
   private policies = new Map<string, Promise<ReturnType<typeof robotsParser>>>()
-  constructor(options: NetworkOptions = {}) {
-    this.network = new Network(options)
+  constructor(
+    options: NetworkOptions = {},
+    network?: Network,
+    private readonly sameOriginPolicy = false,
+  ) {
+    this.network = network ?? new Network(options)
   }
   async policy(url: string) {
     const origin = new URL(url).origin
@@ -38,16 +81,21 @@ export class CrawlSession {
           512_000,
           // Follow robots.txt redirects like major crawlers (bounded to five
           // hops; Network still validates every destination address).
-          async () => true,
+          async (target) =>
+            !this.sameOriginPolicy || new URL(target).origin === origin,
         )
-        if (response.status === 404 || response.status === 410)
+        if (robotsUnavailable(response.status)) {
+          this.policyNotes.add(
+            `robots.txt returned HTTP ${response.status}. No rules were available for this origin.`,
+          )
           return robotsParser(endpoint, '')
+        }
         if (response.status !== 200)
           throw new GwgError(
             'ROBOTS_UNAVAILABLE',
             `Robots policy returned HTTP ${response.status}; crawling paused for this origin.`,
           )
-        return robotsParser(endpoint, response.body)
+        return robotsParser(endpoint, robotsBody(response))
       })()
       this.policies.set(origin, pending)
     }
@@ -56,7 +104,7 @@ export class CrawlSession {
   async allowed(url: string) {
     return (await this.policy(url)).isAllowed(url, 'GWG-SEO') !== false
   }
-  private async beforePage(url: string) {
+  async beforePage(url: string) {
     const policy = await this.policy(url)
     if (policy.isAllowed(url, 'GWG-SEO') === false)
       throw new GwgError(
@@ -70,14 +118,30 @@ export class CrawlSession {
         'The declared crawl delay exceeds this session’s 60-second waiting limit.',
       )
     const origin = new URL(url).origin
-    await pause(Math.max(0, (this.nextRequestAt.get(origin) ?? 0) - Date.now()))
-    this.nextRequestAt.set(origin, Date.now() + delay)
+    const slot = Math.max(Date.now(), this.nextRequestAt.get(origin) ?? 0)
+    this.nextRequestAt.set(origin, slot + delay)
+    await pause(Math.max(0, slot - Date.now()))
+  }
+  /** Apply the policy to each discovered sitemap and every redirect as for a page. */
+  async sitemap(url: string) {
+    await this.beforePage(url)
+    return this.network.get(url, 8_000_000, async (target) => {
+      await this.beforePage(target)
+      return true
+    })
   }
   async page(
     url: string,
     origin: string,
     options: { keepText?: boolean; keepExtras?: boolean } = {},
   ) {
+    return inspectHtml(await this.html(url, origin), options)
+  }
+  /**
+   * Fetch one HTML document with robots, pacing and same-origin redirect
+   * checks, returning the raw response for callers that parse it themselves.
+   */
+  async html(url: string, origin: string) {
     await this.beforePage(url)
     const response = await this.network.get(url, 2_000_000, async (target) => {
       if (new URL(target).origin !== origin) return false
@@ -96,8 +160,11 @@ export class CrawlSession {
       )
     )
       throw new GwgError('NOT_HTML', 'Response was not served as HTML.')
-    return inspectHtml(response, options)
+    return response
   }
+}
+export function incompleteResponse(status: number) {
+  return status >= 500 || [206, 401, 403, 408, 425, 429].includes(status)
 }
 export async function auditPage(options: CrawlOptions) {
   const url = webUrl(options.url)
@@ -106,8 +173,24 @@ export async function auditPage(options: CrawlOptions) {
   return report(
     'page.audit',
     page,
-    ['Fetched HTML only; JavaScript was not executed.', ...page.truncated],
-    page.findings,
+    [
+      ...session.policyNotes,
+      ...page.truncated,
+      ...(incompleteResponse(page.status)
+        ? ['The HTTP response may not contain the requested content.']
+        : []),
+    ],
+    page.status === 200
+      ? page.findings
+      : page.findings.filter((f) => f.code === 'http-error'),
+    [
+      'Fetched HTML only; JavaScript was not executed.',
+      ...(page.status !== 200
+        ? [
+            'The response describes a non-200 document. Check the HTTP result before reviewing page content.',
+          ]
+        : []),
+    ],
   )
 }
 export async function crawlSite(options: CrawlOptions) {
@@ -133,8 +216,11 @@ export async function crawlCore(options: CrawlOptions) {
     completed = new Set<string>()
   const pages: Page[] = [],
     failures: { url: string; code: string; message: string }[] = []
-  const reasons = [
-    'Discovery uses fetched HTML links only; JavaScript, external URLs, and unlinked pages are excluded.',
+  const reasons: string[] = []
+  const notes = [
+    options.seedSitemaps
+      ? 'Discovery uses same-origin sitemap seeds and fetched HTML links. JavaScript was not executed.'
+      : 'Discovery uses same-origin links in fetched HTML. Unlinked pages and links added by JavaScript can be missed.',
   ]
   let attempted = 0,
     depthExcluded = 0,
@@ -161,6 +247,10 @@ export async function crawlCore(options: CrawlOptions) {
       if (completed.has(page.url) && item.url !== page.url) continue
       completed.add(page.url)
       pages.push(page)
+      if (incompleteResponse(page.status))
+        reasons.push(
+          'Some HTTP responses may not contain the requested content. Inspect page status codes.',
+        )
       if (page.truncated.length)
         reasons.push('Some page evidence was truncated.')
       for (const link of page.links) {
@@ -185,13 +275,16 @@ export async function crawlCore(options: CrawlOptions) {
       failures.push({ url: item.url, ...failure(error) })
       if (
         error instanceof GwgError &&
-        ['ACQUISITION_LIMIT', 'BODY_LIMIT'].includes(error.code)
+        (error.code === 'ACQUISITION_LIMIT' ||
+          (error.code === 'BODY_LIMIT' &&
+            session.network.bytes >= session.network.byteLimit))
       ) {
         reasons.push('Network budget reached.')
         break
       }
     }
   }
+  reasons.push(...session.policyNotes)
   if (queue.length)
     reasons.push('Page limit or network budget left URLs unvisited.')
   if (depthExcluded) reasons.push('Depth limit excluded links.')
@@ -232,6 +325,7 @@ export async function crawlCore(options: CrawlOptions) {
     },
     reasons,
     findings,
+    notes,
   )
   if (!pages.length) result.coverage.status = 'unavailable'
   return { result, sitemapUrls: sitemapSeeds.urls, session }
@@ -249,10 +343,23 @@ export async function inspectRobots(options: CrawlOptions) {
       sitemaps: policy.getSitemaps().slice(0, 50),
     },
     [
+      ...session.policyNotes,
+      ...(policy.getSitemaps().length > 50
+        ? ['Only the first 50 declared sitemaps are shown.']
+        : []),
+    ],
+    [],
+    [
       'Rules were evaluated for GWG-SEO; other crawlers can receive different rules.',
     ],
   )
 }
+export class SitemapHttpError extends GwgError {
+  constructor(public status: number) {
+    super('SITEMAP_HTTP', `Sitemap returned HTTP ${status}.`)
+  }
+}
+
 export async function inspectSitemap(
   options: CrawlOptions & { maxUrls?: number },
 ) {
@@ -260,21 +367,22 @@ export async function inspectSitemap(
     maxUrls = integer(options.maxUrls, 1000, 10000, 'maxUrls')
   const network = new Network(options),
     response = await network.get(url, 4_000_000)
-  if (response.status !== 200)
-    throw new GwgError(
-      'SITEMAP_HTTP',
-      `Sitemap returned HTTP ${response.status}.`,
-    )
-  const { entries, reasons, total, root } = parseSitemap(response.body, maxUrls)
-  if (total > maxUrls)
+  if (response.status !== 200) throw new SitemapHttpError(response.status)
+  const { entries, reasons, total, root, invalidLocations } = parseSitemap(
+    response.body,
+    maxUrls,
+  )
+  if (total - invalidLocations > maxUrls)
     reasons.push(`Retained at most ${maxUrls} of ${total} entries.`)
+  const notes = ['Listed URLs were not fetched or checked for indexing.']
   if (root === 'sitemapindex')
-    reasons.push('Child sitemaps are listed, not recursively fetched.')
-  reasons.push('Listed URLs were not fetched or checked for indexing.')
+    notes.push('Child sitemaps are listed, not recursively fetched.')
   return report(
     'site.sitemap',
-    { url: response.url, type: root, total, entries },
+    { url: response.url, type: root, total, entries, invalidLocations },
     reasons,
+    [],
+    notes,
   )
 }
 
@@ -286,6 +394,7 @@ export function parseSitemap(body: string, maxUrls: number) {
   let value = '',
     root = '',
     collecting = false,
+    invalidLocations = 0,
     total = 0
   parser.on('doctype', () => {
     throw new GwgError(
@@ -296,6 +405,15 @@ export function parseSitemap(body: string, maxUrls: number) {
   parser.on('opentag', (tag) => {
     stack.push(tag.local)
     if (stack.length === 1) root = tag.local
+    if (
+      stack.length === 2 &&
+      ((root === 'urlset' && tag.local === 'sitemap') ||
+        (root === 'sitemapindex' && tag.local === 'url'))
+    )
+      throw new GwgError(
+        'SITEMAP_FORMAT',
+        `Unexpected <${tag.local}> under <${root}>. Use url entries inside urlset and sitemap entries inside sitemapindex.`,
+      )
     collecting = tag.local === 'loc'
     if (collecting) value = ''
   })
@@ -312,15 +430,15 @@ export function parseSitemap(body: string, maxUrls: number) {
       ['url', 'sitemap'].includes(stack[1] ?? '')
     ) {
       total++
-      if (entries.length < maxUrls) {
-        try {
+      try {
+        const url = webUrl(value.trim())
+        if (entries.length < maxUrls)
           entries.push({
-            url: webUrl(value.trim()),
+            url,
             kind: root === 'sitemapindex' ? 'sitemap' : 'page',
           })
-        } catch {
-          reasons.push('Invalid URL entries were omitted.')
-        }
+      } catch {
+        invalidLocations++
       }
     }
     collecting = false
@@ -337,7 +455,8 @@ export function parseSitemap(body: string, maxUrls: number) {
       'SITEMAP_FORMAT',
       'Expected a urlset or sitemapindex root element.',
     )
-  return { entries, reasons, total, root }
+  if (invalidLocations) reasons.push('Invalid URL entries were omitted.')
+  return { entries, reasons, total, root, invalidLocations }
 }
 
 /**
@@ -359,12 +478,18 @@ export async function seedFromSitemaps(
       'robots.txt was unavailable, so declared sitemaps were not read.',
     )
   }
+  if (declared.length > 10)
+    reasons.push(
+      `Only the first 10 of ${declared.length} declared sitemaps were queued.`,
+    )
   const queue = (declared.length ? declared : [`${origin}/sitemap.xml`])
       .slice(0, 10)
       .map((u) => ({ url: u, level: 0 })),
     fetched: string[] = [],
     urls = new Set<string>()
-  while (queue.length && fetched.length < 10 && urls.size < 2000) {
+  let considered = 0
+  while (queue.length && considered < 10 && urls.size < 2000) {
+    considered++
     const item = queue.shift()
     if (!item) break
     let target: string
@@ -375,13 +500,15 @@ export async function seedFromSitemaps(
       continue
     }
     try {
-      const response = await session.network.get(target, 8_000_000)
+      const response = await session.sitemap(target)
       fetched.push(target)
       if (response.status !== 200) {
         reasons.push(`Sitemap ${target} returned HTTP ${response.status}.`)
         continue
       }
       const parsed = parseSitemap(response.body, 5000)
+      for (const reason of new Set(parsed.reasons))
+        reasons.push(`Sitemap ${target}: ${reason}`)
       for (const entry of parsed.entries) {
         if (entry.kind === 'sitemap') {
           if (item.level === 0) queue.push({ url: entry.url, level: 1 })
@@ -402,7 +529,8 @@ export async function seedFromSitemaps(
       )
     }
   }
-  if (queue.length) reasons.push('Sitemap seeding stopped at 10 documents.')
+  if (queue.length && considered >= 10)
+    reasons.push('Sitemap seeding stopped at 10 documents.')
   if (urls.size >= 2000) reasons.push('Sitemap seeding stopped at 2000 URLs.')
   return { sitemaps: fetched, urls: [...urls] }
 }

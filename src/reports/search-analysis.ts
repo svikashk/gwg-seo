@@ -11,12 +11,17 @@ import { round } from './shared.js'
 /** Rows at positions 4-10 whose CTR is below the site's median for that position. */
 export function quickWins(rows: Row[], minImpressions: number, limit: number) {
   const curve = ctrCurve(rows)
+  let uncovered = 0
   const out = []
   for (const r of rows) {
     if (r.impressions < minImpressions || r.position < 4 || r.position > 10.49)
       continue
     const expected = curve.get(Math.round(r.position))
-    if (!expected || r.ctr >= expected.ctr) continue
+    if (!expected) {
+      uncovered++
+      continue
+    }
+    if (r.ctr >= expected.ctr) continue
     out.push({
       query: r.query ?? '',
       page: r.page ?? '',
@@ -29,7 +34,7 @@ export function quickWins(rows: Row[], minImpressions: number, limit: number) {
     })
   }
   out.sort((a, b) => b.clickGap - a.clickGap || cmp(a.query, b.query))
-  return { rows: out.slice(0, limit), total: out.length, curve }
+  return { rows: out.slice(0, limit), total: out.length, curve, uncovered }
 }
 
 /** Rows whose CTR falls below factor x the site's median CTR for their position. */
@@ -46,7 +51,8 @@ export function ctrGaps(
   for (const r of rows) {
     if (r.impressions < minImpressions || r.position > maxPosition + 0.49)
       continue
-    const expected = curve.get(Math.max(1, Math.round(r.position)))
+    const expected =
+      r.position >= 1 ? curve.get(Math.round(r.position)) : undefined
     if (!expected) {
       uncovered++
       continue
@@ -108,7 +114,10 @@ export function decay(
   minDropPct: number,
   limit: number,
 ) {
-  const out = compare(before, after, (r) => r.page)
+  const comparable = compare(before, after, (r) => r.page)
+  const nPages = (rows: Row[]) =>
+    new Set(rows.map((r) => r.page).filter(Boolean)).size
+  const out = comparable
     .filter(
       (x) =>
         -x.change.clicks >= minClickLoss &&
@@ -128,7 +137,13 @@ export function decay(
       positionChange: x.change.position,
     }))
     .sort((a, b) => b.lostClicks - a.lostClicks || cmp(a.page, b.page))
-  return { rows: out.slice(0, limit), total: out.length }
+  return {
+    rows: out.slice(0, limit),
+    total: out.length,
+    matched: comparable.length,
+    previousOnly: nPages(before) - comparable.length,
+    currentOnly: nPages(after) - comparable.length,
+  }
 }
 
 export function strikingDistance(
@@ -156,6 +171,7 @@ export function strikingDistance(
       (a, b) =>
         b.impressions - a.impressions ||
         a.position - b.position ||
-        cmp(a.query, b.query),
+        cmp(a.query, b.query) ||
+        cmp(a.page, b.page),
     )
 }

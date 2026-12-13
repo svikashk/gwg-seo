@@ -103,7 +103,7 @@ try {
   const names = packed.files.map((f) => f.path)
   for (const path of names)
     assert(
-      /^(dist\/|skills\/gwg-seo\/SKILL\.md$|package\.json$|README\.md$|PRIVACY\.md$|RELEASING\.md$|LICENSE$)/.test(
+      /^(dist\/|docs\/(?:[a-z0-9-]+\.md|(?:large-crawl-benchmark|benchmark-results|captured-answers|rollout-sample)\.json)$|skills\/gwg-seo\/SKILL\.md$|package\.json$|README\.md$|PRIVACY\.md$|RELEASING\.md$|LICENSE$)/.test(
         path,
       ),
       `Unexpected package file: ${path}`,
@@ -113,6 +113,12 @@ try {
     'dist/index.d.ts',
     'dist/cli.js',
     'dist/mcp.js',
+    'docs/manual-answers.md',
+    'docs/mcp-evidence.md',
+    'docs/scheduled-evidence.md',
+    'docs/report-exports.md',
+    'docs/captured-answers.json',
+    'docs/rollout-sample.json',
     'skills/gwg-seo/SKILL.md',
     'LICENSE',
     'README.md',
@@ -128,6 +134,7 @@ try {
       type: 'module',
     }),
   )
+  const started = performance.now()
   await run(
     'npm',
     [
@@ -166,6 +173,86 @@ try {
     (await run(process.execPath, [cli, '--help'], consumer)).stdout,
     /reports list/,
   )
+  const exercise = await readFile(
+    join(dirname(cli), '../docs/captured-answers.json'),
+    'utf8',
+  )
+  assert.equal(JSON.parse(exercise).capture.kind, 'fixture')
+  const demo = exec(
+    process.execPath,
+    [cli, 'reports', 'run', 'ai.prompt-run', '--params-stdin', '--save'],
+    { cwd: consumer, env, timeout: 30000 },
+  )
+  demo.child.stdin.end(exercise)
+  const demoOutput = await demo
+  const full = JSON.parse(demoOutput.stdout)
+  const sample = full.data
+  const startupMs = Math.ceil(performance.now() - started)
+  const saved = exec(
+    process.execPath,
+    [cli, 'reports', 'run', 'search.update-impact', '--params-stdin'],
+    { cwd: consumer, env, timeout: 30000 },
+  )
+  saved.child.stdin.end(
+    await readFile(join(dirname(cli), '../docs/rollout-sample.json'), 'utf8'),
+  )
+  const rollout = JSON.parse((await saved).stdout).data
+  assert.equal(rollout.source, 'daily-sample')
+  assert.equal(rollout.windowComparison.delta.clicks, -30)
+  assert.deepEqual(
+    rollout.calendar.overlaps.map((r) => [r.before, r.rollout, r.after]),
+    [[1, 3, 2]],
+  )
+  console.log(
+    'Offline rollout verified from packaged inputs with no Google credentials.',
+  )
+  console.log(
+    'Local archive installation through first offline report in ' +
+      startupMs +
+      ' ms, including CLI checks. Cache and environment affect this time.',
+  )
+  assert.ok(startupMs < 300000)
+  const id = demoOutput.stderr.match(/Saved (snapshot-[a-z0-9-]+)/)?.[1]
+  assert.ok(id)
+  const show = async (...args) =>
+    (
+      await run(
+        process.execPath,
+        [cli, 'snapshots', 'show', id, ...args],
+        consumer,
+      )
+    ).stdout
+  const brief = JSON.parse(await show('--view', 'brief'))
+  assert.equal(brief.coverage.status, full.coverage.status)
+  assert.equal(brief.view, 'brief')
+  assert.match(
+    await show('--format', 'evidence-csv'),
+    /\/data\/samplingStats\/0\/brand\/citationRate,null,/,
+  )
+  assert.match(await show('--format', 'html'), /Acquired evidence/)
+  assert.match(await show('--format', 'markdown'), /## Full report/)
+  assert.deepEqual(JSON.parse(await show()), full)
+  const discovery = JSON.parse(
+    (
+      await run(
+        process.execPath,
+        [
+          cli,
+          'reports',
+          'list',
+          '--view',
+          'brief',
+          '--query',
+          'GA4 analytics.conversions',
+        ],
+        consumer,
+      )
+    ).stdout,
+  )
+  assert.equal(discovery.length, 1)
+  assert.equal(discovery[0].id, 'analytics.conversions')
+  assert.equal(sample.samplingStats[0].brand.mentionRate, 0.5)
+  assert.equal(sample.samplingStats[0].brand.citationRate, null)
   const config = JSON.parse(
     (await run(process.execPath, [cli, 'mcp', 'config'], consumer)).stdout,
   )
@@ -178,6 +265,32 @@ try {
     [cli, 'skill', 'install', '--to', join(temp, 'agent-skills')],
     consumer,
   )
+  // Traverse the installed skill, including links between guides, outside
+  // the source checkout. Only read package-local Markdown filenames.
+  const skillDir = join(temp, 'agent-skills', 'gwg-seo')
+  const skillText = await readFile(join(skillDir, 'SKILL.md'), 'utf8')
+  const guides = new Set(
+    Array.from(
+      skillText.matchAll(/\bdocs\/([a-z0-9-]+\.md)\b/g),
+      (match) => match[1],
+    ),
+  )
+  assert.ok(
+    guides.has('project-safety.md') && guides.has('competitive-research.md'),
+  )
+  for (const guide of guides) {
+    const content = await readFile(join(skillDir, 'docs', guide), 'utf8')
+    assert.equal(
+      content,
+      await readFile(join(dirname(cli), '../docs', guide), 'utf8'),
+    )
+    for (const [, href] of content.matchAll(/\]\(([^)]+)\)/g)) {
+      if (/^(?:https?:\/\/|#)/.test(href)) continue
+      const [name] = href.split('#')
+      assert.match(name, /^[a-z0-9-]+\.md$/)
+      guides.add(name)
+    }
+  }
   await run(
     process.execPath,
     [
@@ -189,7 +302,7 @@ try {
   )
   await writeFile(
     join(consumer, 'consumer.ts'),
-    "import { runReport, type Report } from '@getwickedgrowth/seo'; import { createMcpServer } from '@getwickedgrowth/seo/mcp'; const result: Promise<Report> = runReport('page.audit', {url:'https://example.com/'}); void result; void createMcpServer;\n",
+    "import { analyzeAiFeatures, runReport, type Report, type ExportFormat, renderReport, briefReport, discoverReports } from '@getwickedgrowth/seo'; import { createMcpServer } from '@getwickedgrowth/seo/mcp'; const result: Promise<Report> = runReport('page.audit', {url:'https://example.com/'}); const format: ExportFormat = 'evidence-csv'; result.then(r => [renderReport(r,format),briefReport(r),discoverReports({query:'audit'})]); void createMcpServer; const pages = analyzeAiFeatures({ai:[],exportPages:true}).pageEvidence; void pages;\n",
   )
   await run(
     process.execPath,
@@ -220,6 +333,45 @@ try {
   try {
     await client.connect(transport)
     assert.equal((await client.listTools()).tools.length, 3)
+    const uri = 'gwg-seo://help/implementation'
+    assert.ok(
+      (await client.listResources()).resources.some((r) => r.uri === uri),
+    )
+    assert.ok(
+      (await client.readResource({ uri })).contents[0].text.endsWith(
+        'https://www.getwickedgrowth.com/work-with-me/',
+      ),
+    )
+    const status = JSON.parse(
+      (
+        await run(
+          process.execPath,
+          [cli, 'project', 'status', 'unknown'],
+          consumer,
+        )
+      ).stdout,
+    )
+    assert.equal(status.data.mode, 'local')
+    assert.equal(status.data.setup.project, 'missing')
+    assert.match(skillText, /gwg-seo:\/\/help\/implementation/)
+    const reply = await client.callTool({
+      name: 'seo_reports',
+      arguments: { view: 'brief', query: 'GA4 analytics.conversions' },
+    })
+    assert.deepEqual(JSON.parse(reply.content[0].text), discovery)
+    const compact = await client.callTool({
+      name: 'seo_run',
+      arguments: {
+        id: 'ai.prompt-run',
+        view: 'brief',
+        params: JSON.parse(exercise),
+      },
+    })
+    assert.ok(!compact.isError)
+    const result = JSON.parse(compact.content[0].text)
+    assert.equal(result.view, 'brief')
+    assert.equal(result.id, full.id)
+    assert.equal(result.coverage.status, full.coverage.status)
   } finally {
     await client.close()
   }

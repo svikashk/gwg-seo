@@ -1,99 +1,207 @@
-import { createRequire } from 'node:module'
-import { CrawlSession, crawlCore } from '../crawl.js'
+import {
+  CrawlSession,
+  crawlCore,
+  incompleteResponse,
+  robotsBody,
+  robotsUnavailable,
+} from '../crawl.js'
 import type { Page } from '../html.js'
-import { type Finding, failure, GwgError, report, webUrl } from '../model.js'
+import {
+  coverageGaps,
+  type Finding,
+  failure,
+  GwgError,
+  report,
+  webUrl,
+} from '../model.js'
 import { Network } from '../network.js'
-import { credential, providerJson } from '../providers/http.js'
+import { pagespeedKey } from '../providers/google-key.js'
+import { providerJson } from '../providers/http.js'
+import {
+  analyzeCrawlerResponses,
+  CRAWLERS,
+  crawlerPolicy,
+  type ResponseSample,
+  responseUrl,
+} from './crawler-responses.js'
+import { template } from './path-template.js'
 import type { RunContext } from './shared.js'
 import { compactPage } from './technical-crawl.js'
-
-const robotsParser: typeof import('robots-parser').default = createRequire(
-  import.meta.url,
-)('robots-parser')
 
 export async function auditUrls(input: { urls: string[] }, ctx: RunContext) {
   const urls = [...new Set(input.urls.map((u) => webUrl(u)))]
   const session = new CrawlSession({
     ...ctx.network,
-    maxRequests: Math.min(5000, urls.length * 3 + 20),
+    maxRequests:
+      ctx.network?.maxRequests ??
+      6 * (urls.length + new Set(urls.map((u) => new URL(u).origin)).size),
   })
-  const pages: ReturnType<typeof compactPage>[] = [],
+  const pages: (ReturnType<typeof compactPage> & {
+      noindex: boolean
+      titleLength: number
+      descriptionLength: number
+      canonicalCount: number
+    })[] = [],
     failures: { url: string; code: string; message: string }[] = [],
     findings: Finding[] = []
+  const gaps = new Set<string>()
   for (const url of urls) {
     try {
       const page = await session.page(url, new URL(url).origin)
-      pages.push(compactPage(page))
-      findings.push(...page.findings)
+      if (incompleteResponse(page.status))
+        gaps.add(
+          'Some HTTP responses may not contain the requested content. Inspect page status codes.',
+        )
+      for (const gap of page.truncated) gaps.add(gap)
+      const compact = compactPage(page)
+      pages.push({
+        ...compact,
+        indexable: page.status === 200 && compact.indexable,
+        noindex: !compact.indexable,
+        titleLength: [...page.title].length,
+        descriptionLength: [...page.description].length,
+        canonicalCount: page.canonicals.length,
+      })
+      findings.push(
+        ...page.findings.filter(
+          (f) => page.status === 200 || f.code === 'http-error',
+        ),
+      )
     } catch (error) {
       failures.push({ url, ...failure(error) })
     }
   }
-  const reasons = ['Fetched HTML only; JavaScript was not executed.']
+  const reasons = [...session.policyNotes, ...gaps]
   if (failures.length)
     reasons.push('Some URLs could not be inspected; see failures.')
   const result = report(
     'site.url-batch',
-    { pages, failures },
+    {
+      pages,
+      failures,
+      attempted: urls.length,
+      duplicateInputs: input.urls.length - urls.length,
+    },
     reasons,
     findings,
+    ['Fetched HTML only; JavaScript was not executed.'],
   )
   if (!pages.length) result.coverage.status = 'unavailable'
   return result
 }
 
-export const CRAWLERS = [
-  ['Googlebot', 'search'],
-  ['Bingbot', 'search'],
-  ['Applebot', 'search'],
-  ['GPTBot', 'ai-training'],
-  ['OAI-SearchBot', 'ai-search'],
-  ['ChatGPT-User', 'ai-user'],
-  ['ClaudeBot', 'ai-training'],
-  ['Claude-SearchBot', 'ai-search'],
-  ['Claude-User', 'ai-user'],
-  ['PerplexityBot', 'ai-search'],
-  ['Perplexity-User', 'ai-user'],
-  ['Google-Extended', 'ai-training'],
-  ['Applebot-Extended', 'ai-training'],
-  ['CCBot', 'ai-training'],
-  ['Bytespider', 'ai-training'],
-  ['meta-externalagent', 'ai-training'],
-  ['Amazonbot', 'ai-search'],
-] as const
+export { CRAWLERS } from './crawler-responses.js'
 
 export async function crawlerRules(
-  input: { url: string; paths?: string[] },
+  input: {
+    url: string
+    paths?: string[]
+    robotsText?: string
+    responseSample?: ResponseSample
+  },
   ctx: RunContext,
 ) {
   const origin = new URL(webUrl(input.url)).origin
+  const sample = input.responseSample
   const endpoint = `${origin}/robots.txt`
-  const network = new Network({ ...ctx.network, maxRequests: 10 })
-  const response = await network.get(
-    endpoint,
-    512_000,
-    async (t) => new URL(t).origin === origin,
-  )
+  const supplied = input.robotsText !== undefined
+  const now = ctx.now ?? new Date()
+  const paths = (input.paths?.length ? input.paths : ['/']).map((p) => {
+    if (!sample) return webUrl(p, origin)
+    try {
+      const full = /^\/(?!\/)/.test(p) ? origin + p : p
+      return responseUrl(full).href
+    } catch {
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Use absolute HTTP(S) URLs or paths starting with /. Exclude fragments, credentials, spaces and dot segments.',
+      )
+    }
+  })
+  if (paths.some((p) => new URL(p).origin !== origin))
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Each path must share the robots.txt origin. Run site.bot-access separately for another scheme, host or port.',
+    )
+  function compare(policy?: ReturnType<typeof crawlerPolicy>) {
+    if (!sample) return
+    try {
+      return analyzeCrawlerResponses(
+        CRAWLERS.flatMap(([agent]) =>
+          paths.map((url) => ({
+            agent,
+            url,
+            allowed: policy?.isAllowed(url, agent) ?? null,
+          })),
+        ),
+        sample,
+        now,
+      )
+    } catch (error) {
+      throw new GwgError(
+        'INVALID_INPUT',
+        error instanceof Error ? error.message : 'Check the HTTP sample.',
+      )
+    }
+  }
+  // Validate every observation before acquiring even the public policy.
+  const unknown = compare()
   const reasons: string[] = []
   let body = ''
-  if (response.status === 200) body = response.body
-  else if (response.status === 404 || response.status === 410)
+  let robotsStatus: number | null = null
+  let usable = false
+  try {
+    if (input.robotsText !== undefined) {
+      if (
+        !input.robotsText.trim() ||
+        Buffer.byteLength(input.robotsText) > 512000
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Paste a complete nonblank robots.txt of up to 500 KiB.',
+        )
+      body = robotsBody({ body: input.robotsText, headers: {} })
+      usable = true
+    } else {
+      const network = new Network({ ...ctx.network, maxRequests: 10 })
+      const response = await network.get(
+        endpoint,
+        512000,
+        async (t) => new URL(t).origin === origin,
+      )
+      robotsStatus = response.status
+      if (response.status === 200) {
+        body = robotsBody(response)
+        usable = true
+      } else if (robotsUnavailable(response.status)) {
+        reasons.push(
+          'No robots.txt rules were available (HTTP ' +
+            response.status +
+            '). ' +
+            (sample
+              ? 'Permission for supplied responses is unknown.'
+              : 'The evaluator assumes no restrictions.'),
+        )
+      } else
+        throw new GwgError(
+          'ROBOTS_UNAVAILABLE',
+          'robots.txt returned HTTP ' +
+            response.status +
+            '; crawlers typically pause or assume full disallow.',
+        )
+    }
+  } catch (error) {
+    if (!sample) throw error
     reasons.push(
-      'No robots.txt (HTTP 404/410): every crawler is allowed by default.',
+      'No usable robots.txt policy. Permission is unknown. Check the origin and supply a complete copy to compare the recorded responses.',
     )
-  else
-    throw new GwgError(
-      'ROBOTS_UNAVAILABLE',
-      `robots.txt returned HTTP ${response.status}; crawlers typically pause or assume full disallow.`,
-    )
-  const policy = robotsParser(endpoint, body)
+  }
+  const policy = usable || !sample ? crawlerPolicy(endpoint, body) : undefined
+  const http = policy ? compare(policy) : unknown
   const groups = new Set(
     [...body.matchAll(/^\s*user-agent\s*:\s*(\S+)/gim)].map((m) =>
       (m[1] ?? '').toLowerCase(),
     ),
-  )
-  const paths = (input.paths?.length ? input.paths : ['/']).map((p) =>
-    webUrl(p, origin),
   )
   const crawlers = CRAWLERS.map(([agent, purpose]) => ({
     agent,
@@ -101,14 +209,14 @@ export async function crawlerRules(
     specificGroup: groups.has(agent.toLowerCase()),
     paths: paths.map((u) => ({
       url: u,
-      allowed: policy.isAllowed(u, agent) !== false,
-      line: policy.getMatchingLineNumber(u, agent),
+      allowed: policy?.isAllowed(u, agent) ?? null,
+      line: policy?.getMatchingLineNumber(u, agent) ?? 0,
     })),
   }))
   const findings: Finding[] = []
   for (const c of crawlers)
     for (const p of c.paths)
-      if (!p.allowed && c.purpose !== 'ai-training')
+      if (p.allowed === false && c.purpose !== 'ai-training')
         findings.push({
           code:
             c.purpose === 'search'
@@ -118,21 +226,61 @@ export async function crawlerRules(
           url: p.url,
           observation: `${c.agent} (${c.purpose}) is disallowed${p.line > 0 ? ` by robots.txt line ${p.line}` : ''}.`,
           verify:
-            'Confirm this is an intentional policy; blocking search or answer-engine fetchers removes the page from those results.',
+            'Confirm the intended policy for this path. Check actual fetches, indexing and citations separately.',
         })
-  reasons.push(
-    'robots.txt is advisory. User-agent tokens are evaluated as published; real crawler behaviour and CDN/WAF blocks are not observed here.',
-  )
+  const sitemaps = policy?.getSitemaps() ?? []
+  if (sitemaps.length > 50)
+    reasons.push('Only the first 50 declared sitemaps are shown.')
+  const notes = [
+    'robots.txt is advisory. The selected rules describe policy for each token. They cannot establish identity, indexing or citation.',
+  ]
+  if (supplied)
+    notes.push(
+      'Evaluated the supplied policy copy locally. No live policy or page request was made.',
+    )
+  if (http) {
+    notes.push(
+      'Compare recorded GET responses against the selected policy. It may differ from the policy at request time. Each token and exact URL defines a pair.',
+      'Denials include HTTP 401, 403 and 451. Rate limits, redirects and server errors are separate. Mixed pairs have both a 2xx and a denial.',
+      http.source === 'fixture'
+        ? 'Fictional responses for an exercise only. No real crawler activity is established.'
+        : http.source === 'log'
+          ? 'Supplied log rows contain unverified crawler claims. Use site.ai-bot-fetches with verify enabled for verified coverage.'
+          : 'Probe responses describe the test client only. Real crawler access remains unknown.',
+    )
+    const first = http.rows.find((r) => r.allowedButDenied)
+    if (first)
+      findings.push({
+        code: 'crawler-response-denied',
+        severity: 'review',
+        url: `${origin}/`,
+        observation: `${http.source} sample: ${http.summary.allowedButDenied} denial(s) on ${http.summary.allowedButDeniedPairs} allowed crawler and URL pair(s). Source row ${first.index + 1} reported HTTP ${first.status} for ${first.agent}.`,
+        verify:
+          'Check the original row, identity, policy date and intended access. Compare server and CDN responses for this exact URL before editing robots.txt.',
+      })
+    if (http.summary.mixedPairs)
+      notes.push(
+        'Some pairs have both successful and denied responses. Review their timestamps before inferring a persistent problem.',
+      )
+  } else
+    notes.push(
+      'No HTTP observations for the requested paths. Actual crawler access remains unknown.',
+    )
   return report(
     'site.bot-access',
     {
       robots: endpoint,
+      robotsStatus,
+      policySource: supplied ? 'supplied' : 'web',
+      policyAvailable: usable,
+      ...(http ? { http } : {}),
       declaredGroups: [...groups].sort(),
-      sitemaps: policy.getSitemaps().slice(0, 50),
+      sitemaps: sitemaps.slice(0, 50),
       crawlers,
     },
     reasons,
     findings,
+    notes,
   )
 }
 
@@ -152,16 +300,14 @@ function similarity(a: Set<string>, b: Set<string>) {
   for (const x of a) if (b.has(x)) shared++
   return shared / (a.size + b.size - shared)
 }
-export function template(url: string) {
-  const parts = new URL(url).pathname.split('/').filter(Boolean)
-  if (!parts.length) return '/'
-  return `/${[...parts.slice(0, -1), '*'].join('/')}`
-}
+
+export { template }
 
 export async function pseoAudit(
   input: {
     url: string
     maxPages?: number
+    maxDepth?: number
     seedSitemaps?: boolean
     minGroup?: number
     thinWords?: number
@@ -171,12 +317,13 @@ export async function pseoAudit(
   const crawl = await crawlCore({
     url: input.url,
     maxPages: input.maxPages ?? 60,
+    maxDepth: input.maxDepth,
     seedSitemaps: input.seedSitemaps ?? true,
     keepText: true,
     ...ctx.network,
   })
   const data = crawl.result.data as { start: string; pages: Page[] }
-  const reasons = [...crawl.result.coverage.reasons]
+  const reasons = coverageGaps(crawl.result.coverage)
   const minGroup = input.minGroup ?? 3,
     thin = input.thinWords ?? 200
   const groups = new Map<string, Page[]>()
@@ -271,14 +418,16 @@ export async function pseoAudit(
     reasons.push(
       `No URL pattern had ${minGroup} or more crawled pages. Increase maxPages or seed from sitemaps.`,
     )
-  reasons.push(
+  const notes = [
+    ...(crawl.result.coverage.notes ?? []),
     'Templates are inferred from URL paths. Similarity uses fetched HTML text, including shared navigation and footer text.',
-  )
+  ]
   const result = report(
     'site.template-audit',
     { start: data.start, pagesCrawled: data.pages.length, templates },
     reasons,
     findings,
+    notes,
   )
   if (!data.pages.length) result.coverage.status = 'unavailable'
   return result
@@ -304,20 +453,20 @@ export async function performance(
   input: { urls: string[]; strategies?: ('mobile' | 'desktop')[] },
   ctx: RunContext,
 ) {
-  let key = ''
-  try {
-    key = credential(ctx.env, 'PAGESPEED_API_KEY', '')
-  } catch {}
+  const key = pagespeedKey(ctx.env)
   const reasons: string[] = key
     ? []
     : [
-        'No PAGESPEED_API_KEY set; keyless PageSpeed Insights quota is small and may refuse requests.',
+        'No PAGESPEED_API_KEY or GOOGLE_API_KEY set; keyless PageSpeed Insights quota is small and may refuse requests.',
       ]
   const findings: Finding[] = []
   const results: unknown[] = []
-  for (const raw of input.urls) {
-    const url = webUrl(raw)
-    for (const strategy of input.strategies ?? ['mobile', 'desktop']) {
+  const usable = (n: unknown): n is number =>
+    typeof n === 'number' && Number.isFinite(n) && n >= 0
+  const strategies = new Set(input.strategies ?? ['mobile', 'desktop'])
+  let observed = 0
+  for (const url of new Set(input.urls.map((raw) => webUrl(raw)))) {
+    for (const strategy of strategies) {
       const q = new URLSearchParams({ url, strategy, category: 'performance' })
       if (key) q.set('key', key)
       try {
@@ -329,23 +478,38 @@ export async function performance(
           timeoutMs: 120000,
         })
         const lh = (data.lighthouseResult ?? {}) as {
+          runtimeError?: unknown
           categories?: { performance?: { score?: number } }
           audits?: Record<string, { numericValue?: number }>
         }
         const lab: Record<string, number | null> = {}
         for (const [audit, name] of LAB) {
           const v = lh.audits?.[audit]?.numericValue
-          lab[name] = typeof v === 'number' ? Math.round(v * 1000) / 1000 : null
+          lab[name] =
+            !lh.runtimeError && usable(v) ? Math.round(v * 1000) / 1000 : null
         }
-        const le = (data.loadingExperience ?? {}) as {
+        type Experience = {
           metrics?: Record<string, { percentile?: number; category?: string }>
           origin_fallback?: boolean
+          originFallback?: boolean
         }
+        const page = (data.loadingExperience ?? {}) as Experience
+        const origin = (data.originLoadingExperience ?? {}) as Experience
+        const hasSample = (v: Experience) =>
+          FIELD.some(([k]) => usable(v.metrics?.[k]?.percentile))
+        const useOrigin = !hasSample(page) && hasSample(origin)
+        const le = useOrigin ? origin : page
+        const fallback =
+          useOrigin || le.origin_fallback === true || le.originFallback === true
+        if (fallback)
+          reasons.push(
+            `Only origin-level field data is available for ${url} (${strategy}).`,
+          )
         const field: Record<string, { p75: number; category: string } | null> =
           {}
         for (const [metric, name, good, poor] of FIELD) {
           const m = le.metrics?.[metric]
-          if (typeof m?.percentile !== 'number') {
+          if (!usable(m?.percentile)) {
             field[name] = null
             continue
           }
@@ -355,29 +519,38 @@ export async function performance(
             findings.push({
               code: 'cwv-field',
               severity: p75 > poor ? 'error' : 'review',
-              url,
-              observation: `${strategy} field ${name} p75 is ${p75} (${p75 > poor ? 'poor' : 'needs improvement'}; good is <= ${good}).${le.origin_fallback ? ' Origin-level data.' : ''}`,
+              url: fallback ? new URL(url).origin : url,
+              observation: `${strategy} field ${name} p75 is ${p75} (${p75 > poor ? 'poor' : 'needs improvement'}; good is <= ${good}).${fallback ? ' Origin-level data.' : ''}`,
               verify:
                 'Reproduce with the PageSpeed Insights diagnostics for this URL and fix the largest contributors first.',
             })
         }
         const hasField = Object.values(field).some(Boolean)
+        const rawScore = lh.categories?.performance?.score
+        const score =
+          !lh.runtimeError && usable(rawScore) && rawScore <= 1
+            ? Math.round(rawScore * 100)
+            : null
+        const hasLab =
+          score !== null || Object.values(lab).some((v) => v !== null)
+        if (hasField || hasLab) observed++
+        if (!hasLab)
+          reasons.push(`No usable Lighthouse results for ${url} (${strategy}).`)
+        if (hasField && (!field.lcpMs || !field.inpMs || !field.cls))
+          reasons.push(
+            `At least one core field metric is missing for ${url} (${strategy}).`,
+          )
         if (!hasField)
           reasons.push(
-            `No Chrome UX Report field data for ${url} (${strategy}); only lab metrics are shown.`,
+            `No Chrome UX Report field data for ${url} (${strategy}).`,
           )
-        const score = lh.categories?.performance?.score
         results.push({
           url,
           strategy,
-          score: typeof score === 'number' ? Math.round(score * 100) : null,
+          score,
           lab,
           field,
-          fieldScope: hasField
-            ? le.origin_fallback
-              ? 'origin'
-              : 'url'
-            : 'none',
+          fieldScope: hasField ? (fallback ? 'origin' : 'url') : 'none',
         })
       } catch (error) {
         results.push({ url, strategy, error: failure(error) })
@@ -385,11 +558,15 @@ export async function performance(
       }
     }
   }
-  reasons.push(
-    'Lab results come from one simulated load and vary run to run; field data is the 28-day Chrome UX Report p75.',
+  const result = report(
+    'site.pagespeed',
+    { results, observed },
+    reasons,
+    findings,
+    [
+      'Lab results describe one simulated load. Field data describes the 28-day Chrome UX Report p75. An origin fallback cannot establish the performance of a single URL.',
+    ],
   )
-  const result = report('site.pagespeed', { results }, reasons, findings)
-  if (results.every((r) => (r as { error?: unknown }).error))
-    result.coverage.status = 'unavailable'
+  if (!observed) result.coverage.status = 'unavailable'
   return result
 }

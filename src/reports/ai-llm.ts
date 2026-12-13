@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import {
   type Finding,
@@ -7,448 +6,393 @@ import {
   type Report,
   report,
 } from '../model.js'
+import { analyzeCapture, captureField } from './ai-capture.js'
 import {
-  askLlm,
-  configuredProviders,
-  LLM_PROVIDERS,
-  type LlmProvider,
-} from '../providers/llm.js'
-import { hostOf } from './ai-html.js'
-import { define, type RunContext, round } from './shared.js'
+  commercialRun,
+  coverageOf,
+  evidenceNotes,
+  outreach,
+  promptValues,
+} from './ai-commercial.js'
+import {
+  type Answer,
+  checkFact,
+  citationEvidence,
+  compareSampling,
+  countableAnswer,
+  type Entity,
+  type Mention,
+  samplingStats,
+  sentencesMentioning,
+  shareOfVoiceSpread,
+} from './ai-evidence.js'
+import {
+  loadSnapshot,
+  obtain,
+  planResearch,
+  type Research,
+  researchFields,
+  reviewMentions,
+  runResearch,
+  SAMPLE_NOTE,
+  snapshotField,
+  statsOf,
+  unresolvedOverlap,
+  validateSampleSlots,
+} from './ai-research.js'
+import { answerReview, reviewField } from './ai-review.js'
+import { disclosedTrace } from './query-trace.js'
+import { define, round } from './shared.js'
 
-const MAX_PROMPTS = 25
-const MAX_CALLS = 75
-
-const competitor = z.union([
-  z.string().min(1).max(120),
-  z.strictObject({
-    name: z.string().min(1).max(120),
-    domain: z.string().max(253).optional(),
-  }),
-])
-const researchFields = {
-  brand: z
-    .string()
-    .min(1)
-    .max(120)
-    .optional()
-    .describe('Brand or person name to look for'),
-  domain: z
-    .string()
-    .max(253)
-    .optional()
-    .describe('Brand domain, e.g. example.com'),
-  category: z
-    .string()
-    .max(200)
-    .optional()
-    .describe('Used to generate prompts when none are supplied'),
-  competitors: z.array(competitor).max(10).optional(),
-  prompts: z.array(z.string().min(3).max(1000)).max(MAX_PROMPTS).optional(),
-  providers: z
-    .array(z.enum(['openai', 'anthropic', 'perplexity']))
-    .min(1)
-    .max(3)
-    .optional(),
-  models: z
-    .strictObject({
-      openai: z.string().max(100).optional(),
-      anthropic: z.string().max(100).optional(),
-      perplexity: z.string().max(100).optional(),
-    })
-    .optional(),
-  allowPaid: z
-    .boolean()
-    .optional()
-    .describe(
-      'Must be true: each prompt is a paid call to each provider using your API keys',
-    ),
-}
-const snapshotField = {
-  snapshot: z
-    .string()
-    .regex(/^snapshot-[a-z0-9-]+$/i)
-    .optional()
-    .describe(
-      'Reuse a saved ai.prompt-run or ai.prompt-changes snapshot instead of paying for new calls',
-    ),
-}
-
-type Entity = { name: string; domain: string }
-type Mention = { mentioned: boolean; position: number | null; cited: boolean }
-export type Answer = {
-  prompt: string
-  provider: LlmProvider
-  model: string
-  brand: Mention
-  competitors: Record<string, Mention>
-  citedDomains: string[]
-  citations: string[]
-  excerpt: string
-}
-export type Research = {
-  brand: Entity
-  competitors: Entity[]
-  providers: LlmProvider[]
-  prompts: { text: string; generated: boolean }[]
-  promptSetKey: string
-  answers: Answer[]
-  failures: { prompt: string; provider: LlmProvider; code: string }[]
-}
-
-function entity(value: string | { name: string; domain?: string }): Entity {
-  return typeof value === 'string'
-    ? { name: value.trim(), domain: '' }
-    : {
-        name: value.name.trim(),
-        domain: value.domain ? hostOf(value.domain) : '',
-      }
-}
-function escapeRegex(value: string) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-/** First character offset where the entity name or domain appears, or -1. */
-export function mentionIndex(textValue: string, e: Entity) {
-  const hits: number[] = []
-  for (const needle of [e.name, e.domain].filter(Boolean)) {
-    const m = new RegExp(
-      `(^|[^\\p{L}\\p{N}])${escapeRegex(needle)}(?=$|[^\\p{L}\\p{N}])`,
-      'iu',
-    ).exec(textValue)
-    if (m) hits.push(m.index + (m[1]?.length ?? 0))
-  }
-  return hits.length ? Math.min(...hits) : -1
-}
-function citedBy(domains: string[], e: Entity) {
-  return (
-    !!e.domain &&
-    domains.some((d) => d === e.domain || d.endsWith(`.${e.domain}`))
-  )
-}
-
-export function generatePrompts(category: string, competitors: Entity[]) {
-  const prompts = [
-    `What are the best ${category} options right now?`,
-    `Which ${category} would you recommend for a small team, and why?`,
-    `What should I look for when choosing a ${category}?`,
-    `List the leading ${category} providers and what each is known for.`,
-  ]
-  for (const c of competitors.slice(0, 5))
-    prompts.push(`What are the best alternatives to ${c.name}?`)
-  return prompts
-}
-
-export function analyzeAnswer(
-  prompt: string,
-  answer: {
-    provider: LlmProvider
-    model: string
-    text: string
-    citations: string[]
-  },
-  brand: Entity,
-  competitors: Entity[],
-): Answer {
-  const domains = [...new Set(answer.citations.map((u) => hostOf(u)))].sort()
-  const all = [brand, ...competitors].map((e) => ({
-    e,
-    i: mentionIndex(answer.text, e),
-  }))
-  const order = all.filter((x) => x.i >= 0).sort((a, b) => a.i - b.i)
-  const position = (e: Entity) => {
-    const idx = order.findIndex((x) => x.e === e)
-    return idx >= 0 ? idx + 1 : null
-  }
-  const mention = (e: Entity): Mention => {
-    const p = position(e)
-    return { mentioned: p !== null, position: p, cited: citedBy(domains, e) }
-  }
-  return {
-    prompt,
-    provider: answer.provider,
-    model: answer.model,
-    brand: mention(brand),
-    competitors: Object.fromEntries(
-      competitors.map((c) => [c.name, mention(c)]),
-    ),
-    citedDomains: domains.slice(0, 30),
-    citations: answer.citations.slice(0, 30),
-    excerpt: answer.text.slice(0, 600),
-  }
-}
-
-type ResearchInput = {
-  brand?: string
-  domain?: string
-  category?: string
-  competitors?: (string | { name: string; domain?: string })[]
-  prompts?: string[]
-  providers?: LlmProvider[]
-  models?: Partial<Record<LlmProvider, string>>
-  allowPaid?: boolean
-  snapshot?: string
-}
-
-async function runResearch(input: ResearchInput, ctx: RunContext) {
-  if (!input.brand)
-    throw new GwgError(
-      'INVALID_INPUT',
-      'brand is required unless snapshot is supplied.',
-    )
-  const brand = {
-    name: input.brand.trim(),
-    domain: input.domain ? hostOf(input.domain) : '',
-  }
-  const competitors = (input.competitors ?? []).map(entity)
-  let prompts: { text: string; generated: boolean }[]
-  if (input.prompts?.length)
-    prompts = input.prompts.map((t) => ({ text: t.trim(), generated: false }))
-  else if (input.category)
-    prompts = generatePrompts(input.category, competitors).map((t) => ({
-      text: t,
-      generated: true,
-    }))
-  else
-    throw new GwgError(
-      'INVALID_INPUT',
-      'Supply prompts, or a category to generate them.',
-    )
-  prompts = prompts.slice(0, MAX_PROMPTS)
-  const providers = input.providers?.length
-    ? [...new Set(input.providers)]
-    : configuredProviders(ctx.env)
-  if (!providers.length)
-    throw new GwgError(
-      'CREDENTIAL_MISSING',
-      'Set at least one of ANTHROPIC_API_KEY, OPENAI_API_KEY, or PERPLEXITY_API_KEY.',
-    )
-  if (input.allowPaid !== true)
-    throw new GwgError(
-      'PAID_CONFIRMATION',
-      `This runs ${prompts.length * providers.length} paid model calls (${prompts.length} prompts x ${providers.length} providers) on your API keys. Re-run with allowPaid: true to confirm.`,
-    )
-  if (prompts.length * providers.length > MAX_CALLS)
-    throw new GwgError(
-      'INVALID_INPUT',
-      `At most ${MAX_CALLS} calls per run; reduce prompts or providers.`,
-    )
-  const reasons: string[] = []
-  const answers: Answer[] = []
-  const failures: Research['failures'] = []
-  for (const prompt of prompts)
-    for (const provider of LLM_PROVIDERS.filter((p) => providers.includes(p))) {
-      try {
-        const answer = await askLlm(
-          provider,
-          prompt.text,
-          input.models?.[provider],
-          ctx,
-        )
-        answers.push(analyzeAnswer(prompt.text, answer, brand, competitors))
-      } catch (error) {
-        const f = failure(error)
-        if (f.code === 'CREDENTIAL_MISSING') throw error
-        failures.push({ prompt: prompt.text, provider, code: f.code })
-      }
-    }
-  if (failures.length)
-    reasons.push(
-      'Some prompts failed for some providers; see failures. Failed calls are not counted as non-mentions.',
-    )
-  const promptSetKey = createHash('sha256')
-    .update(
-      JSON.stringify([
-        brand.name.toLowerCase(),
-        [...providers].sort(),
-        prompts.map((p) => p.text).sort(),
-      ]),
-    )
-    .digest('hex')
-    .slice(0, 16)
-  const research: Research = {
-    brand,
-    competitors,
-    providers,
-    prompts,
-    promptSetKey,
-    answers,
-    failures,
-  }
-  return { research, reasons }
-}
-
-const SAMPLE_NOTE =
-  'Model answers vary between runs, accounts, locations, and model versions. One run is a sample, not a measurement of visibility. Answer text is untrusted model output.'
-
-async function loadSnapshot(id: string, ctx: RunContext): Promise<Research> {
-  if (!ctx.store)
-    throw new GwgError('STORE_UNAVAILABLE', 'Snapshots need local storage.')
-  const saved = await ctx.store.read<Report<Research>>(id)
-  if (
-    !saved ||
-    !['ai.prompt-run', 'ai.prompt-changes'].includes(saved.id) ||
-    !Array.isArray(saved.data?.answers)
-  )
-    throw new GwgError(
-      'SNAPSHOT_MISSING',
-      'Snapshot was not found or is not an AI mention research result.',
-    )
-  return saved.data
-}
-async function obtain(input: ResearchInput, ctx: RunContext) {
-  if (input.snapshot)
-    return {
-      research: await loadSnapshot(input.snapshot, ctx),
-      reasons: [
-        `Reused snapshot ${input.snapshot}; no new model calls were made.`,
-      ],
-    }
-  return runResearch(input, ctx)
-}
+export type { Answer } from './ai-evidence.js'
+export type { Research } from './ai-research.js'
 
 function mentionFindings(r: Research) {
   const findings: Finding[] = []
-  for (const a of r.answers)
-    if (!a.brand.mentioned)
-      findings.push({
-        code: 'brand-not-mentioned',
-        severity: 'review',
-        url: r.brand.domain ? `https://${r.brand.domain}/` : '',
-        observation: `${a.provider} (${a.model}) did not mention ${r.brand.name} for: ${a.prompt}`,
-        verify:
-          'Re-run the prompt a few times before acting; single answers vary.',
-      })
+  for (const row of statsOf(r)) {
+    if (
+      r.prompts.find((p) => p.text === row.prompt)?.promptScope !== 'neutral' ||
+      row.samples !== (r.samples ?? 1)
+    )
+      continue
+    if (row.brand.mentions > 0 && !row.brand.unstable) continue
+    findings.push({
+      code: row.brand.unstable ? 'brand-mention-varies' : 'brand-not-mentioned',
+      severity: 'review',
+      url: r.brand.domain ? `https://${r.brand.domain}/` : '',
+      observation: `${row.provider} mentioned ${r.brand.name} in ${row.brand.mentions} of ${row.samples} complete answers for: ${row.prompt}`,
+      verify:
+        'Review answer excerpts and cited pages. Repeat the prompt before changing content.',
+    })
+  }
   return findings
 }
-
 const mentionResearch = define({
   id: 'ai.prompt-run',
   category: 'ai',
   requires: ['llm'],
   description:
-    'Ask OpenAI, Anthropic, and/or Perplexity a set of prompts (supplied, or generated from a category and competitors) and record whether the brand, its domain, and each competitor are mentioned or cited. Paid calls on your keys; requires allowPaid: true. Max 25 prompts.',
-  schema: z.strictObject(researchFields),
+    'Analyze captured answer text offline, or sample up to 25 prompts with OpenAI, Anthropic, Gemini and Perplexity. Set mode to search for web tools. Separate generated links, retrieval, citations, URL verification and query fan-out. Use estimateOnly before paid calls.',
+  schema: z.strictObject({
+    ...researchFields,
+    capture: captureField,
+    estimateOnly: z
+      .boolean()
+      .optional()
+      .describe(
+        'Return call counts and cost scenarios without contacting providers.',
+      ),
+  }),
   run: async (input, ctx) => {
+    if (input.capture) {
+      const { research, reasons } = analyzeCapture(
+        { ...input, capture: input.capture },
+        ctx.now ?? new Date(),
+      )
+      const result = report(
+        'ai.prompt-run',
+        { ...research, evidenceCoverage: coverageOf(research) },
+        [SAMPLE_NOTE, ...reasons],
+      )
+      if (!research.answers.some(countableAnswer))
+        result.coverage.status = 'unavailable'
+      return result
+    }
+    if (input.estimateOnly) {
+      const plan = planResearch(input, ctx, true)
+      return report(
+        'ai.prompt-run',
+        {
+          estimateOnly: true,
+          estimatedCost: plan.estimate,
+          prompts: plan.prompts,
+          providers: plan.providers,
+        },
+        plan.reasons,
+      )
+    }
     const { research, reasons } = await runResearch(input, ctx)
     const result = report(
       'ai.prompt-run',
       research,
-      [SAMPLE_NOTE, ...reasons],
+      [SAMPLE_NOTE, ...evidenceNotes, ...reasons],
       mentionFindings(research),
     )
-    if (!research.answers.length) result.coverage.status = 'unavailable'
+    if (!research.answers.some(countableAnswer) && !research.googleAi?.length)
+      result.coverage.status = 'unavailable'
     return result
   },
 })
 
-type Pair = { key: string; prompt: string; provider: string; answer: Answer }
-function pairs(r: Research): Map<string, Pair> {
-  return new Map(
-    r.answers.map((a) => {
-      const key = `${a.provider}\u0000${a.prompt}`
-      return [key, { key, prompt: a.prompt, provider: a.provider, answer: a }]
-    }),
-  )
+type Ref = { prompt: string; provider: string }
+// Imported snapshots can retain a stale promptSetKey after edits.
+function trackingIdentity(r: Research) {
+  return JSON.stringify([
+    r.brand.name,
+    r.brand.domain,
+    r.competitors.map((c) => JSON.stringify([c.name, c.domain])).sort(),
+  ])
 }
-
 const promptObservations = define({
   id: 'ai.prompt-changes',
   category: 'ai',
   requires: ['llm', 'snapshots'],
   description:
-    'Run (or load) an ai.prompt-run prompt set, save it as a local snapshot, and compare it with the previous saved run of the same prompt set: gained and lost brand mentions, brand citations, and competitor mentions.',
-  schema: z.strictObject({ ...researchFields, ...snapshotField }),
+    'Compare mention and citation rates against the nearest earlier matching prompt run. Save a fresh run or inspect a snapshot offline. Optionally label a deployment date for a before/after comparison.',
+  schema: z.strictObject({
+    ...researchFields,
+    ...snapshotField,
+    changedAt: z.iso
+      .datetime({ offset: true })
+      .optional()
+      .describe('UTC or offset timestamp of a deployment to compare across.'),
+  }),
   run: async (input, ctx) => {
     if (!ctx.store)
       throw new GwgError(
         'STORE_UNAVAILABLE',
         'This report needs local snapshot storage.',
       )
-    const { research, reasons } = await obtain(input, ctx)
+    if (
+      !input.snapshot &&
+      input.changedAt &&
+      Date.parse(input.changedAt) > (ctx.now?.getTime() ?? Date.now())
+    )
+      throw new GwgError('INVALID_INPUT', 'Choose a deployment in the past.')
+    const { research, reasons, generatedAt } = await obtain(input, ctx)
+    const observedAt = research.capture?.observedAt ?? generatedAt
+    const cutoff = Date.parse(input.changedAt ?? observedAt)
+    if (cutoff > Date.parse(observedAt))
+      throw new GwgError(
+        'INVALID_INPUT',
+        'The deployment must precede the selected run.',
+      )
     let previousId = ''
     let previous: Research | undefined
+    let latest = -Infinity
     const ids = (await ctx.store.ids('snapshot-')).sort().reverse()
+    if (ids.length > 500)
+      reasons.push('History scan limited to the latest 500 saved snapshots.')
+    let skipped = 0
     for (const id of ids.slice(0, 500)) {
       if (id === input.snapshot) continue
-      const saved = await ctx.store
-        .read<Report<Research>>(id)
-        .catch(() => undefined)
+      const saved = await ctx.store.read<Report<Research>>(id).catch(() => {
+        skipped++
+        return undefined
+      })
       if (
-        saved?.id === 'ai.prompt-changes' &&
-        saved.data?.promptSetKey === research.promptSetKey
+        !saved ||
+        !['ai.prompt-changes', 'ai.prompt-run'].includes(saved.id) ||
+        !saved.data?.answers?.length ||
+        saved.data.promptSetKey !== research.promptSetKey
+      )
+        continue
+      let fanOut: Research['fanOut']
+      try {
+        fanOut = validateSampleSlots(saved.data)
+        if (trackingIdentity(saved.data) !== trackingIdentity(research)) {
+          skipped++
+          continue
+        }
+      } catch {
+        skipped++
+        continue
+      }
+      const at = Date.parse(saved.data.capture?.observedAt ?? saved.generatedAt)
+      if (
+        at < cutoff &&
+        at > latest &&
+        saved.data.answers.some(countableAnswer)
       ) {
         previousId = id
-        previous = saved.data
-        break
+        previous = { ...saved.data, fanOut }
+        latest = at
       }
     }
+    if (skipped)
+      reasons.push(
+        `${skipped} unreadable snapshots were skipped. Check saved schedules and tracked entity definitions.`,
+      )
     const changes = {
-      brandMentionGained: [] as { prompt: string; provider: string }[],
-      brandMentionLost: [] as { prompt: string; provider: string }[],
-      brandCitationGained: [] as { prompt: string; provider: string }[],
-      brandCitationLost: [] as { prompt: string; provider: string }[],
-      competitorMentionGained: [] as {
-        prompt: string
-        provider: string
-        competitor: string
-      }[],
-      competitorMentionLost: [] as {
-        prompt: string
-        provider: string
-        competitor: string
-      }[],
+      brandMentionGained: [] as Ref[],
+      brandMentionLost: [] as Ref[],
+      brandCitationGained: [] as Ref[],
+      brandCitationLost: [] as Ref[],
+      competitorMentionGained: [] as (Ref & { competitor: string })[],
+      competitorMentionLost: [] as (Ref & { competitor: string })[],
       newPairs: 0,
       missingPairs: 0,
     }
-    if (previous) {
-      const before = pairs(previous),
-        after = pairs(research)
-      for (const [key, now] of after) {
-        const then = before.get(key)
-        if (!then) {
-          changes.newPairs++
-          continue
-        }
-        const ref = { prompt: now.prompt, provider: now.provider }
-        if (now.answer.brand.mentioned && !then.answer.brand.mentioned)
-          changes.brandMentionGained.push(ref)
-        if (!now.answer.brand.mentioned && then.answer.brand.mentioned)
-          changes.brandMentionLost.push(ref)
-        if (now.answer.brand.cited && !then.answer.brand.cited)
-          changes.brandCitationGained.push(ref)
-        if (!now.answer.brand.cited && then.answer.brand.cited)
-          changes.brandCitationLost.push(ref)
-        for (const [name, m] of Object.entries(now.answer.competitors)) {
-          const was = then.answer.competitors[name]?.mentioned ?? false
-          if (m.mentioned && !was)
-            changes.competitorMentionGained.push({ ...ref, competitor: name })
-          if (!m.mentioned && was)
-            changes.competitorMentionLost.push({ ...ref, competitor: name })
+    // Older snapshots may have counted unobserved searches as misses.
+    if (previous) previous = reviewMentions(previous)
+    const sameRule =
+      previous?.mentionRule === research.mentionRule &&
+      !unresolvedOverlap(research) &&
+      (!previous || !unresolvedOverlap(previous))
+    if (previous && !sameRule)
+      reasons.push(
+        'The saved runs used different mention rules or have unresolved overlapping names. Mention, position and competitor changes are withheld. Citation metadata is compared separately. Start a new baseline using the current rule.',
+      )
+    const before = previous
+      ? samplingStats(previous.answers, previous.competitors, previous.brand)
+      : []
+    const after = samplingStats(
+      research.answers,
+      research.competitors,
+      research.brand,
+    )
+    const rates = compareSampling(before, after).map((row) => {
+      const group = (r: Research) =>
+        r.answers.filter(
+          (a) =>
+            countableAnswer(a) &&
+            a.prompt === row.prompt &&
+            a.provider === row.provider,
+        )
+      const old = previous ? group(previous) : [],
+        current = group(research)
+      const expected = research.samples ?? 1
+      const matched = (answers: Answer[]) =>
+        answers.length === expected &&
+        new Set(answers.map((a) => a.sample ?? 1)).size === expected
+      const samplesComparable =
+        matched(old) &&
+        matched(current) &&
+        new Set(
+          [...old, ...current].map((a) => JSON.stringify([a.mode, a.model])),
+        ).size === 1
+      const comparable = samplesComparable && sameRule
+      if (!comparable) {
+        for (const change of [
+          row.mentionRate,
+          ...(samplesComparable
+            ? []
+            : [
+                row.citationRate,
+                row.retrievedRate,
+                row.generatedLinkRate,
+                row.verifiedRate,
+              ]),
+          row.meanPosition,
+          ...Object.values(row.competitorMentionRate),
+        ])
+          change.delta = null
+        row.largeObservedMove = false
+      }
+      // Only compare fully disclosed, like-for-like samples. These are
+      // changes in returned query strings, not an inventory of tool calls.
+      const completeTrace = (a: Answer) =>
+        a.mode === 'search' &&
+        a.searchObserved &&
+        !disclosedTrace(a).limited &&
+        !!a.queryFanOut?.length
+      const disclosed = (answers: Answer[]) =>
+        new Set(
+          answers.flatMap((a) => disclosedTrace(a).queries.map(([q]) => q)),
+        )
+      let queryOverlap = null
+      if (
+        samplesComparable &&
+        old.every(completeTrace) &&
+        current.every(completeTrace)
+      ) {
+        const earlier = disclosed(old),
+          later = disclosed(current)
+        const shared = [...earlier].filter((q) => later.has(q)).length
+        queryOverlap = {
+          before: earlier.size,
+          after: later.size,
+          shared,
+          onlyBefore: earlier.size - shared,
+          onlyAfter: later.size - shared,
         }
       }
-      for (const key of before.keys())
-        if (!after.has(key)) changes.missingPairs++
+      const question = research.prompts.find((p) => p.text === row.prompt)
+      return {
+        ...row,
+        queryOverlap,
+        promptScope: question?.promptScope,
+        namedEntities: question?.namedEntities,
+        comparable,
+        samplesComparable,
+      }
+    })
+    if (rates.some((r) => !r.samplesComparable))
+      reasons.push(
+        'Deltas and gain/loss flags were withheld for incomplete or model-mismatched pairs. Inspect sample counts and the original runs.',
+      )
+    if (previous) {
+      changes.newPairs = after.length - rates.length
+      changes.missingPairs = before.length - rates.length
+      for (const row of rates) {
+        const ref = { prompt: row.prompt, provider: row.provider }
+        if (!row.samplesComparable) continue
+        const gained = (r: typeof row.mentionRate) =>
+          r.before === 0 && !!r.after
+        const lost = (r: typeof row.mentionRate) => !!r.before && r.after === 0
+        if (gained(row.citationRate)) changes.brandCitationGained.push(ref)
+        if (lost(row.citationRate)) changes.brandCitationLost.push(ref)
+        if (!row.comparable) continue
+        if (gained(row.mentionRate)) changes.brandMentionGained.push(ref)
+        if (lost(row.mentionRate)) changes.brandMentionLost.push(ref)
+        for (const [competitor, rate] of Object.entries(
+          row.competitorMentionRate,
+        )) {
+          if (gained(rate))
+            changes.competitorMentionGained.push({ ...ref, competitor })
+          if (lost(rate))
+            changes.competitorMentionLost.push({ ...ref, competitor })
+        }
+      }
     } else
       reasons.push(
-        'No earlier run of this prompt set was found; this run is the baseline.',
+        'No earlier matching baseline was found in the scanned history.',
       )
-    const findings: Finding[] = changes.brandMentionLost.map((c) => ({
-      code: 'brand-mention-lost',
-      severity: 'review' as const,
-      url: research.brand.domain ? `https://${research.brand.domain}/` : '',
-      observation: `${c.provider} mentioned ${research.brand.name} previously but not now for: ${c.prompt}`,
-      verify:
-        'Re-run the prompt several times; treat a single change as noise until it repeats.',
-    }))
+    reasons.push(
+      'Gains and losses cross zero in fully sampled prompt/provider pairs. Large observed moves flag at least a 0.5 change across two stable groups of 3+ answers. A deployment date is context only. These observations do not establish causation or statistical significance.',
+    )
+    const findings: Finding[] = changes.brandMentionLost
+      .filter((c) =>
+        rates.some((r) => r.prompt === c.prompt && r.promptScope === 'neutral'),
+      )
+      .map((c) => ({
+        code: 'brand-mention-lost',
+        severity: 'review',
+        url: research.brand.domain ? `https://${research.brand.domain}/` : '',
+        observation: `${c.provider} mentioned ${research.brand.name} previously but not now for: ${c.prompt}`,
+        verify:
+          'Repeat the same schedule and compare sources before drawing conclusions.',
+      }))
     const result = report(
       'ai.prompt-changes',
-      { ...research, previousSnapshot: previousId, changes },
-      [SAMPLE_NOTE, ...reasons],
+      {
+        ...research,
+        samplingStats: after,
+        evidenceCoverage: coverageOf(research),
+        previousCoverage: previous ? coverageOf(previous) : null,
+        previousFanOut: previous?.fanOut?.summary ?? null,
+        previousSnapshot: previousId,
+        previousMentionRule: previous?.mentionRule ?? null,
+        previousAt: previous ? new Date(latest).toISOString() : null,
+        changedAt: input.changedAt,
+        changes,
+        rates,
+        savedSnapshot: input.snapshot,
+      },
+      [SAMPLE_NOTE, ...evidenceNotes, ...reasons],
       findings,
     )
-    if (!research.answers.length) result.coverage.status = 'unavailable'
-    const saved = await ctx.store.save(result)
-    ;(result.data as Record<string, unknown>).savedSnapshot = saved
+    result.generatedAt = generatedAt
+    if (!research.answers.some(countableAnswer) && !research.googleAi?.length)
+      result.coverage.status = 'unavailable'
+    if (!input.snapshot)
+      try {
+        result.data.savedSnapshot = await ctx.store.save(result)
+      } catch (error) {
+        result.coverage.reasons.push(
+          `Snapshot save failed (${failure(error).code}). Export this result before closing.`,
+        )
+      }
     return result
   },
 })
@@ -464,18 +408,52 @@ function rates(
   )
   const ms = answers.map(pick).filter((m): m is Mention => !!m)
   const mentioned = ms.filter((m) => m.mentioned)
-  const positions = mentioned.map((m) => m.position ?? 0)
+  const splitKnown =
+    research.mentionRule !== 'legacy' &&
+    answers.length > 0 &&
+    mentioned.every((m) => !!m.matchedBy)
+  const positions = mentioned.flatMap((m) =>
+    m.position === null ? [] : [m.position],
+  )
+  const attributed = answers.filter(citationEvidence)
+  const citationAnswers = e.domain ? attributed.length : 0
+  const measurable = citationAnswers > 0 && citationAnswers === answers.length
+  const attributedMentions = attributed
+    .map(pick)
+    .filter((m): m is Mention => !!m?.cited)
+  const citationPositions = attributedMentions.flatMap((m) =>
+    m.citationPosition ? [m.citationPosition] : [],
+  )
   return {
     name: e.name,
     answers: answers.length,
     mentions: mentioned.length,
+    nameMentions: !splitKnown
+      ? null
+      : mentioned.filter(
+          (m) => m.matchedBy === 'name' || m.matchedBy === 'both',
+        ).length,
+    domainOnlyMentions: !splitKnown
+      ? null
+      : mentioned.filter((m) => m.matchedBy === 'domain').length,
     mentionRate: answers.length
       ? round(mentioned.length / answers.length, 3)
-      : 0,
-    citations: ms.filter((m) => m.cited).length,
-    citationRate: answers.length
+      : null,
+    citationAnswers,
+    observedCitations:
+      e.domain && citationAnswers ? attributedMentions.length : null,
+    averageCitationPosition:
+      e.domain && citationPositions.length
+        ? round(
+            citationPositions.reduce((x, y) => x + y, 0) /
+              citationPositions.length,
+            2,
+          )
+        : null,
+    citations: measurable ? attributedMentions.length : null,
+    citationRate: measurable
       ? round(ms.filter((m) => m.cited).length / answers.length, 3)
-      : 0,
+      : null,
     averagePosition: positions.length
       ? round(positions.reduce((a, b) => a + b, 0) / positions.length, 2)
       : null,
@@ -487,10 +465,56 @@ const scorecard = define({
   category: 'ai',
   requires: ['llm', 'snapshots'],
   description:
-    'Share-of-voice scorecard from an ai.prompt-run run (new or saved): mention rate, citation rate, and average mention position per provider for the brand and each competitor.',
-  schema: z.strictObject({ ...researchFields, ...snapshotField }),
+    'Share-of-voice scorecard from an ai.prompt-run run (new or saved): mention rate, citation rate, and mention and citation positions per provider. Use promptValues for business priorities or review for a seeded, offline answer check.',
+  schema: z.strictObject({
+    ...researchFields,
+    ...snapshotField,
+    promptValues,
+    review: reviewField,
+  }),
   run: async (input, ctx) => {
-    const { research, reasons } = await obtain(input, ctx)
+    const { review, ...request } = input
+    if (
+      review &&
+      (!input.snapshot ||
+        Object.keys(request).some(
+          (k) => !['snapshot', 'promptValues'].includes(k),
+        ))
+    )
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Review one saved snapshot offline. Supply snapshot, review and optional promptValues only.',
+      )
+    const {
+      raw,
+      research,
+      reasons,
+      savedSnapshot,
+      commercial,
+      promptBreakdown,
+      evidenceCoverage,
+    } = await commercialRun(request, ctx)
+    const checked =
+      review && input.snapshot
+        ? answerReview(raw, input.snapshot, review)
+        : undefined
+    if (checked) {
+      reasons.push(
+        'Review draws without replacement from eligible answers. Repeated wording can occur in different attempts. Inspect original records when excerpts are clipped or uncertain. Agreement compares supplied labels only. An attached citation does not establish source support, a verified fetch or a visit.',
+      )
+      if (checked.selected < checked.requested)
+        reasons.push(
+          'Fewer eligible answers than requested. All eligible slots are included.',
+        )
+      if (
+        checked.labelsReceived &&
+        (checked.mentions.compared < checked.selected ||
+          checked.citations.compared < checked.selected)
+      )
+        reasons.push(
+          'Some selected answers lack a decision or measurable evidence. Check compared, unmeasured, missing and abstained for each signal.',
+        )
+    }
     const entities = [research.brand, ...research.competitors]
     const pickFor = (e: Entity) => (a: Answer) =>
       e === research.brand ? a.brand : a.competitors[e.name]
@@ -504,11 +528,12 @@ const scorecard = define({
           ...r,
           shareOfVoice: totalMentions
             ? round(r.mentions / totalMentions, 3)
-            : 0,
+            : null,
         })),
       }
     })
-    const overall = table[0]?.entities ?? []
+    const discovery = promptBreakdown.groups[0]
+    const overall = discovery?.complete ? discovery.entities : []
     const brandRow = overall[0]
     const findings: Finding[] = []
     const leader = [...overall].sort((a, b) => b.mentions - a.mentions)[0]
@@ -522,23 +547,42 @@ const scorecard = define({
         code: 'share-of-voice-behind',
         severity: 'review',
         url: research.brand.domain ? `https://${research.brand.domain}/` : '',
-        observation: `${leader.name} was mentioned in ${leader.mentions} answers vs ${brandRow.mentions} for ${brandRow.name}.`,
+        observation: `${leader.name} was mentioned in ${leader.mentions} answers vs ${brandRow.mentions} for ${brandRow.name} across ${discovery?.eligible} answers to questions without a tracked name or domain.`,
         verify:
-          'Run ai.competitor-gaps to see which prompts and cited sources favour the competitor; repeat runs before drawing conclusions.',
+          'Run ai.competitor-gaps to see which prompts and cited sources favour the competitor. Repeat runs before drawing conclusions.',
       })
     const result = report(
       'ai.visibility-score',
       {
         brand: research.brand,
         promptSetKey: research.promptSetKey,
+        mentionRule: research.mentionRule,
+        ...(research.capture ? { capture: research.capture } : {}),
+        savedSnapshot,
+        failures: research.failures,
+        estimatedCost: input.snapshot ? undefined : research.estimatedCost,
+        ...(!savedSnapshot ? { answerEvidence: raw.answers } : {}),
         prompts: research.prompts.length,
         answers: research.answers.length,
+        commercial,
+        promptBreakdown,
+        fanOut: raw.fanOut,
+        evidenceCoverage,
+        ...(raw.pageVerification
+          ? { pageVerification: raw.pageVerification }
+          : {}),
         scorecard: table,
+        ...(checked ? { review: checked } : {}),
+        spread: shareOfVoiceSpread(
+          research.answers,
+          research.brand,
+          research.competitors,
+        ),
       },
       [
         SAMPLE_NOTE,
         ...reasons,
-        'Share of voice is mentions divided by all tracked-entity mentions in the same answers; untracked brands are ignored.',
+        'Share of voice counts each tracked entity once per complete answer. Position is order among tracked names. Missing domain or search evidence can prevent a citation rate.',
       ],
       findings,
     )
@@ -552,66 +596,105 @@ const geoGaps = define({
   category: 'ai',
   requires: ['llm', 'snapshots'],
   description:
-    'From an ai.prompt-run run (new or saved), list prompts where competitors are mentioned or cited but the brand is not, with the domains and URLs those answers cited as sources to review.',
-  schema: z.strictObject({ ...researchFields, ...snapshotField }),
+    'From an ai.prompt-run run (new or saved), list prompts where competitors are mentioned or cited but the brand is not, with cited sources to review. Supply promptValues for business priorities and separate mention and citation gaps.',
+  schema: z.strictObject({ ...researchFields, ...snapshotField, promptValues }),
   run: async (input, ctx) => {
-    const { research, reasons } = await obtain(input, ctx)
+    const {
+      raw,
+      research,
+      reasons,
+      savedSnapshot,
+      commercial,
+      promptBreakdown,
+      evidenceCoverage,
+    } = await commercialRun(input, ctx)
+    const pairs = new Map(
+      commercial.opportunities.map((row, index) => [
+        JSON.stringify([row.prompt, row.provider]),
+        { ...row, index },
+      ]),
+    )
     const gaps = research.answers
-      .filter((a) => !a.brand.mentioned && !a.brand.cited)
+      .filter(
+        (a) => !a.brand.mentioned && !(citationEvidence(a) && a.brand.cited),
+      )
       .map((a) => {
+        const pair = pairs.get(JSON.stringify([a.prompt, a.provider]))
         const winners = Object.entries(a.competitors)
-          .filter(([, m]) => m.mentioned || m.cited)
+          .filter(([, m]) => m.mentioned || (citationEvidence(a) && m.cited))
           .map(([name, m]) => ({
             name,
             mentioned: m.mentioned,
-            cited: m.cited,
+            cited: research.capture ? null : citationEvidence(a) && m.cited,
             position: m.position,
           }))
         return {
           prompt: a.prompt,
+          promptScope: pair?.promptScope,
+          namedEntities: pair?.namedEntities,
+          complete: pair?.complete,
           provider: a.provider,
           model: a.model,
+          sample: a.sample,
           competitors: winners,
-          citedDomains: a.citedDomains,
-          citations: a.citations,
+          citationEvidenceAvailable: citationEvidence(a),
+          citedDomains: citationEvidence(a) ? a.citedDomains : [],
+          citations: citationEvidence(a) ? a.citations : [],
         }
       })
       .filter((g) => g.competitors.length)
       .sort(
         (a, b) =>
+          Number(a.promptScope !== 'neutral') -
+            Number(b.promptScope !== 'neutral') ||
           b.competitors.length - a.competitors.length ||
           a.prompt.localeCompare(b.prompt) ||
           a.provider.localeCompare(b.provider),
       )
-    const domainCounts = new Map<string, number>()
-    for (const g of gaps)
-      for (const d of g.citedDomains)
-        domainCounts.set(d, (domainCounts.get(d) ?? 0) + 1)
-    const sources = [...domainCounts.entries()]
-      .filter(([d]) => d !== research.brand.domain)
-      .map(([domain, answers]) => ({ domain, answers }))
-      .sort((a, b) => b.answers - a.answers || a.domain.localeCompare(b.domain))
-      .slice(0, 50)
-    const findings: Finding[] = gaps.slice(0, 25).map((g) => ({
-      code: 'geo-gap',
-      severity: 'review' as const,
-      url: research.brand.domain ? `https://${research.brand.domain}/` : '',
-      observation: `${g.provider} named ${g.competitors.map((c) => c.name).join(', ')} but not ${research.brand.name} for: ${g.prompt}`,
-      verify: `Read the cited sources${g.citedDomains.length ? ` (${g.citedDomains.slice(0, 5).join(', ')})` : ''} and check whether your brand is absent or misdescribed there; re-run to confirm the pattern.`,
-    }))
+    const sources = outreach(research)
+    if (commercial.weightedPrompts)
+      gaps.sort(
+        (a, b) =>
+          (pairs.get(JSON.stringify([a.prompt, a.provider]))?.index ??
+            Infinity) -
+          (pairs.get(JSON.stringify([b.prompt, b.provider]))?.index ??
+            Infinity),
+      )
+    const findings: Finding[] = gaps
+      .filter((g) => g.complete && g.promptScope === 'neutral')
+      .slice(0, 25)
+      .map((g) => ({
+        code: 'geo-gap',
+        severity: 'review' as const,
+        url: research.brand.domain ? `https://${research.brand.domain}/` : '',
+        observation: `${g.provider} returned ${g.competitors.map((c) => (c.mentioned ? c.name : `${c.name} (citation only)`)).join(', ')}. No text mention of ${research.brand.name} in sample ${g.sample ?? 1} for: ${g.prompt}`,
+        verify: g.citedDomains.length
+          ? `Read the cited sources (${g.citedDomains.slice(0, 5).join(', ')}) and check the claims. Repeat the prompt before proposing a correction.`
+          : 'Inspect the original text. No attributable citation set was available. Repeat the prompt with observed search before considering outreach.',
+      }))
     const result = report(
       'ai.competitor-gaps',
       {
         brand: research.brand,
         promptSetKey: research.promptSetKey,
+        mentionRule: research.mentionRule,
+        ...(research.capture ? { capture: research.capture } : {}),
+        savedSnapshot,
+        failures: research.failures,
+        estimatedCost: input.snapshot ? undefined : research.estimatedCost,
+        ...(!savedSnapshot ? { answerEvidence: raw.answers } : {}),
         answers: research.answers.length,
+        commercial,
+        promptBreakdown,
+        fanOut: raw.fanOut,
+        evidenceCoverage,
         gaps,
         citedSources: sources,
       },
       [
         SAMPLE_NOTE,
         ...reasons,
-        'Cited sources are what the provider returned or linked; they are leads to review, not confirmed ranking factors.',
+        'Source counts include one vote per domain per answer showing a competitor-only mention or citation gap. Examples show the first citation position and a direct URL without query or fragment when available. Provider metadata can be wrong. Check domain ownership and verify article relevance manually before outreach. Only supplied domains and their subdomains are excluded.',
       ],
       findings,
     )
@@ -620,9 +703,120 @@ const geoGaps = define({
   },
 })
 
+const factCheck = define({
+  id: 'ai.fact-check',
+  category: 'ai',
+  requires: ['snapshots'],
+  description:
+    'Compare brand sentences in a saved AI run with supplied facts offline. Flag numeric mismatches and quote the evidence for human review.',
+  schema: z.strictObject({
+    snapshot: snapshotField.snapshot.unwrap(),
+    facts: z
+      .array(
+        z.strictObject({
+          claim: z.string().trim().min(1).max(200),
+          correct: z.string().trim().min(1).max(200),
+          keywords: z
+            .array(z.string().trim().min(1).max(80))
+            .min(1)
+            .max(10)
+            .optional(),
+          source: z
+            .string()
+            .max(1024)
+            .optional()
+            .describe('A reference for human review. It is never fetched.'),
+        }),
+      )
+      .min(1)
+      .max(20),
+  }),
+  run: async (input, ctx) => {
+    const {
+      data: r,
+      generatedAt,
+      coverage,
+    } = await loadSnapshot(input.snapshot, ctx)
+    const reasons = [
+      ...(r.capture || r.mentionRule === 'legacy' || unresolvedOverlap(r)
+        ? coverage.reasons
+        : []),
+      'Checks compare your supplied values with up to ten captured brand sentences per complete answer. Keywords select candidate sentences. Review quoted context, currency, units, negation, time and plans. A mismatch is a lead for review. It does not prove a hallucination.',
+    ]
+    const answers = unresolvedOverlap(r)
+      ? []
+      : r.answers.filter((a) => !a.incomplete)
+    if (answers.some((a) => !a.brandSentences))
+      reasons.push(
+        'Older snapshots store excerpts only. Claims outside them cannot be checked.',
+      )
+    const findings: Finding[] = []
+    const rows = input.facts.map((fact) => {
+      const counts: Record<string, number> = {}
+      const evidence = []
+      for (const a of answers) {
+        const check = checkFact(
+          a.brandSentences ??
+            sentencesMentioning(a.excerpt, r.brand, 10, r.competitors),
+          fact,
+          r.brand,
+          a.brand.mentioned,
+          r.competitors,
+        )
+        counts[check.verdict] = (counts[check.verdict] ?? 0) + 1
+        if (check.verdict === 'contradicted' || check.verdict === 'mixed') {
+          if (findings.length < 30)
+            findings.push({
+              code: 'possible-fact-mismatch',
+              severity: 'review',
+              url: r.brand.domain ? `https://${r.brand.domain}/` : '',
+              observation: `${a.provider}, sample ${a.sample ?? 1}, ${fact.claim}. Expected ${fact.correct}. Check: ${check.sentences.find((s) => s.verdict === 'contradicts')?.sentence ?? a.excerpt}`,
+              verify:
+                'Compare the original sentence against your dated reference. Check plan, units and currency before acting.',
+            })
+        }
+        if (check.sentences.length)
+          evidence.push({
+            prompt: a.prompt,
+            provider: a.provider,
+            sample: a.sample ?? 1,
+            ...check,
+          })
+      }
+      evidence.sort(
+        (a, b) =>
+          Number(['mixed', 'contradicted'].includes(b.verdict)) -
+          Number(['mixed', 'contradicted'].includes(a.verdict)),
+      )
+      return {
+        fact,
+        counts,
+        evidence: evidence.slice(0, 5),
+        omitted: evidence.length - Math.min(5, evidence.length),
+      }
+    })
+    const result = report(
+      'ai.fact-check',
+      {
+        snapshot: input.snapshot,
+        generatedAt,
+        brand: r.brand,
+        mentionRule: r.mentionRule,
+        ...(r.capture ? { capture: r.capture } : {}),
+        answers: answers.length,
+        rows,
+      },
+      reasons,
+      findings,
+    )
+    if (!answers.length) result.coverage.status = 'unavailable'
+    return result
+  },
+})
 export const llmReports = [
   mentionResearch,
   promptObservations,
   scorecard,
   geoGaps,
+  factCheck,
 ]

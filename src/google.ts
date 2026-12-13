@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { GoogleAuth, OAuth2Client } from 'google-auth-library'
-import { GwgError, integer, report } from './model.js'
+import { coverageGaps, GwgError, integer, report } from './model.js'
 import { LocalStore } from './store.js'
 
 const scopes = [
@@ -83,9 +83,12 @@ async function googleJson(
   })
   if (!response.ok) {
     await response.body?.cancel()
-    throw new GwgError(
-      'GOOGLE_API',
-      `Google returned HTTP ${response.status}. Check API enablement, property access, quotas, and date ranges.`,
+    throw Object.assign(
+      new GwgError(
+        'GOOGLE_API',
+        `Google returned HTTP ${response.status}. Check API enablement, property access, quotas, and date ranges.`,
+      ),
+      { status: response.status },
     )
   }
   if (!response.body)
@@ -292,6 +295,20 @@ export type SearchFilter = {
     | 'excludingRegex'
   expression: string
 }
+function validateFilterBounds(filters?: { expression: string }[]) {
+  if (
+    (filters?.length ?? 0) > 10 ||
+    filters?.some(
+      (filter) =>
+        typeof filter?.expression !== 'string' ||
+        filter.expression.length > 4096,
+    )
+  )
+    throw new GwgError(
+      'INVALID_FILTERS',
+      'Use up to 10 Search Console filters with at most 4096 characters per expression.',
+    )
+}
 export async function searchConsole(
   options: SearchOptions,
   context: GoogleContext = {},
@@ -319,8 +336,12 @@ export async function searchConsole(
       'INVALID_DIMENSIONS',
       'Choose unique query, page, date, country, or device dimensions.',
     )
+  validateFilterBounds(options.filters)
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
   const rows: SearchRow[] = [],
-    reasons = [
+    reasons: string[] = [],
+    notes = [
       'Search Console returns top rows and can omit anonymized queries. This is not an exhaustive search log.',
       'Dates use the Search Console reporting calendar; recent dates can be incomplete.',
     ]
@@ -340,10 +361,10 @@ export async function searchConsole(
               dimensionFilterGroups: [
                 {
                   groupType: 'and',
-                  filters: options.filters.slice(0, 10).map((f) => ({
+                  filters: options.filters.map((f) => ({
                     dimension: f.dimension,
                     operator: f.operator,
-                    expression: f.expression.slice(0, 4096),
+                    expression: f.expression,
                   })),
                 },
               ],
@@ -375,12 +396,18 @@ export async function searchConsole(
         r.keys.some((k) => typeof k !== 'string' || k.length > 4096) ||
         ![r.clicks, r.impressions, r.ctr, r.position].every(
           (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0,
-        )
+        ) ||
+        r.ctr > 1
       )
         throw new GwgError(
           'GOOGLE_RESPONSE',
           'Search Console returned a malformed row.',
         )
+      // A shift in the provider's top rows between pages can repeat a
+      // dimension tuple. Do not silently count it twice or select one value.
+      const key = JSON.stringify(r.keys)
+      if (seen.has(key)) repeated.add(key)
+      seen.add(key)
       rows.push({
         keys: r.keys,
         clicks: r.clicks,
@@ -391,6 +418,30 @@ export async function searchConsole(
     }
     if (page.length < requested) break
   }
+  // Page offsets above must count every returned row, including duplicates.
+  const deduped = repeated.size
+    ? rows.filter((r) => !repeated.has(JSON.stringify(r.keys)))
+    : rows
+  if (repeated.size) {
+    const scope = dimensions.join(' x ')
+    const daily =
+      scope === 'date'
+        ? 'Repeated, invalid or out-of-range dates can hide gaps in a comparison. '
+        : ''
+    reasons.push(
+      daily +
+        `Search Console returned repeated ${scope} keys. Excluded all ${rows.length - deduped.length} affected rows. Retry with a shorter date range before combining counts.`,
+    )
+  }
+  const unique = deduped.filter((r) => r.keys.every((k) => k.trim()))
+  if (unique.length < deduped.length)
+    reasons.push(
+      `Excluded ${deduped.length - unique.length} Search Console rows with blank dimension keys. Check query and page coverage before comparing groups.`,
+    )
+  if (!rows.length)
+    reasons.push('No Search Console rows were returned for this request.')
+  if (options.dataState === 'all')
+    reasons.push('This request includes preliminary data that can change.')
   if (rows.length === maxRows)
     reasons.push('Row limit reached; additional rows may exist.')
   return report(
@@ -403,9 +454,13 @@ export async function searchConsole(
       searchType: options.searchType ?? 'web',
       filters: options.filters ?? [],
       requests,
-      rows,
+      rows: unique,
+      excludedRows: rows.length - unique.length,
+      atRowLimit: rows.length === maxRows,
     },
     reasons,
+    [],
+    notes,
   )
 }
 /** Earliest date Search Console serves generative AI feature data (Google, Dec 2026). */
@@ -517,14 +572,55 @@ export async function googleSites(context: GoogleContext = {}) {
     undefined,
     context,
   )
+  if (data.siteEntry !== undefined && !Array.isArray(data.siteEntry))
+    throw new GwgError(
+      'GOOGLE_RESPONSE',
+      'Search Console returned an invalid property list.',
+    )
+  const entries = Array.isArray(data.siteEntry) ? data.siteEntry : []
+  const sites = entries.slice(0, 1000)
+  if (
+    sites.some(
+      (s) =>
+        !s ||
+        typeof s.siteUrl !== 'string' ||
+        !s.siteUrl.trim() ||
+        s.siteUrl.length > 4096,
+    )
+  )
+    throw new GwgError(
+      'GOOGLE_RESPONSE',
+      'A Search Console entry had no usable property identifier.',
+    )
+  const truncated = entries.length > sites.length
+  const unverified = sites.filter(
+    (s) => s.permissionLevel === 'siteUnverifiedUser',
+  ).length
+  const unknown = sites.filter(
+    (s) =>
+      ![
+        'siteOwner',
+        'siteFullUser',
+        'siteRestrictedUser',
+        'siteUnverifiedUser',
+      ].includes(s.permissionLevel),
+  ).length
   return report(
     'google.sites',
-    {
-      sites: Array.isArray(data.siteEntry) ? data.siteEntry.slice(0, 1000) : [],
-    },
-    Array.isArray(data.siteEntry) && data.siteEntry.length > 1000
-      ? ['Site list capped at 1000.']
-      : [],
+    { sites, truncated, unverified, unknownPermissions: unknown },
+    [
+      ...(truncated ? ['Site list capped at 1000.'] : []),
+      ...(unverified
+        ? [
+            'Some entries are unverified. Listing them does not grant performance access.',
+          ]
+        : []),
+      ...(unknown
+        ? [
+            'Some permission levels were absent or unfamiliar. Verify access before relying on those entries.',
+          ]
+        : []),
+    ],
   )
 }
 export type AnalyticsOptions = {
@@ -541,16 +637,14 @@ export async function analytics(
   if (!/^\d{1,20}$/.test(options.property))
     throw new GwgError('INVALID_PROPERTY', 'Use the numeric GA4 property ID.')
   const maxRows = integer(options.maxRows, 1000, 10000, 'maxRows')
+  const dimensions = ['landingPagePlusQueryString']
+  const metrics = ['sessions', 'engagedSessions', 'keyEvents']
   const data = await googleJson(
     `https://analyticsdata.googleapis.com/v1beta/properties/${options.property}:runReport`,
     {
       dateRanges: [dateRange(options.startDate, options.endDate)],
-      dimensions: [{ name: 'landingPagePlusQueryString' }],
-      metrics: [
-        { name: 'sessions' },
-        { name: 'engagedSessions' },
-        { name: 'keyEvents' },
-      ],
+      dimensions: dimensions.map((name) => ({ name })),
+      metrics: metrics.map((name) => ({ name })),
       dimensionFilter: {
         filter: {
           fieldName: 'sessionDefaultChannelGroup',
@@ -562,19 +656,39 @@ export async function analytics(
     },
     context,
   )
-  if (data.rows !== undefined && !Array.isArray(data.rows))
-    throw new GwgError('GOOGLE_RESPONSE', 'Analytics rows were not an array.')
+  const checked = validateAnalyticsRows(data, dimensions, metrics, maxRows)
+  for (const row of checked.rows) {
+    if (metrics.some((m) => Number(row[m]) < 0))
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Analytics returned negative organic landing page metrics. Check the property and retry.',
+      )
+  }
+  // Preserve the v1 raw rows (including decimal key-event strings).
   const rows = Array.isArray(data.rows) ? data.rows : []
-  if (rows.length > maxRows)
-    throw new GwgError(
-      'GOOGLE_RESPONSE',
-      'Google returned more rows than requested.',
-    )
-  const reasons = [
+  const reasons: string[] = []
+  if (!rows.length)
+    reasons.push('No organic landing page rows were returned for this request.')
+  if (!checked.rowCountKnown)
+    reasons.push('GA4 did not return a reliable total row count.')
+  const notes = [
     'Organic Search landing pages only. Analytics attribution and Search Console clicks measure different events.',
   ]
   if (typeof data.rowCount === 'number' && data.rowCount > rows.length)
     reasons.push('More rows exist than were retrieved.')
+  const metadata = data.metadata as Record<string, unknown> | undefined
+  if (metadata?.subjectToThresholding)
+    reasons.push('GA4 may withhold rows due to privacy thresholds.')
+  if (
+    metadata?.dataLossFromOtherRow ||
+    checked.rows.some((row) => row.landingPagePlusQueryString === '(other)')
+  )
+    reasons.push('GA4 grouped high-cardinality values under (other).')
+  if (
+    Array.isArray(metadata?.samplingMetadatas) &&
+    metadata.samplingMetadatas.length
+  )
+    reasons.push('GA4 returned sampled results.')
   return report(
     'google.analytics',
     {
@@ -587,6 +701,8 @@ export async function analytics(
       metadata: data.metadata,
     },
     reasons,
+    [],
+    notes,
   )
 }
 export function searchOpportunities(
@@ -610,8 +726,10 @@ export function searchOpportunities(
       criteria: { minImpressions, averagePosition: [4, 20] },
       rows,
     },
+    coverageGaps(input.coverage),
+    [],
     [
-      ...input.coverage.reasons,
+      ...(input.coverage.notes ?? []),
       'This is a prioritization heuristic, not a forecast. Average position can hide variation across queries, countries, and devices.',
     ],
   )
@@ -639,29 +757,169 @@ export async function ga4Rows(
     { ...request, limit },
     context,
   )
+  return validateAnalyticsRows(
+    data,
+    request.dimensions.map((d) => d.name),
+    request.metrics.map((m) => m.name),
+    limit,
+  )
+}
+
+// Both the raw landing page export and derived reports need the same
+// protections against provider header changes, duplicates and malformed data.
+function validateAnalyticsRows(
+  data: Record<string, unknown>,
+  dims: string[],
+  mets: string[],
+  limit: number,
+) {
   if (data.rows !== undefined && !Array.isArray(data.rows))
     throw new GwgError('GOOGLE_RESPONSE', 'Analytics rows were not an array.')
-  const dims = request.dimensions.map((d) => d.name),
-    mets = request.metrics.map((m) => m.name)
-  const rows = ((data.rows ?? []) as unknown[]).slice(0, limit).map((raw) => {
+  const input = (data.rows ?? []) as unknown[]
+  if (input.length > limit)
+    throw new GwgError(
+      'GOOGLE_RESPONSE',
+      'Analytics returned more rows than requested.',
+    )
+  for (const [headers, names] of [
+    [data.dimensionHeaders, dims],
+    [data.metricHeaders, mets],
+  ] as const) {
+    if (
+      headers !== undefined &&
+      (!Array.isArray(headers) ||
+        headers.length !== names.length ||
+        headers.some((h, i) => h?.name !== names[i]))
+    )
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Analytics returned different headers than requested. Check the property and retry.',
+      )
+  }
+  const rowCountKnown = data.rowCount !== undefined
+  if (
+    rowCountKnown &&
+    (typeof data.rowCount !== 'number' ||
+      !Number.isSafeInteger(data.rowCount) ||
+      data.rowCount < input.length)
+  )
+    throw new GwgError(
+      'GOOGLE_RESPONSE',
+      'Analytics returned an inconsistent total row count.',
+    )
+  const metadata = data.metadata as Record<string, unknown> | undefined
+  if (
+    metadata !== undefined &&
+    (!metadata ||
+      typeof metadata !== 'object' ||
+      Array.isArray(metadata) ||
+      ['subjectToThresholding', 'dataLossFromOtherRow'].some(
+        (key) =>
+          metadata[key] !== undefined && typeof metadata[key] !== 'boolean',
+      ) ||
+      (metadata.samplingMetadatas !== undefined &&
+        !Array.isArray(metadata.samplingMetadatas)))
+  )
+    throw new GwgError(
+      'GOOGLE_RESPONSE',
+      'Analytics returned invalid coverage metadata.',
+    )
+  const seen = new Set<string>()
+  const rows = input.map((raw) => {
     const r = raw as {
       dimensionValues?: { value?: string }[]
       metricValues?: { value?: string }[]
     }
+    if (
+      !r ||
+      !Array.isArray(r.dimensionValues) ||
+      r.dimensionValues.length !== dims.length ||
+      !Array.isArray(r.metricValues) ||
+      r.metricValues.length !== mets.length
+    )
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Analytics returned an incomplete row. Check the requested dimensions and metrics.',
+      )
     const out: Record<string, string | number> = {}
     dims.forEach((d, i) => {
-      out[d] = String(r.dimensionValues?.[i]?.value ?? '').slice(0, 4096)
+      const v = r.dimensionValues?.[i]?.value
+      if (typeof v !== 'string')
+        throw new GwgError(
+          'GOOGLE_RESPONSE',
+          'Analytics returned a missing dimension value.',
+        )
+      if (v.length > 4096)
+        throw new GwgError(
+          'GOOGLE_RESPONSE',
+          'Analytics returned an oversized dimension. Narrow the request.',
+        )
+      out[d] = v
     })
+    const key = JSON.stringify(dims.map((d) => out[d]))
+    if (seen.has(key))
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Analytics returned duplicate dimension rows. Retry before combining counts.',
+      )
+    seen.add(key)
     mets.forEach((m, i) => {
-      const n = Number(r.metricValues?.[i]?.value ?? 0)
-      out[m] = Number.isFinite(n) ? n : 0
+      const v = r.metricValues?.[i]?.value
+      if (
+        typeof v !== 'string' ||
+        v.length > 128 ||
+        !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(v) ||
+        !Number.isFinite(Number(v))
+      )
+        throw new GwgError(
+          'GOOGLE_RESPONSE',
+          'Analytics returned an invalid metric value.',
+        )
+      out[m] = Number(v)
     })
     return out
   })
   return {
     rows,
+    ...(metadata ? { metadata } : {}),
+    rowCountKnown,
+    // Preserve the v1 numeric field. Without rowCount it is only a lower bound.
     totalRows: typeof data.rowCount === 'number' ? data.rowCount : rows.length,
   }
+}
+
+export function ga4Limitations(
+  result: Awaited<ReturnType<typeof ga4Rows>>,
+): string[] {
+  const reasons: string[] = []
+  const { rows, rowCountKnown, totalRows, metadata } = result
+  if (!rowCountKnown)
+    reasons.push(
+      'GA4 omitted its row count. Only returned rows are known. Retry before comparing totals.',
+    )
+  if (totalRows > rows.length)
+    reasons.push(
+      `Only ${rows.length} of ${totalRows} rows were returned. Totals cover these rows only. Increase the limit or shorten the date range.`,
+    )
+  if (metadata?.subjectToThresholding)
+    reasons.push(
+      'GA4 marked this report as subject to thresholding. Some rows may be withheld.',
+    )
+  if (
+    Array.isArray(metadata?.samplingMetadatas) &&
+    metadata.samplingMetadatas.length
+  )
+    reasons.push(
+      'GA4 returned sampling metadata. Check coverage before interpreting counts.',
+    )
+  if (
+    metadata?.dataLossFromOtherRow ||
+    rows.some((r) => Object.values(r).includes('(other)'))
+  )
+    reasons.push(
+      'GA4 grouped some dimension values under (other). Specific events, pages or sources may be hidden.',
+    )
+  return reasons
 }
 export type UrlInspection = {
   url: string
@@ -709,4 +967,281 @@ export async function inspectUrl(
     sitemaps: list(s.sitemap),
     referringUrls: list(s.referringUrls),
   }
+}
+
+/** HTTP status Google answered with, when an error came from a Google API call. */
+export function googleErrorStatus(error: unknown): number | undefined {
+  if (!(error instanceof GwgError) || error.code !== 'GOOGLE_API')
+    return undefined
+  const status = (error as GwgError & { status?: unknown }).status
+  return typeof status === 'number' ? status : undefined
+}
+
+/** Earliest date Search Console serves the brandedClassification dimension. */
+export const BRANDED_CLASSIFICATION_START = '2026-02-21'
+
+export type AnalyticsDimension =
+  | 'query'
+  | 'page'
+  | 'date'
+  | 'country'
+  | 'device'
+  | 'searchAppearance'
+  | 'hour'
+  | 'brandedClassification'
+export type AnalyticsSearchType =
+  | 'web'
+  | 'image'
+  | 'video'
+  | 'news'
+  | 'discover'
+  | 'googleNews'
+  | 'webMultimodal'
+export type AnalyticsFilter = {
+  dimension:
+    | 'query'
+    | 'page'
+    | 'country'
+    | 'device'
+    | 'searchAppearance'
+    | 'brandedClassification'
+  operator: SearchFilter['operator']
+  expression: string
+}
+/** A Search Analytics row; position is null where Google omits it (Discover, Google News). */
+export type AnalyticsRow = {
+  keys: string[]
+  clicks: number
+  impressions: number
+  ctr: number
+  position: number | null
+}
+const ANALYTICS_DIMENSIONS: AnalyticsDimension[] = [
+  'query',
+  'page',
+  'date',
+  'country',
+  'device',
+  'searchAppearance',
+  'hour',
+  'brandedClassification',
+]
+const ANALYTICS_TYPES: AnalyticsSearchType[] = [
+  'web',
+  'image',
+  'video',
+  'news',
+  'discover',
+  'googleNews',
+  'webMultimodal',
+]
+
+/**
+ * Search Analytics rows for any search type, dimension set and data state,
+ * including searchAppearance, hour and brandedClassification. Unlike
+ * searchConsole, rows without a position (Discover, Google News) are accepted
+ * and returned with position null.
+ */
+export async function searchAnalytics(
+  options: {
+    site: string
+    startDate: string
+    endDate: string
+    dimensions: AnalyticsDimension[]
+    searchType?: AnalyticsSearchType
+    dataState?: 'final' | 'all' | 'hourly_all'
+    filters?: AnalyticsFilter[]
+    maxRows?: number
+  },
+  context: GoogleContext = {},
+) {
+  dateRange(options.startDate, options.endDate)
+  if (
+    !options.site.startsWith('sc-domain:') &&
+    !/^https?:\/\//.test(options.site)
+  )
+    throw new GwgError(
+      'INVALID_PROPERTY',
+      'Use a Search Console URL-prefix property or sc-domain:example.com.',
+    )
+  const dims = options.dimensions
+  if (
+    dims.length > 5 ||
+    new Set(dims).size !== dims.length ||
+    dims.some((d) => !ANALYTICS_DIMENSIONS.includes(d))
+  )
+    throw new GwgError(
+      'INVALID_DIMENSIONS',
+      'Choose up to five unique Search Analytics dimensions.',
+    )
+  if (dims.includes('searchAppearance') && dims.length > 1)
+    throw new GwgError(
+      'INVALID_DIMENSIONS',
+      'Google only groups by searchAppearance on its own; filter by an appearance to break it down by page.',
+    )
+  const dataState = options.dataState ?? 'final'
+  if (dims.includes('hour') && dataState !== 'hourly_all')
+    throw new GwgError(
+      'INVALID_DIMENSIONS',
+      'The hour dimension needs dataState hourly_all.',
+    )
+  const searchType = options.searchType ?? 'web'
+  if (!ANALYTICS_TYPES.includes(searchType))
+    throw new GwgError('INVALID_INPUT', 'Unknown Search Analytics type.')
+  const maxRows = integer(options.maxRows, 1000, 25000, 'maxRows')
+  validateFilterBounds(options.filters)
+  const rows: AnalyticsRow[] = []
+  let requests = 0
+  while (rows.length < maxRows) {
+    const requested = Math.min(1000, maxRows - rows.length)
+    const data = await googleJson(
+      `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(options.site)}/searchAnalytics/query`,
+      {
+        startDate: options.startDate,
+        endDate: options.endDate,
+        dimensions: dims,
+        type: searchType,
+        dataState,
+        ...(options.filters?.length
+          ? {
+              dimensionFilterGroups: [
+                {
+                  groupType: 'and',
+                  filters: options.filters.map((f) => ({
+                    dimension: f.dimension,
+                    operator: f.operator,
+                    expression: f.expression,
+                  })),
+                },
+              ],
+            }
+          : {}),
+        rowLimit: requested,
+        startRow: rows.length,
+      },
+      context,
+    )
+    requests++
+    if (data.rows !== undefined && !Array.isArray(data.rows))
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Search Console rows were not an array.',
+      )
+    const page = (data.rows ?? []) as unknown[]
+    if (page.length > requested)
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Google returned more rows than requested.',
+      )
+    for (const row of page) {
+      const r = row as Partial<AnalyticsRow> | null
+      const keys = r?.keys ?? (dims.length ? undefined : [])
+      const okNumber = (v: unknown) =>
+        typeof v === 'number' && Number.isFinite(v) && v >= 0
+      if (
+        !r ||
+        !Array.isArray(keys) ||
+        keys.length !== dims.length ||
+        keys.some((k) => typeof k !== 'string' || k.length > 4096) ||
+        ![r.clicks, r.impressions, r.ctr].every(okNumber) ||
+        (r.position !== undefined &&
+          r.position !== null &&
+          !okNumber(r.position))
+      )
+        throw new GwgError(
+          'GOOGLE_RESPONSE',
+          'Search Console returned a malformed row.',
+        )
+      rows.push({
+        keys,
+        clicks: r.clicks as number,
+        impressions: r.impressions as number,
+        ctr: r.ctr as number,
+        position: typeof r.position === 'number' ? r.position : null,
+      })
+    }
+    if (page.length < requested) break
+  }
+  return { rows, requests, truncated: rows.length === maxRows }
+}
+
+export type SubmittedSitemap = {
+  path: string
+  lastSubmitted: string | null
+  lastDownloaded: string | null
+  isPending: boolean
+  isSitemapsIndex: boolean
+  type: string
+  warnings: number | null
+  errors: number | null
+  contents: { type: string; submitted: number | null }[]
+}
+/**
+ * Search Console Sitemaps API: sitemaps submitted for a property. Google no
+ * longer fills the indexed count, so only submitted counts are returned.
+ */
+export async function searchConsoleSitemaps(
+  site: string,
+  context: GoogleContext = {},
+): Promise<SubmittedSitemap[]> {
+  if (!site.startsWith('sc-domain:') && !/^https?:\/\//.test(site))
+    throw new GwgError(
+      'INVALID_PROPERTY',
+      'Use a Search Console URL-prefix property or sc-domain:example.com.',
+    )
+  const data = await googleJson(
+    `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(site)}/sitemaps`,
+    undefined,
+    context,
+  )
+  if (data.sitemap !== undefined && !Array.isArray(data.sitemap))
+    throw new GwgError(
+      'GOOGLE_RESPONSE',
+      'Search Console sitemaps were not an array.',
+    )
+  const str = (v: unknown) =>
+    typeof v === 'string' && v ? v.slice(0, 4096) : null
+  const count = (v: unknown) => {
+    if (
+      typeof v !== 'number' &&
+      !(typeof v === 'string' && /^[0-9]+$/.test(v.trim()))
+    )
+      return null
+    const n = Number(v)
+    return Number.isSafeInteger(n) && n >= 0 ? n : null
+  }
+  // googleJson bounds the response at 4 MB. Apply display limits only after totals.
+  const out: SubmittedSitemap[] = []
+  for (const raw of (data.sitemap ?? []) as unknown[]) {
+    const s = raw as Record<string, unknown> | null
+    if (
+      !s ||
+      typeof s !== 'object' ||
+      typeof s.path !== 'string' ||
+      !s.path.trim() ||
+      s.path.length > 4096
+    )
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Search Console returned a malformed sitemap entry.',
+      )
+    out.push({
+      path: s.path,
+      lastSubmitted: str(s.lastSubmitted),
+      lastDownloaded: str(s.lastDownloaded),
+      isPending: s.isPending === true,
+      isSitemapsIndex: s.isSitemapsIndex === true,
+      type: str(s.type) ?? 'unknown',
+      warnings: count(s.warnings),
+      errors: count(s.errors),
+      contents: (Array.isArray(s.contents) ? s.contents : []).map((c) => {
+        const x = (c ?? {}) as Record<string, unknown>
+        return {
+          type: str(x.type) ?? 'unknown',
+          submitted: count(x.submitted),
+        }
+      }),
+    })
+  }
+  return out
 }

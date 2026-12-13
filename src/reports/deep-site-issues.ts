@@ -3,6 +3,26 @@ import type { IssueEntry } from './shared.js'
 /** Finding codes emitted by deep-site reports, for site.finding-guide. */
 export const issues: IssueEntry[] = [
   {
+    code: 'canonical-invalid',
+    meaning:
+      'A canonical declaration could not be resolved to a usable web URL.',
+    whyItMatters: 'The preferred URL may be unclear.',
+    verify:
+      'Check the href, base and response Link header. Supply one HTTP or HTTPS URL without credentials.',
+    falsePositives: 'GWG also rejects URLs longer than 4096 characters.',
+  },
+  {
+    code: 'canonical-unverified',
+    meaning:
+      'The saved crawl could not establish a unique canonical destination.',
+    whyItMatters:
+      'There is insufficient evidence to classify the target as healthy or broken.',
+    verify:
+      'Check the target in its own scope and inspect redirects and any conflicting declarations.',
+    falsePositives:
+      'External or intentionally excluded destinations may be valid.',
+  },
+  {
     code: 'canonical-chain',
     meaning: 'A page canonicalizes to a URL that canonicalizes somewhere else.',
     whyItMatters:
@@ -69,9 +89,11 @@ export const issues: IssueEntry[] = [
   },
   {
     code: 'canonical-to-blocked',
-    meaning: 'The canonical target is disallowed in robots.txt.',
-    whyItMatters: 'Crawlers cannot fetch the target to confirm it.',
-    verify: 'Allow the target or change the canonical.',
+    meaning: 'The checker was disallowed for this canonical target.',
+    whyItMatters:
+      'The checker could not verify the target. Rules for search crawlers can differ.',
+    verify:
+      'Check the target for the intended crawler before changing any rules.',
     falsePositives: 'Rules for other user agents can differ from GWG-SEO.',
   },
   {
@@ -129,12 +151,44 @@ export const issues: IssueEntry[] = [
     falsePositives: 'Optional; fine if every audience is covered.',
   },
   {
+    code: 'hreflang-target-unverified',
+    meaning: 'A sitemap declaration has no usable saved destination response.',
+    whyItMatters:
+      'Reciprocal sitemap annotations can coexist with unobserved or inaccessible pages.',
+    verify:
+      'Review the target status and test the exact URL within its permitted scope.',
+    falsePositives:
+      'A deliberately excluded or cross-domain page may be available.',
+  },
+  {
+    code: 'hreflang-return-unverified',
+    meaning:
+      'The saved evidence cannot establish whether the alternate returns the link.',
+    whyItMatters:
+      'A missing response or incomplete declaration set can hide a valid pair.',
+    verify:
+      'Inspect the exact destination and its full HTML and Link headers. For sitemap checks, compare both annotated entries.',
+    falsePositives:
+      'An external, blocked or intentionally excluded destination can have a correct return link.',
+  },
+  {
     code: 'hreflang-no-return',
     meaning: 'An alternate page does not link back.',
     whyItMatters: 'Google ignores hreflang pairs without return links.',
     verify:
       'Make every alternate list every other alternate, including itself.',
     falsePositives: 'Pages blocked or not crawled in this run.',
+  },
+  {
+    code: 'hreflang-return-mismatch',
+    meaning:
+      'A return link uses none of the language labels the original URL assigns itself.',
+    whyItMatters:
+      'The annotations disagree about which audience a page serves.',
+    verify:
+      'Compare the source and destination locale maps for this product in the reported HTML or sitemap.',
+    falsePositives:
+      'Several markets may intentionally share a URL. Confirm the intended self labels before making a change.',
   },
   {
     code: 'hreflang-target-redirect',
@@ -262,15 +316,17 @@ export const issues: IssueEntry[] = [
   },
   {
     code: 'title-year-outdated',
-    meaning: 'The title references a past year.',
+    meaning:
+      'A title with a recency cue references a past year and omits the current year.',
     whyItMatters:
-      'Outdated years lower click-through and signal stale content.',
+      'Readers may expect a current edition. Check the intent before changing the date.',
     verify: 'Update the content and title, or drop the year.',
     falsePositives: 'Historical or archive pages.',
   },
   {
     code: 'time-sensitive-stale',
-    meaning: 'Time-sensitive wording on a page with old or no dates.',
+    meaning:
+      'Time-sensitive wording on a page whose declared content age exceeds the configured threshold.',
     whyItMatters: 'Prices, versions and "latest" claims go stale quickly.',
     verify: 'Re-verify the claims, then update visible and structured dates.',
     falsePositives: 'Mentions of history or quotes.',

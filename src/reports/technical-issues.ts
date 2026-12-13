@@ -1,8 +1,14 @@
 import { GwgError, report } from '../model.js'
+import { issues as aeo } from './aeo-issues.js'
+import { issues as crawl } from './crawl-issues.js'
+import { issues as decision } from './decision-issues.js'
 import { issues as deepOffsite } from './deep-offsite-issues.js'
 import { issues as deepRender } from './deep-render-issues.js'
 import { issues as deepSearch } from './deep-search-issues.js'
 import { issues as deepSite } from './deep-site-issues.js'
+import { issues as googleKey } from './google-key.js'
+import { issues as infrastructure } from './infrastructure-issues.js'
+import { issues as page } from './page-issues.js'
 import type { IssueEntry as Entry } from './shared.js'
 
 const row = (
@@ -207,9 +213,16 @@ const BASE: Entry[] = [
   row(
     'ai-crawler-blocked',
     'robots.txt disallows an AI search or user-triggered fetcher.',
-    'The page cannot be cited by that answer engine.',
+    'The rule may restrict this crawler. Citation and referral effects need separate evidence.',
     'Decide policy per crawler; training and search bots use different tokens.',
     'Deliberate opt-out.',
+  ),
+  row(
+    'crawler-response-denied',
+    'A supplied GET response returned 401, 403 or 451 for a crawler and URL allowed by the selected robots policy.',
+    'A permitted path can still reject a request. A response alone cannot establish a real crawler visit.',
+    'Match the time, exact URL and token to the source record. Check intended restrictions, crawler identity and the policy in effect at that time.',
+    'A fictional sample, an unrelated probe, a spoofed caller, a deliberately private URL or a policy change.',
   ),
   row(
     'crawler-errors',
@@ -404,10 +417,10 @@ const BASE: Entry[] = [
   ),
   row(
     'community-query-weak',
-    'A forum/review/comparison style query has weak position or CTR.',
-    'These queries often surface communities and comparisons instead of your page.',
-    'Search the query and note which formats rank.',
-    'Users may prefer third-party opinions regardless of your page.',
+    'A community or review query averaged a reported position above 10 across the returned page pairs.',
+    'A query can split impressions across pages with different positions. The page with most impressions may need different evidence from the others.',
+    'Check the page breakdown and search the exact phrase. Verify which formats rank before changing a page.',
+    'Comparison wording alone does not trigger this finding. A capped or incomplete query sample withholds it.',
   ),
   row(
     'weak-template',
@@ -453,10 +466,24 @@ const BASE: Entry[] = [
   ),
   row(
     'llms-txt-absent',
-    'No /llms.txt file was found.',
-    'Optional; some agents use it as a site map for language models.',
-    'Decide whether publishing one is worthwhile.',
-    'llms.txt is a proposal, not a standard; absence is not an error.',
+    'The server returned HTTP 404 or 410 for /llms.txt.',
+    'A client following the optional proposal cannot read your suggested links at that address.',
+    'Request the root path on the public hostname and inspect the final status. Decide whether to publish a file.',
+    'Some hosts return 404 for requests that lack a session cookie. Sites can deliberately omit this file.',
+  ),
+  row(
+    'llms-txt-html',
+    'The server returned HTTP 200 at /llms.txt with HTML markup or an HTML content type.',
+    'A fallback page can hide a missing route. A wrong media type can obscure a valid file.',
+    'Inspect the response headers and first lines. Fix the static route or content type, then confirm the public URL serves text.',
+    'A Markdown file can open with embedded HTML. Check the whole response before replacing it.',
+  ),
+  row(
+    'llms-txt-empty',
+    'The server returned HTTP 200 at /llms.txt with no text beyond possible whitespace.',
+    'A client receives no title, summary or destinations.',
+    'Inspect the generated file before deployment and compare it with the public response after cache expiry.',
+    'A site may intentionally reserve this optional path before publishing a guide.',
   ),
   row(
     'llms-txt-h1',
@@ -495,10 +522,10 @@ const BASE: Entry[] = [
   ),
   row(
     'llms-txt-broken-link',
-    'A URL listed in llms.txt returned an error.',
+    'A URL listed in llms.txt returned HTTP 404 or 410.',
     'Agents following the file hit dead ends.',
-    'Request the URL and fix or remove it.',
-    'Temporary outages or bot blocking.',
+    'Follow the link through redirects. Confirm the final status before restoring the page or updating its address.',
+    'A site may hide a restricted page behind a 404 response.',
   ),
   row(
     'client-rendered-shell',
@@ -641,9 +668,23 @@ const BASE: Entry[] = [
     'Synonyms, stemming, and irrelevant queries.',
   ),
   row(
+    'brand-mention-varies',
+    'The brand appeared in 20% to 80% of at least two complete answers.',
+    'A single answer can obscure variation in provider responses.',
+    'Review repeated answers to the same prompt, model and search settings.',
+    'Small samples and bulk generation of similar prompts.',
+  ),
+  row(
+    'possible-fact-mismatch',
+    'A brand sentence contains a value that differs from a supplied fact.',
+    'An outdated answer can send a buyer to the wrong price or plan.',
+    'Compare the quoted sentence to a current, dated first-party source.',
+    'Prices for another region, plan or billing period, and historical amounts.',
+  ),
+  row(
     'brand-not-mentioned',
-    'An AI answer to a tracked prompt did not mention the brand.',
-    'Shows where assistants recommend others.',
+    'A completed set of answers omitted the brand on a question without tracked names or domains.',
+    'Check whether the answer even recommended a vendor.',
     'Re-run the prompt; answers vary between runs and users.',
     'Model output is nondeterministic and personalised.',
   ),
@@ -656,15 +697,15 @@ const BASE: Entry[] = [
   ),
   row(
     'share-of-voice-behind',
-    'A competitor is mentioned more often than the brand.',
-    'Relative visibility in assistants.',
+    'A competitor earned more mentions across the complete set of questions without tracked names or domains.',
+    'The difference depends on the supplied questions and providers.',
     'Check which sources those answers cite.',
     'Small prompt sets give noisy rates.',
   ),
   row(
     'geo-gap',
-    'Competitors appear in an AI answer where the brand does not.',
-    'Cited sources show where to earn coverage.',
+    'A competitor appeared in a sample from a completed question without tracked names or domains. The brand had no observed mention or citation.',
+    'Inspect the answer before assuming the competitor was recommended.',
     'Review the cited URLs and whether the brand belongs there.',
     'Answers vary by run, region and model version.',
   ),
@@ -682,20 +723,60 @@ const BASE: Entry[] = [
     'Open Crawl information in Bing Webmaster Tools.',
     'Errors already fixed but not yet recrawled.',
   ),
+  row(
+    'bing-crawl-error-status',
+    "Bing's last crawl of the URL returned a 4xx or 5xx status.",
+    'Bing (and assistants built on it) may drop or never show the page.',
+    'Request the URL, then use URL Inspection in Bing Webmaster Tools.',
+    'Already fixed but not yet recrawled.',
+  ),
+  row(
+    'bing-not-crawled-recently',
+    'Bing last crawled the URL 90 or more days ago.',
+    'Bing may be serving a stale copy or deprioritising the page.',
+    'Check sitemap and internal links, then submit via Bing or IndexNow.',
+    'Rarely changed pages are recrawled less often by design.',
+  ),
+  row(
+    'bing-links-to-missing-page',
+    'Bing supplied a positive link count and reported a 404 or 410 for the same destination.',
+    'Readers following the link might reach a missing page.',
+    'Check the live response and the referring page. Recommend a redirect only when a replacement answers the original request.',
+    'Bing link and crawl data can lag behind a recent fix.',
+  ),
+  row(
+    'bing-query-split',
+    "Two or more pages each take at least 20% of a query's Bing impressions.",
+    'Split pages can compete with each other and dilute clicks.',
+    'Search the query on Bing and compare the pages and intent.',
+    'Distinct pages for distinct intents can legitimately share a query.',
+  ),
 ]
 export const ISSUES: Entry[] = [
   ...BASE,
+  ...decision,
+  ...infrastructure,
+  ...page,
+  ...crawl,
   ...deepSearch,
   ...deepSite,
   ...deepOffsite,
   ...deepRender,
+  ...aeo,
+  ...googleKey,
 ].sort((a, b) => a.code.localeCompare(b.code))
 
 export async function explainIssue(input: { code?: string }) {
   if (!input.code)
-    return report('site.finding-guide', { issues: ISSUES }, [
-      'Covers the site, index, and setup reports. Search and AI reports explain their own findings inline.',
-    ])
+    return report(
+      'site.finding-guide',
+      { issues: ISSUES },
+      [],
+      [],
+      [
+        'This reference explains checks. Verify the original observation and coverage before making a change.',
+      ],
+    )
   const entry = ISSUES.find((i) => i.code === input.code)
   if (!entry)
     throw new GwgError(

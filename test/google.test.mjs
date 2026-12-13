@@ -132,3 +132,33 @@ test('OAuth loopback rejects invalid state and cleans up on denied consent', asy
   await assert.rejects(login, { code: 'OAUTH_DENIED' })
   await callbackChecks
 })
+
+test('GA4 preserves sampling notes and rejects a missing metric', async () => {
+  const run = (metrics) =>
+    analytics(
+      { property: '123', startDate: '2026-10-10', endDate: '2026-10-15' },
+      {
+        accessToken: 'fixture',
+        fetch: async () =>
+          Response.json({
+            metadata: {
+              samplingMetadatas: [{}],
+              subjectToThresholding: true,
+              dataLossFromOtherRow: true,
+            },
+            rows: [
+              {
+                dimensionValues: [{ value: '/' }],
+                metricValues: metrics.map((value) => ({ value })),
+              },
+            ],
+          }),
+      },
+    )
+  await assert.rejects(run(['20', '15']), { code: 'GOOGLE_RESPONSE' })
+  await assert.rejects(run(['20', '15', 'bad']), { code: 'GOOGLE_RESPONSE' })
+  const report = await run(['20', '15', '1.5'])
+  assert.match(report.coverage.reasons.join(' '), /sampled/)
+  assert.match(report.coverage.reasons.join(' '), /threshold/)
+  assert.match(report.coverage.reasons.join(' '), /other/)
+})

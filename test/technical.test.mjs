@@ -155,7 +155,7 @@ test('link-check separates broken, redirected, and blocked targets', async () =>
   assert.equal(r.coverage.status, 'partial')
 })
 
-test('internal-links finds orphans, depth, and generic anchors', async () => {
+test('internal-links keeps candidates tentative when robots hid a possible linking page', async () => {
   const r = await runReport(
     'site.internal-links',
     { url: base, maxPages: 20 },
@@ -165,7 +165,10 @@ test('internal-links finds orphans, depth, and generic anchors', async () => {
   assert.ok(r.data.summary.genericAnchors >= 1)
   const home = r.data.pages.find((p) => p.url === `${base}/`)
   assert.equal(home.depth, 0)
-  assert.ok(r.findings.some((f) => f.code === 'orphan-page'))
+  assert.equal(r.data.orphansConfirmed, false)
+  assert.ok(!r.findings.some((f) => f.code === 'orphan-page'))
+  assert.match(r.coverage.reasons.join(' '), /could not be inspected/)
+  assert.ok(r.data.pages.length >= r.data.summary.sitemapUrls)
 })
 
 test('site.broken-url-redirects suggests a live page for a broken URL, including Search Console pages', async () => {
@@ -238,6 +241,30 @@ test('snapshots: history, diff, finding-urls, and crawl-watch', async () => {
     ctx(),
   )
   assert.ok(diff.data.changes.some((c) => c.field === 'indexable'))
+  const ids = { before: first.data.savedAs, after: watch.data.savedAs }
+  for (const params of [{ before: ids.before }, { after: ids.after }])
+    await assert.rejects(
+      runReport('site.crawl-compare', { url: opts.url, ...params }, ctx()),
+      { code: 'INVALID_INPUT' },
+    )
+  const explicit = await runReport(
+    'site.crawl-compare',
+    { url: opts.url, ...ids },
+    ctx(),
+  )
+  assert.deepEqual(explicit.data, diff.data)
+  await assert.rejects(
+    runReport('site.crawl-compare', { url: `${base}/other`, ...ids }, ctx()),
+    { code: 'SCOPE_MISMATCH' },
+  )
+  await assert.rejects(
+    runReport(
+      'site.finding-urls',
+      { code: 'indexing-directive', url: `${base}/other`, snapshot: ids.after },
+      ctx(),
+    ),
+    { code: 'SCOPE_MISMATCH' },
+  )
   const affected = await runReport(
     'site.finding-urls',
     { code: 'indexing-directive', snapshot: watch.data.savedAs },

@@ -1,6 +1,6 @@
 import { setTimeout as pause } from 'node:timers/promises'
 import { parseHTML } from 'linkedom'
-import { CrawlSession } from '../crawl.js'
+import { CrawlSession, seedFromSitemaps } from '../crawl.js'
 import { failure, GwgError, webUrl } from '../model.js'
 import type { NetworkOptions, ResponseData } from '../network.js'
 
@@ -62,6 +62,70 @@ export function isHtml(response: ResponseData) {
   )
 }
 
+/** A successful response alone cannot establish a usable text file. */
+export function textEvidence(probe: Awaited<ReturnType<AiFetcher['probe']>>) {
+  const { url, status, error, response } = probe
+  const contentType = response?.headers['content-type'] ?? ''
+  const mime = contentType.split(';')[0]?.trim().toLowerCase()
+  const body = response?.body.trim() ?? ''
+  let state: 'text' | 'html' | 'empty' | 'absent' | 'unknown' = 'unknown'
+  if (status === 404 || status === 410) state = 'absent'
+  else if (status === 200 && response) {
+    if (!body) state = 'empty'
+    else if (
+      mime === 'text/html' ||
+      mime === 'application/xhtml+xml' ||
+      /^(?:<!doctype\s+html\b|<(?:html|head|body|title|main|div|h1|script)\b)/i.test(
+        body
+          .slice(0, 1500)
+          .replace(/<!--[\s\S]*?-->/g, '')
+          .trimStart(),
+      )
+    )
+      state = 'html'
+    else if (
+      (!mime ||
+        /^(?:text\/(?:plain|markdown|x-markdown)|application\/markdown)$/.test(
+          mime,
+        )) &&
+      !body.includes('\0')
+    )
+      state = 'text'
+  }
+  return {
+    url,
+    status,
+    error,
+    contentType,
+    bytes: response?.bytes ?? null,
+    state,
+    present: state === 'unknown' ? null : state === 'text',
+  }
+}
+
+export function linkState(status: number) {
+  if (status === 404 || status === 410) return 'dead'
+  return status >= 200 && status < 300 ? 'ok' : 'unknown'
+}
+
+// The crawl policy treats most 4xx responses as an empty ruleset. Only a
+// missing robots file justifies treating undeclared sitemaps as observed.
+export function unknownPolicy(session: CrawlSession) {
+  return [...session.policyNotes].some((note) => !/HTTP (404|410)\b/.test(note))
+}
+
+export async function llmsSeeds(
+  session: CrawlSession,
+  start: string,
+  home: string,
+  reasons: string[],
+) {
+  const gaps: string[] = []
+  const seeds = await seedFromSitemaps(session, start, home, gaps)
+  reasons.push(...session.policyNotes, ...gaps)
+  return { ...seeds, complete: !unknownPolicy(session) && !gaps.length }
+}
+
 export type JsonLdNode = Record<string, unknown> & { types: string[] }
 
 /** Parsed view of a fetched HTML document, bounded. */
@@ -76,31 +140,41 @@ export function parsePage(response: ResponseData) {
     }
   }
   const jsonLd: JsonLdNode[] = []
+  const nestedEntities = new WeakMap<JsonLdNode, string>()
+  const referencedAuthors = new Set<string>()
   let invalidJsonLd = 0
   for (const s of Array.from(
     document.querySelectorAll('script[type="application/ld+json"]'),
   ).slice(0, 30)) {
     try {
-      const queue: unknown[] = [JSON.parse(s.textContent ?? '')]
+      const queue: [unknown, string][] = [[JSON.parse(s.textContent ?? ''), '']]
       let visited = 0
       while (queue.length && visited++ < 500 && jsonLd.length < 200) {
-        const v = queue.shift()
-        if (Array.isArray(v)) queue.push(...v.slice(0, 50))
-        else if (v && typeof v === 'object') {
+        const [v, role] = queue.shift() ?? []
+        if (Array.isArray(v)) {
+          for (const item of v.slice(0, 50)) queue.push([item, role ?? ''])
+        } else if (v && typeof v === 'object') {
           const o = v as Record<string, unknown>
           const t = o['@type']
           const types = (Array.isArray(t) ? t : [t]).filter(
             (x): x is string => typeof x === 'string',
           )
-          if (types.length) jsonLd.push({ ...o, types })
-          if (o['@graph']) queue.push(o['@graph'])
+          if (role === 'author' && typeof o['@id'] === 'string')
+            referencedAuthors.add(o['@id'])
+          if (types.length) {
+            const node = { ...o, types }
+            if (role) nestedEntities.set(node, role)
+            jsonLd.push(node)
+          }
+          if (o['@graph']) queue.push([o['@graph'], role ?? ''])
           for (const key of [
             'mainEntity',
             'publisher',
             'author',
             'itemListElement',
           ])
-            if (o[key] && typeof o[key] === 'object') queue.push(o[key])
+            if (o[key] && typeof o[key] === 'object')
+              queue.push([o[key], role || key])
         }
       }
     } catch {
@@ -117,7 +191,8 @@ export function parsePage(response: ResponseData) {
     }))
   const meta = (selector: string) =>
     text(document.querySelector(selector)?.getAttribute('content'))
-  const links = Array.from(document.querySelectorAll('a[href]'))
+  const anchors = document.querySelectorAll('a[href]')
+  const links = Array.from(anchors)
     .slice(0, 1000)
     .flatMap((a) => {
       const url = abs(a.getAttribute('href'))
@@ -132,6 +207,8 @@ export function parsePage(response: ResponseData) {
   const main = document.querySelector('main,article,[role="main"]')
   for (const el of document.querySelectorAll('script,style,noscript,template'))
     el.remove()
+  if (!document.documentElement)
+    throw new GwgError('NO_TEXT', 'No HTML document element to inspect.')
   const words = (value: string | null | undefined) =>
     text(value, 400_000).split(/\s+/).filter(Boolean).length
   return {
@@ -150,9 +227,12 @@ export function parsePage(response: ResponseData) {
       ) ?? '',
     headings,
     links,
+    linksClipped: anchors.length > 1000,
     alternates,
     jsonLd,
     invalidJsonLd,
+    nestedEntities,
+    referencedAuthors,
     scripts,
     wordCount: words(document.body?.textContent),
     mainWordCount: main ? words(main.textContent) : 0,
@@ -199,8 +279,12 @@ export async function collectPages(
   const load = async (url: string) => {
     try {
       const { response, ms } = await fetcher.get(url)
-      if (!isHtml(response)) {
-        failures.push({ url, code: 'NOT_HTML' })
+      if (response.status !== 200 || !isHtml(response)) {
+        failures.push({
+          url,
+          code:
+            response.status === 200 ? 'NOT_HTML' : `HTTP_${response.status}`,
+        })
         return undefined
       }
       const page = { ...parsePage(response), ms }
@@ -219,7 +303,7 @@ export async function collectPages(
     reasons.push(`Only the first ${count} supplied URLs were inspected.`)
   if (failures.length)
     reasons.push('Some pages could not be fetched; see failures.')
-  return { pages, failures }
+  return { home, pages, failures }
 }
 
 export function hostOf(value: string) {
@@ -236,3 +320,135 @@ export const FETCHED_HTML_ONLY =
   'Fetched HTML only; JavaScript was not executed, so client-rendered content is not observed.'
 export const NO_VISIBILITY_CLAIM =
   'These observations describe what crawlers can read. They do not measure or guarantee inclusion or citation by any AI system.'
+
+/** Question-shaped heading text (starts with a question word or ends in "?"). */
+export const QUESTION =
+  /^(what|why|how|when|where|who|which|can|does|do|is|are|should|will)\b|\?$/i
+
+// A template or image credit can use the same CSS class as an article byline.
+export function editorialByline(scope: ParentNode) {
+  for (const el of scope.querySelectorAll(
+    '[rel~="author"],.author,.byline,[itemprop="author"]',
+  )) {
+    const candidate = text(el.textContent, 120)
+    if (
+      candidate &&
+      !/^(?:(?:site|website|theme|image|photo|design|template|illustration|graphics?|video|icons?)\s+(?:credits?(?:\s+to)?|by)|(?:powered|hosted|designed|built|developed|maintained|provided|sponsored|made)\s+by)\b/i.test(
+        candidate,
+      )
+    )
+      return candidate
+  }
+  return ''
+}
+
+/** Author signal from meta author, a byline element, or JSON-LD author. */
+export function authorOf(p: ParsedPage) {
+  return (
+    p.meta('meta[name="author" i]') ||
+    editorialByline(p.main ?? p.document) ||
+    p.jsonLd
+      .map((n) => n.author)
+      .map((a) =>
+        typeof a === 'string'
+          ? a
+          : a && typeof a === 'object'
+            ? String((a as { name?: unknown }).name ?? '')
+            : '',
+      )
+      .find(Boolean) ||
+    ''
+  )
+}
+
+/** Published and modified dates from meta tags, JSON-LD, or time elements. */
+export function datesOf(p: ParsedPage) {
+  const ld = (key: string) =>
+    (p.jsonLd.map((n) => n[key]).find((d) => typeof d === 'string') as
+      | string
+      | undefined) ?? ''
+  const published =
+    p.meta('meta[property="article:published_time" i]') ||
+    ld('datePublished') ||
+    text(
+      (p.main ?? p.document)
+        .querySelector(
+          'time[itemprop~="datePublished" i],time.published,time.dt-published',
+        )
+        ?.getAttribute('datetime'),
+      40,
+    )
+  const modified =
+    p.meta('meta[property="article:modified_time" i]') ||
+    ld('dateModified') ||
+    text(
+      (p.main ?? p.document)
+        .querySelector(
+          'time[itemprop~="dateModified" i],time.updated,time.dt-updated',
+        )
+        ?.getAttribute('datetime'),
+      40,
+    )
+  return { published, modified }
+}
+
+/**
+ * Put spaces around block elements so textContent does not run adjacent
+ * blocks together ("PriceIn stock"). Mutates the parsed document; idempotent
+ * enough for text matching (extra spaces collapse).
+ */
+export function spaceBlocks(document: ParsedPage['document']) {
+  for (const el of Array.from(
+    document.querySelectorAll(
+      'p,div,li,h1,h2,h3,h4,h5,h6,td,th,tr,dt,dd,br,section,article,header,footer,blockquote,figcaption,label,button,option',
+    ),
+  ).slice(0, 20_000)) {
+    el.before(' ')
+    el.after(' ')
+  }
+}
+
+/** Exclude explicit non-content elements without claiming to evaluate stylesheets. */
+export function removeHidden(document: ParsedPage['document']) {
+  for (const el of document.querySelectorAll(
+    '[hidden],[aria-hidden="true" i],[style]',
+  )) {
+    if (
+      el.hasAttribute('hidden') ||
+      el.getAttribute('aria-hidden')?.toLowerCase() === 'true' ||
+      /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!\s*important\s*)?(?:;|$)/i.test(
+        el.getAttribute('style') ?? '',
+      )
+    ) {
+      // Preserve the document shell when its entire content is hidden.
+      if (el === document.documentElement || el.tagName === 'BODY')
+        el.replaceChildren()
+      else el.remove()
+    }
+  }
+}
+
+/** Narrow the parsed page to its editorial content, preserving structured metadata.
+ * Apply only to pages used for content checks, never to link-discovery samples. */
+export function editorialPage(page: ParsedPage) {
+  removeHidden(page.document)
+  for (const el of page.document.querySelectorAll(
+    'nav,footer,[role="navigation"],[role="contentinfo"]',
+  ))
+    el.remove()
+  const main = page.document.querySelector('main,article,[role="main"]')
+  const scope = main ?? page.document.body
+  spaceBlocks(page.document)
+  const contains = (element: Element) =>
+    !!scope?.contains(element) && page.document.contains(element)
+  return {
+    ...page,
+    main,
+    scope,
+    headings: page.headings
+      .filter((h) => contains(h.element))
+      .map((h) => ({ ...h, text: text(h.element.textContent, 200) }))
+      .filter((h) => h.text),
+    links: page.links.filter((l) => contains(l.element)),
+  }
+}

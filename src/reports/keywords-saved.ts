@@ -28,10 +28,79 @@ export function requireStore(context: RunContext): LocalStore {
     )
   return context.store
 }
-export async function readList(store: LocalStore, name: string) {
-  const value = await store.read<KeywordList>(`keywords-${name}`)
-  if (!value || !Array.isArray(value.keywords))
-    throw new GwgError('LIST_MISSING', `Keyword list ${name} was not found.`)
+// Legacy lists may have no timestamp or store a calendar date. Do not
+// invent a save time, expose unknown fields or silently drop damaged terms.
+const record = z.strictObject({
+  name: z.string().optional(),
+  keywords: z.array(keyword).max(MAX_SAVED),
+  updatedAt: z
+    .union([z.iso.date(), z.iso.datetime({ offset: true })])
+    .optional(),
+})
+const recovery =
+  'Back up the local record and restore a verified copy before retrying. Do not share the file.'
+async function loadList(store: LocalStore, name: string, missingCode: string) {
+  let value: unknown
+  try {
+    value = await store.read<unknown>(`keywords-${name}`)
+  } catch (error) {
+    const code =
+      error instanceof GwgError &&
+      ['STORE_READ', 'STORE_FORMAT', 'STORE_LIMIT', 'UNSAFE_STORE'].includes(
+        error.code,
+      )
+        ? error.code
+        : 'STORE_READ'
+    throw new GwgError(
+      code,
+      `Cannot read the saved keyword list safely. ${recovery}`,
+    )
+  }
+  if (value === undefined) return
+  // Avoid validating unbounded arrays from manually edited files.
+  const terms =
+    value && typeof value === 'object' && 'keywords' in value
+      ? value.keywords
+      : undefined
+  if (Array.isArray(terms) && terms.length <= MAX_SAVED) {
+    const parsed = record.safeParse(value)
+    if (
+      parsed.success &&
+      (parsed.data.name === undefined || parsed.data.name === name)
+    ) {
+      const keywords = dedupe(parsed.data.keywords)
+      if (keywords.length === terms.length)
+        return { ...parsed.data, name, keywords }
+    }
+    // Older rank tracking clients expect KEYWORDS_MISSING for blank lists.
+    if (
+      missingCode === 'KEYWORDS_MISSING' &&
+      terms.length &&
+      terms.every((k) => typeof k === 'string' && !k.trim())
+    )
+      throw new GwgError(
+        missingCode,
+        'The saved keyword list contains no usable terms. Save at least one keyword first.',
+      )
+  }
+  throw new GwgError(
+    'LIST_INVALID',
+    `Check the list name, unique terms, date and saved fields. ${recovery}`,
+  )
+}
+export async function readList(
+  store: LocalStore,
+  name: string,
+  missingCode = 'LIST_MISSING',
+) {
+  const value = await loadList(store, name, missingCode)
+  if (!value)
+    throw new GwgError(
+      missingCode,
+      missingCode === 'KEYWORDS_MISSING'
+        ? 'No saved keyword list was found. Use keywords.lists with action list to check the saved names.'
+        : 'Keyword list was not found. Use keywords.lists with action list to check the saved names.',
+    )
   return value
 }
 /** Case-insensitive dedupe that keeps the first spelling. */
@@ -65,16 +134,36 @@ export const savedReport = define({
     if (action === 'list') {
       const ids = await store.ids('keywords-')
       const lists = []
+      let unreadable = 0
       for (const id of ids) {
-        const value = await store.read<KeywordList>(id)
-        if (value && Array.isArray(value.keywords))
+        const name = id.slice('keywords-'.length)
+        if (!listName.safeParse(name).success) {
+          unreadable++
+          continue
+        }
+        try {
+          const value = await readList(store, name)
           lists.push({
             name: value.name,
             keywords: value.keywords.length,
             updatedAt: value.updatedAt,
           })
+        } catch (error) {
+          if (!(error instanceof GwgError)) throw error
+          unreadable++
+        }
       }
-      return report('keywords.lists', { action, lists })
+      const result = report(
+        'keywords.lists',
+        { action, lists, unreadable },
+        unreadable
+          ? [
+              `${unreadable} saved keyword list records could not be read or validated. The inventory is incomplete. ${recovery}`,
+            ]
+          : [],
+      )
+      if (unreadable && !lists.length) result.coverage.status = 'unavailable'
+      return result
     }
     if (!list)
       throw new GwgError('INVALID_INPUT', `Provide list for action ${action}.`)
@@ -95,10 +184,9 @@ export const savedReport = define({
         `Provide keywords for action ${action}.`,
       )
     const existing =
-      (await store.read<KeywordList>(id))?.keywords ??
-      (action === 'remove' ? await readList(store, list) : undefined)
-        ?.keywords ??
-      []
+      action === 'add'
+        ? ((await loadList(store, list, 'LIST_MISSING'))?.keywords ?? [])
+        : (await readList(store, list)).keywords
     let next: string[]
     const reasons: string[] = []
     if (action === 'add') {
@@ -109,7 +197,7 @@ export const savedReport = define({
         )
       next = merged.slice(0, MAX_SAVED)
     } else {
-      const drop = new Set(keywords.map((k) => k.toLowerCase().trim()))
+      const drop = new Set(dedupe(keywords).map((k) => k.toLowerCase()))
       next = existing.filter((k) => !drop.has(k.toLowerCase()))
     }
     const value: KeywordList = {

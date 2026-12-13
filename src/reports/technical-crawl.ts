@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Page } from '../html.js'
 import { type Finding, GwgError, type Report } from '../model.js'
+import { googleNoindex } from '../robots-directives.js'
 import { LocalStore } from '../store.js'
 import type { RunContext } from './shared.js'
 
@@ -39,7 +40,7 @@ export function compactPage(p: Page): CrawlPage {
     title: p.title.slice(0, 300),
     description: p.description.slice(0, 300),
     canonical: p.canonicals[0] ?? '',
-    indexable: !p.robots.some((r) => /\b(noindex|none)\b/i.test(r)),
+    indexable: !googleNoindex(p.robots),
     h1: p.headings.length,
     words: p.wordCount,
     redirectedFrom: p.redirects[0]?.url ?? '',
@@ -87,8 +88,14 @@ export async function saveRecord(
   prefix: 'crawl' | 'index',
   scope: string,
   value: unknown,
+  previousId?: string,
 ) {
-  const id = `${prefix}-${scopeKey(scope)}-${Date.now()}-${randomUUID().slice(0, 6)}`
+  // Two local runs can finish in one millisecond. Keep the new observation
+  // ahead of the snapshot used for that run regardless of the UUID suffix.
+  const time = previousId
+    ? Math.max(Date.now(), stamp(previousId) + 1)
+    : Date.now()
+  const id = `${prefix}-${scopeKey(scope)}-${time}-${randomUUID().slice(0, 6)}`
   await storeOf(ctx).write(id, value)
   return id
 }
@@ -123,6 +130,16 @@ export function diffCrawls(before: CrawlRecord, after: CrawlRecord) {
     next = new Map(after.pages.map((p) => [p.url, p]))
   const added = after.pages.filter((p) => !old.has(p.url)).map((p) => p.url)
   const removed = before.pages.filter((p) => !next.has(p.url)).map((p) => p.url)
+  const failedAfter = new Map(after.failures.map((f) => [f.url, f.code]))
+  const failedBefore = new Map(before.failures.map((f) => [f.url, f.code]))
+  const absent = removed.map((url) => ({
+    url,
+    reason: failedAfter.has(url) ? 'fetch-failed' : 'not-in-sample',
+    code: failedAfter.get(url) ?? null,
+  }))
+  const recovered = added
+    .filter((u) => failedBefore.has(u))
+    .map((url) => ({ url, previousFailure: failedBefore.get(url) }))
   const changes: {
     url: string
     field: 'status' | 'title' | 'canonical' | 'indexable' | 'description'
@@ -150,6 +167,8 @@ export function diffCrawls(before: CrawlRecord, after: CrawlRecord) {
     after: { generatedAt: after.generatedAt, pages: after.pages.length },
     addedPages: added,
     removedPages: removed,
+    absent,
+    recovered,
     changes,
     newFindings: after.findings.filter((f) => !oldF.has(key(f))),
     absentFindings: before.findings.filter((f) => !newF.has(key(f))),
@@ -157,7 +176,9 @@ export function diffCrawls(before: CrawlRecord, after: CrawlRecord) {
   }
 }
 
-export function diffFindings(diff: ReturnType<typeof diffCrawls>): Finding[] {
+export function diffFindings(
+  diff: Pick<ReturnType<typeof diffCrawls>, 'changes'>,
+): Finding[] {
   const out: Finding[] = []
   for (const c of diff.changes) {
     if (c.field === 'status' && Number(c.after) >= 400)

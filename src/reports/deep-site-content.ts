@@ -12,7 +12,7 @@ import {
   sortFindings,
   tokens,
 } from './deep-site-lib.js'
-import { validateJsonLd } from './deep-site-schema.js'
+import { FAQ_SOURCE, validateJsonLd } from './deep-site-schema.js'
 import { type RunContext, resolveWindow, round } from './shared.js'
 
 const DAY = 86_400_000
@@ -28,6 +28,14 @@ export async function schemaReport(input: AcquireInput, ctx: RunContext) {
   const unknown = new Set<string>()
   for (const p of pages) {
     const blocks = p.extras?.jsonLd ?? []
+    if (
+      p.structuredData.blocks >
+        blocks.length + p.structuredData.invalidBlocks ||
+      p.structuredData.blocks >= 30
+    )
+      reasons.push(
+        'Some JSON-LD may be omitted by the per-page block or text limits.',
+      )
     if (p.structuredData.invalidBlocks)
       findings.push(
         finding(
@@ -42,7 +50,9 @@ export async function schemaReport(input: AcquireInput, ctx: RunContext) {
     const v = validateJsonLd(blocks)
     for (const t of v.unknownTypes) unknown.add(t)
     if (v.capped)
-      reasons.push('Some pages had more entities than were checked.')
+      reasons.push(
+        'Some pages exceeded the JSON-LD traversal or type limits. The checks cover up to 200 entities, 3,000 visits, 64 nesting levels, 100 array entries and 50 unknown type labels per page.',
+      )
     if (v.missingContext)
       findings.push(
         finding(
@@ -93,23 +103,35 @@ export async function schemaReport(input: AcquireInput, ctx: RunContext) {
         type: c.type,
         path: c.path,
         errors: c.errors,
-        warnings: c.topLevel ? c.warnings : [],
+        warnings: c.warnings,
       })),
     })
   }
   reasons.push(
     'Rules check presence and basic formats from Google Search Central guides as understood at build time. Google changes eligibility; confirm with the Rich Results Test.',
-    'FAQ rich results are limited to authoritative government and health sites, and HowTo rich results are no longer shown.',
+    'Google stopped showing FAQ rich results on May 7, 2026 and HowTo rich results in 2023; that markup can still describe the page but earns no rich result.',
     'Only JSON-LD is checked; Microdata and RDFa are not parsed.',
   )
+  if (
+    rows.length > 300 ||
+    findings.length > 1000 ||
+    acquired.failures.length > 100 ||
+    unknown.size > 50
+  )
+    reasons.push(
+      'Display limits apply to pages (300), findings (1000), failed requests (100) and unvalidated types (50). Narrow the sample to check individual rows.',
+    )
   if (unknown.size)
-    reasons.push('Some schema types have no rule here and were not validated.')
+    reasons.push(
+      'Some schema types have no applicable rule at this level and were not validated.',
+    )
   const result = report(
     'site.schema-validate',
     {
       start: acquired.start,
       pagesFetched: pages.length,
       pagesWithJsonLd: rows.length,
+      ...(typeCounts.FAQPage ? { faqEligibilitySource: FAQ_SOURCE } : {}),
       types: Object.fromEntries(
         Object.entries(typeCounts).sort((a, b) => a[0].localeCompare(b[0])),
       ),
@@ -136,9 +158,22 @@ function jsonLdDates(blocks: unknown[]) {
       return
     }
     const o = v as Record<string, unknown>
-    if (typeof o.datePublished === 'string') out.published.push(o.datePublished)
-    if (typeof o.dateModified === 'string') out.modified.push(o.dateModified)
-    for (const [k, c] of Object.entries(o)) if (k !== '@context') walk(c)
+    const types = [o['@type']].flat().map((t) => String(t).split('/').at(-1))
+    if (
+      types.some(
+        (t) =>
+          t &&
+          /^(?:[a-z]*Article|[a-z]*Posting|[a-z]*Page|Blog|Report|HowTo|Recipe|Product|Dataset)$/i.test(
+            t,
+          ),
+      )
+    ) {
+      if (typeof o.datePublished === 'string')
+        out.published.push(o.datePublished)
+      if (typeof o.dateModified === 'string') out.modified.push(o.dateModified)
+    }
+    walk(o['@graph'])
+    walk(o.mainEntity)
   }
   walk(blocks)
   return out
@@ -175,6 +210,8 @@ export async function freshnessReport(
     const sm = await readSitemaps(acquired.session, acquired.start, reasons)
     sitemapEntries = sm.entries.length
     for (const e of sm.entries) if (e.lastmod) lastmods.set(e.loc, e.lastmod)
+    for (const [url, date] of lastmods)
+      if (!Number.isFinite(parseDate(date))) lastmods.delete(url)
     // Uniform lastmod across most entries usually means it is generated.
     const counts = new Map<string, number>()
     for (const v of lastmods.values()) {
@@ -183,7 +220,8 @@ export async function freshnessReport(
     }
     const top = [...counts].sort((a, b) => b[1] - a[1])[0]
     if (top && lastmods.size >= 10 && top[1] / lastmods.size >= 0.8) {
-      const recent = now - parseDate(top[0]) < 3 * DAY
+      const recent =
+        parseDate(top[0]) <= now && now - parseDate(top[0]) < 3 * DAY
       findings.push(
         finding(
           recent ? 'sitemap-lastmod-autogenerated' : 'sitemap-lastmod-uniform',
@@ -199,13 +237,17 @@ export async function freshnessReport(
   const byUrl = aliases(pages)
   const rows = []
   for (const p of pages) {
-    if (p.status >= 400 || isNoindex(p)) continue
+    if (p.status !== 200 || isNoindex(p)) continue
     const ld = jsonLdDates(p.extras?.jsonLd ?? [])
     const markupPublished = (p.extras?.dates ?? [])
-      .filter((d) => d.source === 'meta:published' || d.source === 'time')
+      .filter(
+        (d) => d.source === 'meta:published' || d.source === 'time:published',
+      )
       .map((d) => d.value)
     const markupModified = (p.extras?.dates ?? [])
-      .filter((d) => d.source === 'meta:modified')
+      .filter(
+        (d) => d.source === 'meta:modified' || d.source === 'time:modified',
+      )
       .map((d) => d.value)
     const lastmod =
       lastmods.get(p.url) ??
@@ -219,7 +261,8 @@ export async function freshnessReport(
     const lastmodMs = lastmod ? parseDate(lastmod) : Number.NaN
     const headerMs = header ? Date.parse(header) : Number.NaN
     const contentDates = [...published, ...modified]
-    const latest = contentDates.length ? Math.max(...contentDates) : Number.NaN
+    const usableDates = contentDates.filter((t) => t <= now + DAY)
+    const latest = usableDates.length ? Math.max(...usableDates) : Number.NaN
     const ageDays = Number.isFinite(latest)
       ? Math.floor((now - latest) / DAY)
       : null
@@ -288,18 +331,26 @@ export async function freshnessReport(
     const titleYear = (p.title.match(/\b20\d{2}\b/g) ?? [])
       .map(Number)
       .filter((y) => y < year)
-    if (titleYear.length)
+    if (
+      titleYear.length &&
+      !p.title.includes(String(year)) &&
+      /\b(best|latest|current|top|new|pricing|updated|guide|comparison)\b/i.test(
+        p.title,
+      ) &&
+      !/\b(history|archive|retrospective|recap|report|review of|results)\b/i.test(
+        p.title,
+      )
+    )
       findings.push(
         finding(
           'title-year-outdated',
           p.url,
           `Title references ${titleYear.join(', ')}; the current year is ${year}.`,
-          'Update the content and title, or remove the year if the page is evergreen.',
+          'Confirm whether readers expect the current edition. Preserve the year for an intentional archive.',
         ),
       )
     const sensitiveOld =
-      (hits.length || oldYears.length) &&
-      (ageDays === null || ageDays > sensitiveDays)
+      hits.length && ageDays !== null && ageDays > sensitiveDays
     if (sensitiveOld)
       findings.push(
         finding(
@@ -323,12 +374,20 @@ export async function freshnessReport(
         : '',
       ageDays,
       timeSensitive: hits,
+      historicalYears: oldYears,
+      unclassifiedTimes: (p.extras?.dates ?? []).filter(
+        (d) => d.source === 'time',
+      ).length,
     })
   }
-  reasons.push(
+  if (rows.length < pages.length)
+    reasons.push(
+      `${String(pages.length - rows.length)} non-200 or noindex responses were excluded from content aging.`,
+    )
+  const notes = [
     'Dates come from markup, JSON-LD, sitemap lastmod, and HTTP Last-Modified. Content age is estimated from declared dates, not from comparing page versions.',
-    'HTTP Last-Modified is reported but not used for staleness; servers often set it to the deploy time.',
-  )
+    'HTTP Last-Modified is reported but not used for staleness. Unlabelled time elements, nested comments and reviews do not establish publication dates.',
+  ]
   const result = report(
     'site.freshness',
     {
@@ -342,8 +401,9 @@ export async function freshnessReport(
     },
     reasons,
     sortFindings(findings).slice(0, 1000),
+    notes,
   )
-  if (!pages.length) result.coverage.status = 'unavailable'
+  if (!rows.length) result.coverage.status = 'unavailable'
   return result
 }
 
@@ -368,7 +428,23 @@ export async function linkSuggestionsReport(
     { keepText: true, keepExtras: true },
   )
   const { pages, reasons } = acquired
-  const usable = pages.filter((p) => p.status < 400 && !isNoindex(p))
+  const usable = [
+    ...new Map(
+      pages
+        .filter((p) => p.status === 200 && !isNoindex(p))
+        .map((p) => [p.url, p]),
+    ).values(),
+  ]
+  const origins = new Map(usable.map((p) => [p.url, new URL(p.url).origin]))
+  const excludedTargets = new Set(
+    usable
+      .filter((p) => p.canonicals.some((c) => c !== p.url))
+      .map((p) => p.url),
+  )
+  if (excludedTargets.size)
+    reasons.push(
+      `${excludedTargets.size} pages pointing to a different canonical were skipped as targets.`,
+    )
   const byUrl = aliases(pages)
   // Term frequencies with field weights.
   const raw = usable.map((p) => {
@@ -448,7 +524,7 @@ export async function linkSuggestionsReport(
   for (const a of docs) {
     for (const b of docs) {
       if (a === b || linked.has(`${a.page.url}|${b.page.url}`)) continue
-      if (!a.norm || !b.norm) continue
+      if (!a.norm || !b.norm || excludedTargets.has(b.page.url)) continue
       let dot = 0
       const shared: [string, number][] = []
       for (const [t, w] of b.weights) {
@@ -458,7 +534,8 @@ export async function linkSuggestionsReport(
           shared.push([t, x * w])
         }
       }
-      const similarity = dot / (a.norm * b.norm)
+      if (!dot) continue
+      const similarity = Math.min(1, dot / (a.norm * b.norm))
       if (similarity < minScore) continue
       const d = demand.get(b.page.url)
       const demandBoost = d
@@ -520,15 +597,28 @@ export async function linkSuggestionsReport(
   )
   const perSourceCount = new Map<string, number>()
   const suggestions: Suggestion[] = []
-  for (const c of candidates) {
-    if (suggestions.length >= maxSuggestions) break
-    const k = perSourceCount.get(c.source) ?? 0
-    if (k >= perSource) continue
-    perSourceCount.set(c.source, k + 1)
-    suggestions.push(c)
+  const crossOriginSuggestions: Suggestion[] = []
+  let crossOriginCandidates = 0
+  for (const crossOrigin of [false, true]) {
+    for (const c of candidates) {
+      const different = origins.get(c.source) !== origins.get(c.target)
+      if (different !== crossOrigin) continue
+      if (different) crossOriginCandidates++
+      if (suggestions.length + crossOriginSuggestions.length >= maxSuggestions)
+        continue
+      const k = perSourceCount.get(c.source) ?? 0
+      if (k >= perSource) continue
+      perSourceCount.set(c.source, k + 1)
+      if (different) crossOriginSuggestions.push(c)
+      else suggestions.push(c)
+    }
   }
+  if (crossOriginCandidates)
+    reasons.push(
+      'Cross-origin suggestions from explicit URL lists are separate, with remaining slots after same-origin links. Confirm ownership and relevance before linking.',
+    )
   reasons.push(
-    'Suggestions use TF-IDF cosine similarity of fetched titles, headings, and body text. Terms on every page (navigation) are ignored. Relevance is a heuristic; review each suggestion in context.',
+    'Suggestions use TF-IDF cosine similarity of fetched titles, headings, and body text. Terms on every page are ignored with three or more usable pages. Relevance is a heuristic; review each suggestion in context.',
     'score = similarity x demandBoost; demandBoost = 1 + log10(1 + impressions) / 4, plus 0.25 when the target averages position 4-20 (1 without Search Console).',
   )
   if (usable.length < 3)
@@ -539,13 +629,15 @@ export async function linkSuggestionsReport(
       start: acquired.start,
       pagesCompared: usable.length,
       existingLinks: linked.size,
-      candidates: candidates.length,
+      candidates: candidates.length - crossOriginCandidates,
+      crossOriginCandidates,
+      crossOriginSuggestions,
       parameters: { minScore, perSource, maxSuggestions },
       suggestions,
       failures: acquired.failures.slice(0, 100),
     },
     reasons,
   )
-  if (!pages.length) result.coverage.status = 'unavailable'
+  if (usable.length < 2) result.coverage.status = 'unavailable'
   return result
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { largeId } from './crawl-large.js'
 import { canonicalReport } from './deep-site-canonical.js'
 import {
   freshnessReport,
@@ -7,6 +8,7 @@ import {
 } from './deep-site-content.js'
 import { hreflangReport } from './deep-site-hreflang.js'
 import { indexNowReport } from './deep-site-indexnow.js'
+import { returnStates, savedHreflang } from './saved-hreflang.js'
 import { day, define, site, url } from './shared.js'
 
 const scope = {
@@ -44,25 +46,124 @@ export const reports = [
     category: 'site',
     requires: ['web'],
     description:
-      'Validate hreflang in HTML and sitemaps: language/region codes, self references, return links, x-default, conflicts, and targets that redirect, error, are noindex, or canonicalize elsewhere.',
+      'Validate hreflang codes, self references, return links, conflicts, x-default and target health across HTML, HTTP Link headers and sitemaps. Supply a completed crawlId for offline analysis by language and return status.',
     schema: z
       .strictObject({
         ...scope,
         sitemap: url.optional().describe('Sitemap with xhtml:link alternates'),
         maxTargets,
+        crawlId: largeId.optional(),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe('Saved alternate rows per page, default 25'),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .max(300000000)
+          .optional()
+          .describe('Matching saved rows to skip'),
+        problemsOnly: z
+          .boolean()
+          .optional()
+          .describe('Saved rows with findings only'),
+        language: z
+          .string()
+          .trim()
+          .min(1)
+          .max(40)
+          .optional()
+          .describe('Exact alternate label, ignoring case, in saved results'),
+        channel: z
+          .enum(['page', 'sitemap'])
+          .optional()
+          .describe('Saved page or sitemap declarations'),
+        returnStatus: z
+          .enum(returnStates)
+          .optional()
+          .describe('Saved return-link verdict'),
       })
-      .refine(needsScope, scopeMessage),
-    run: (input, ctx) => hreflangReport(input, ctx),
+      .refine(
+        (v) =>
+          v.crawlId
+            ? [
+                v.sitemap,
+                v.urls,
+                v.maxDepth,
+                v.maxPages,
+                v.seedSitemaps,
+                v.maxTargets,
+              ].every((x) => x === undefined)
+            : needsScope(v) &&
+              [
+                v.limit,
+                v.offset,
+                v.problemsOnly,
+                v.channel,
+                v.language,
+                v.returnStatus,
+              ].every((x) => x === undefined),
+        {
+          message:
+            'Provide url or urls for a live check. Use crawlId with an optional exact start url and saved filters for offline analysis.',
+        },
+      ),
+    run: (input, ctx) =>
+      input.crawlId
+        ? savedHreflang(input.crawlId, input, ctx)
+        : hreflangReport(input, ctx),
   }),
   define({
     id: 'site.canonicals',
     category: 'site',
     requires: ['web'],
     description:
-      'Find canonical chains and loops, canonicals to redirected, noindex, error, or robots-blocked URLs, protocol/host/trailing-slash mismatches, non-canonical sitemap URLs, and internal links to non-canonical URLs.',
+      'Check canonical chains, loops, conflicts, redirects, noindex, errors, blocked targets, URL mismatches, sitemaps and internal links. Use crawlId for an offline graph of a completed large crawl including HTTP Link declarations.',
     schema: z
-      .strictObject({ ...scope, maxTargets })
-      .refine(needsScope, scopeMessage),
+      .strictObject({
+        ...scope,
+        maxTargets,
+        crawlId: largeId.optional(),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe('Saved rows per page, default 25'),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .max(1000000)
+          .optional()
+          .describe('Skip this many matching saved rows'),
+        problemsOnly: z
+          .boolean()
+          .optional()
+          .describe('Only saved pages with findings'),
+      })
+      .refine(
+        (v) =>
+          v.crawlId
+            ? [
+                v.urls,
+                v.maxDepth,
+                v.maxPages,
+                v.seedSitemaps,
+                v.maxTargets,
+              ].every((x) => x === undefined)
+            : needsScope(v) &&
+              [v.limit, v.offset, v.problemsOnly].every((x) => x === undefined),
+        {
+          message:
+            'Use url or urls for a live check. Use crawlId with optional start url, limit, offset and problemsOnly for saved analysis.',
+        },
+      ),
     run: (input, ctx) => canonicalReport(input, ctx),
   }),
   define({
@@ -70,7 +171,7 @@ export const reports = [
     category: 'site',
     requires: ['web'],
     description:
-      'Compare visible dates, JSON-LD datePublished/dateModified, sitemap lastmod, and HTTP Last-Modified. Flags stale pages, conflicting or future dates, generated sitemap lastmod, outdated title years, and old pages with time-sensitive wording.',
+      'Compare declared publication and update dates with sitemap lastmod and HTTP Last-Modified. Flags stale pages, conflicting or future dates, generated sitemap lastmod, outdated title years, and old pages with time-sensitive wording.',
     schema: z
       .strictObject({
         ...scope,
@@ -83,9 +184,9 @@ export const reports = [
   define({
     id: 'site.link-suggestions',
     category: 'site',
-    requires: ['web', 'google-search-console'],
+    requires: ['web'],
     description:
-      'Suggest internal links (source page, target page, anchor text) from TF-IDF content similarity across a crawl, skipping pairs already linked. Optional Search Console demand boosts targets with impressions. Search Console is optional.',
+      'Suggest internal links (source page, target page, anchor text) from TF-IDF content similarity across a crawl, skipping pairs already linked. Optional Search Console demand boosts targets with impressions.',
     schema: z
       .strictObject({
         ...scope,
@@ -105,7 +206,7 @@ export const reports = [
     category: 'site',
     requires: ['web'],
     description:
-      "Prepare an IndexNow notification for changed URLs (a list, or sitemap URLs with lastmod since a date) and verify the key file. Dry run by default; only submit: true sends it. This is the package's only write action.",
+      'Prepare an IndexNow notification for changed URLs (a list, or sitemap URLs with lastmod since a date) and verify the key file. Dry run by default; only submit: true sends it. Use expectedBatch to detect changes to the approved URL list.',
     schema: z.strictObject({
       url: url.describe('Site URL; submitted URLs must share its host'),
       urls: z.array(url).min(1).max(10000).optional(),
@@ -119,6 +220,13 @@ export const reports = [
         .optional()
         .describe('IndexNow key; defaults to INDEXNOW_KEY'),
       keyLocation: url.optional(),
+      expectedBatch: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional()
+        .describe(
+          'Optional batchDigest from the reviewed dry run. A different ordered list stops before submission.',
+        ),
       submit: z
         .boolean()
         .optional()

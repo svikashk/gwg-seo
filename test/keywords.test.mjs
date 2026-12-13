@@ -294,10 +294,7 @@ test('keyword reports are registered with categories and requirements', () => {
     assert.ok(ids[id], id)
   assert.equal(ids['bing.overview'].category, 'search')
   assert.deepEqual(ids['bing.overview'].requires, ['bing-webmaster'])
-  assert.deepEqual(ids['keywords.new-targets'].requires, [
-    'dataforseo',
-    'google-search-console',
-  ])
+  assert.deepEqual(ids['keywords.new-targets'].requires, ['dataforseo'])
 })
 
 test('paid reports refuse to run without allowPaid and before any request', async () => {
@@ -369,7 +366,8 @@ test('keywords.ideas returns normalized ideas sorted by volume with cost', async
   )
   assert.equal(r.data.keywords[0].intent, 'commercial')
   assert.equal(r.data.keywords[0].difficulty, 80)
-  assert.equal(r.coverage.status, 'partial')
+  assert.equal(r.coverage.status, 'complete')
+  assert.match(r.coverage.notes[0], /estimates/)
   const call = calls.findLast((c) => c.path?.includes('keyword_ideas'))
   assert.deepEqual(call.task.keywords, ['crm'])
 })
@@ -388,6 +386,8 @@ test('keywords.volume reports volumes and keywords without data', async () => {
   assert.equal(r.data.keywords[0].searchVolume, 100000)
   assert.equal(r.data.keywords[0].monthlySearches[0].searchVolume, 99000)
   assert.deepEqual(r.data.missing, ['unknown term'])
+  assert.equal(r.coverage.status, 'partial')
+  assert.match(r.coverage.notes.join(' '), /rounded/)
   const call = calls.findLast((c) => c.path?.includes('search_volume'))
   assert.equal(call.task.location_code, 2826)
   assert.equal(call.task.language_code, 'en')
@@ -622,4 +622,40 @@ test('bing.overview aggregates weekly buckets and flags crawl errors', async () 
     }),
   )
   assert.equal(empty.coverage.status, 'unavailable')
+})
+
+test('Bing keeps available sections and distinguishes an omitted metric from zero', async () => {
+  const r = await runReport(
+    'bing.overview',
+    { siteUrl: 'https://example.com/' },
+    ctx({
+      fetch: async (url) => {
+        const name = new URL(url).pathname.split('/').at(-1)
+        if (name === 'GetRankAndTrafficStats')
+          return new Response(null, { status: 503 })
+        if (name === 'GetQueryStats') return Response.json({ d: [null] })
+        if (name === 'GetPageStats')
+          return Response.json({
+            d: [5, -1].map((pos) => ({
+              Query: 'https://example.com/',
+              Clicks: 0,
+              Impressions: 10,
+              AvgImpressionPosition: pos,
+            })),
+          })
+        if (name === 'GetCrawlStats')
+          return Response.json({
+            d: [{ Date: msDate('2026-12-01'), Code4xx: 1 }],
+          })
+        return Response.json({ d: [] })
+      },
+    }),
+  )
+  assert.deepEqual(r.data.failures, ['GetRankAndTrafficStats', 'GetQueryStats'])
+  assert.equal(r.data.totals.clicks, null)
+  assert.equal(r.data.topPages[0].avgImpressionPosition, null)
+  assert.equal(r.data.topPages[0].clicks, 0)
+  assert.equal(r.data.crawl[0].code5xx, null)
+  assert.match(r.findings[0].observation, /unknown/)
+  assert.equal(r.coverage.status, 'partial')
 })

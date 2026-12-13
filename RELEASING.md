@@ -15,6 +15,13 @@ against fixtures only; live-account smoke tests are still pending. Google
 integrations are explicitly marked as a preview without live-account validation.
 Local checks cover Node 22.19.0 and 26.8.1; GitHub-hosted CI was unable to start.
 
+The owner authorized the integrated 0.6.0 release on 2026-12-13. It includes
+the unpublished 0.5.0 changes. Limited live service-account reads covered
+Search Console and GA4. The GA4 control used page_view. The authorized
+HubSpot sample contained no associated deals. Positive deal attribution,
+business conversion outcomes and paid provider responses remain fixture-tested.
+The local benchmark compares GWG builds only.
+
 1. Review the replacement's implementation, evidence limits, license, README,
    privacy policy, and packed files. Run a live Google account and property smoke
    test if Google reports will be part of the release promise. Automated tests
