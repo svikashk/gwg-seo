@@ -249,7 +249,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `site.crawl-list` | snapshots | List saved crawl snapshots for a start URL, newest first. With large=true, include disk-backed crawls and their resume status. |
 | `site.crawl-save` | web, snapshots | Crawl a site and save a compact local snapshot for later comparison with site.crawl-compare. |
 | `site.crawl-watch` | web, snapshots | Crawl, compare with the latest saved crawl of the same start URL (status regressions, new noindex, canonical changes, new findings), and save the new crawl. |
-| `site.cwv-history` | google-api-key | Field Core Web Vitals over time for an origin or URL from the Chrome UX Report History API: weekly p75 series for LCP, INP, CLS, FCP and TTFB, the latest good/needs-improvement/poor split, status against Google thresholds, and regressions. Free API; needs GOOGLE_API_KEY. |
+| `site.cwv-history` | google-api-key | Field Core Web Vitals and regressions from CrUX History for one origin or URL. Preview saved crawl samples offline, then confirm URL checks by template and device. Google reads require GOOGLE_API_KEY. |
 | `site.dns` | web | Look up A, AAAA, CNAME, MX, NS, TXT, CAA and SOA records for a domain and check email authentication: SPF (with the 10-lookup limit counted through includes), DMARC policy and reporting, and DKIM for selectors you name. |
 | `site.finding-guide` | none | Explain a finding code: what it means, why it matters, how to verify it, and common false positives. Omit code to list all. |
 | `site.finding-urls` | web, snapshots | List the exact URLs behind one finding code, from a saved crawl snapshot or a fresh crawl. |
@@ -547,6 +547,10 @@ If a sentence says “Acme was founded in 2020” and your supplied year is 2021
 For change analysis, hold the domains, competitor set, prompts, models, samples and settings constant. The nearest matching run before `changedAt` serves as a baseline. Without that timestamp the report uses the nearest earlier match. Gains and losses require complete sampling on both sides and a move through zero. A large observed move is a review flag, not a statistical test. A deployment can coincide with an answer change for many reasons.
 
 The URL ledger selects the latest matching prompt set by default. Use `promptSetKey` for a different series. It excludes untyped legacy links, flags unresolved Gemini destinations and avoids loss findings for incomplete series. An optional GA4 property adds host-and-path referral counts in a separate window. Check event-host behavior on multi-domain properties before summing sessions.
+
+## Core Web Vitals by page group
+
+[Preview a sample and inspect field performance](docs/crux-samples.md) with `site.cwv-history`. Run it locally with `url` and `crawlId` for an offline selection. Review the proposed Google reads before confirming. Use `reviewCruxExport` to recheck a saved batch in Node without a key.
 
 ## Browser rendering (optional)
 

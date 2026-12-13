@@ -85,6 +85,7 @@ export {
   analyzeCrmPipeline,
   landingPath,
 } from './reports/crm-analysis.js'
+export { reviewCruxExport } from './reports/crux-sample-analysis.js'
 export { classifyQuery } from './reports/deep-search-classify.js'
 export type {
   CruxHistorySummary,

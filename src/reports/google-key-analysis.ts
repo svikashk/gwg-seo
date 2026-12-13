@@ -1,4 +1,10 @@
 import type { Finding } from '../model.js'
+import {
+  CWV_METRICS,
+  type CwvStatus,
+  cwvRegression,
+  cwvStatus,
+} from './crux-rules.js'
 import { finding } from './search-lib.js'
 import { pctChange, round } from './shared.js'
 
@@ -10,47 +16,7 @@ import { pctChange, round } from './shared.js'
 
 // ---------- Chrome UX Report History ----------
 
-export type CwvStatus = 'good' | 'needs-improvement' | 'poor'
-
-/** Google's Core Web Vitals thresholds: good is <= good, poor is > poor. */
-export const CWV_METRICS = [
-  {
-    key: 'largest_contentful_paint',
-    name: 'LCP',
-    unit: 'ms',
-    good: 2500,
-    poor: 4000,
-  },
-  {
-    key: 'interaction_to_next_paint',
-    name: 'INP',
-    unit: 'ms',
-    good: 200,
-    poor: 500,
-  },
-  {
-    key: 'cumulative_layout_shift',
-    name: 'CLS',
-    unit: 'score',
-    good: 0.1,
-    poor: 0.25,
-  },
-  {
-    key: 'first_contentful_paint',
-    name: 'FCP',
-    unit: 'ms',
-    good: 1800,
-    poor: 3000,
-  },
-  {
-    key: 'experimental_time_to_first_byte',
-    name: 'TTFB',
-    unit: 'ms',
-    good: 800,
-    poor: 1800,
-  },
-] as const
-
+export { CWV_METRICS, type CwvStatus, cwvStatus }
 export type CwvMetricKey = (typeof CWV_METRICS)[number]['key']
 
 export type CwvMetricSummary = {
@@ -97,15 +63,6 @@ export type CruxHistorySummary = {
   }
   metrics: CwvMetricSummary[]
   findings: Finding[]
-}
-
-/** Status of a p75 against Google's thresholds. */
-export function cwvStatus(
-  value: number,
-  thresholds: { good: number; poor: number },
-): CwvStatus {
-  if (value <= thresholds.good) return 'good'
-  return value > thresholds.poor ? 'poor' : 'needs-improvement'
 }
 
 /** CrUX sends numbers, numeric strings, "NaN" strings and null for gaps. */
@@ -228,20 +185,11 @@ export function summarizeCruxHistory(record: unknown): CruxHistorySummary {
       : undefined
     const trend = { vs4PeriodsEarlier: step(earlier), vsFirst: step(valid[0]) }
     const t4 = trend.vs4PeriodsEarlier
-    const leftGood = !!(
+    const regressed = !!(
       t4 &&
       latest &&
-      t4.fromStatus === 'good' &&
-      latest.status !== 'good'
+      cwvRegression(t4.fromP75, latest.p75, thresholds)
     )
-    const worsened = !!(
-      t4 &&
-      latest &&
-      latest.status !== 'good' &&
-      t4.fromP75 > 0 &&
-      latest.p75 >= t4.fromP75 * 1.2
-    )
-    const regressed = leftGood || worsened
     const failing = latest?.status === 'poor'
     const formLabel = formFactor.toLowerCase().replace(/_/g, ' ')
     if (regressed && t4 && latest)

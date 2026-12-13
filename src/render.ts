@@ -20,6 +20,37 @@ function mainTable(r: Report): {
   columns?: string[]
 } {
   const d = fields(r)
+  if (r.id === 'site.cwv-history' && record(d.sample)) {
+    const analysis = d.analysis
+    if (record(analysis) && rows(analysis.rows)) {
+      const pages = rows(d.pages) ? d.pages : []
+      return {
+        key: 'Field readings by sampled URL',
+        items: analysis.rows.map((row, i) => ({
+          url: row.url,
+          template: row.template,
+          formFactor: d.formFactor,
+          end: analysis.end,
+          status: row.status,
+          lcpMs: row.lcp,
+          inpMs: row.inp,
+          cls: row.cls,
+          comparable: row.comparable,
+          regressed: row.regressed,
+          reason: pages[i]?.reason ?? null,
+        })),
+      }
+    }
+    if (rows(d.sample.selected))
+      return {
+        key: 'Offline CrUX selection',
+        items: d.sample.selected.map((row) => ({
+          ...row,
+          formFactor: d.formFactor,
+          mode: 'preview',
+        })),
+      }
+  }
   if (
     r.id === 'issues.outcomes' &&
     record(d.controlSummary) &&
@@ -429,6 +460,24 @@ function highlights(value: Report) {
     const v = d[key]
     if ((typeof v === 'string' && v.trim()) || typeof v === 'number')
       items.push(`${title(key)}: ${v}`)
+  }
+  if (value.id === 'site.cwv-history' && record(d.sample)) {
+    items.push(
+      `CrUX ${text(d.sample.mode)} · ${text(d.formFactor)} · ${text(d.requests)} of ${text(d.sample.maxRequests)} possible requests`,
+    )
+    if (record(d.analysis)) {
+      if (rows(d.analysis.groups))
+        for (const g of d.analysis.groups) {
+          items.push(
+            `${text(g.template)} · ${text(g.assessed)} of ${text(g.selected)} assessed · ${text(g.poor)} poor · ${text(g.needsImprovement)} need improvement`,
+          )
+        }
+      if (rows(d.analysis.checks))
+        for (const c of d.analysis.checks.slice(0, 3))
+          items.push(
+            `${text(c.metric)} outside good on ${text(c.affected)} of ${text(c.observed)} measured pages in ${text(c.template)}. Inspect ${text(c.exampleUrl)}. ${text(c.action)}`,
+          )
+    }
   }
   if (value.id === 'ai.visibility-score' && record(d.review)) {
     const review = d.review

@@ -15,12 +15,13 @@ const corrupt = () =>
 
 // Keep counts, then retain only the chosen groups' lowest URL hashes. Even a
 // million pages under one path require at most maxPages candidate URLs.
-export async function renderSample(
+export async function selectCrawlSample<T extends object>(
   ctx: RunContext,
   crawlId: string,
   start: string,
   maxPages: number,
-  timeoutMs: number,
+  purpose: 'render-sample-v1' | 'crux-sample-v1',
+  limits: T,
   templateOffset: number,
   confirmSample?: string,
 ) {
@@ -103,11 +104,6 @@ export async function renderSample(
     template: key,
     eligible,
     selected: 0,
-    compared: 0,
-    failed: 0,
-    unattempted: 0,
-    withFindings: 0,
-    withBlockedRequests: 0,
   }))
   const order = []
   const target = Math.min(
@@ -137,20 +133,10 @@ export async function renderSample(
   const selected = order.map(({ group, index }) => {
     const item = slots.get(group.template)?.[index]
     if (!item) throw corrupt()
-    group.unattempted++
     return { url: item.url, template: group.template }
   })
-  const limits = {
-    templateOffset,
-    maxPages,
-    timeoutMs,
-    networkTimeoutMs: ctx.network?.timeoutMs ?? 15000,
-    maxRequests: ctx.network?.maxRequests ?? 250,
-    maxBytes: ctx.network?.maxBytes ?? 32_000_000,
-    allowPrivate: ctx.network?.allowPrivate === true,
-  }
   const digest = hash(
-    JSON.stringify(['render-sample-v1', meta, state, source, limits, selected]),
+    JSON.stringify([purpose, meta, state, source, limits, selected]),
   )
   if (confirmSample && confirmSample !== digest)
     throw new GwgError(
@@ -158,7 +144,6 @@ export async function renderSample(
       'The crawl or settings changed. Preview again without confirmSample and review the selected pages.',
     )
   return {
-    mode: confirmSample ? 'render' : 'preview',
     crawlId,
     digest,
     completedAt: state.updatedAt,
@@ -175,5 +160,48 @@ export async function renderSample(
     limits,
     selected,
     groups,
+  }
+}
+
+export async function renderSample(
+  ctx: RunContext,
+  crawlId: string,
+  start: string,
+  maxPages: number,
+  timeoutMs: number,
+  templateOffset: number,
+  confirmSample?: string,
+) {
+  const limits = {
+    templateOffset,
+    maxPages,
+    timeoutMs,
+    networkTimeoutMs: ctx.network?.timeoutMs ?? 15000,
+    maxRequests: ctx.network?.maxRequests ?? 250,
+    maxBytes: ctx.network?.maxBytes ?? 32_000_000,
+    allowPrivate: ctx.network?.allowPrivate === true,
+  }
+
+  const plan = await selectCrawlSample(
+    ctx,
+    crawlId,
+    start,
+    maxPages,
+    'render-sample-v1',
+    limits,
+    templateOffset,
+    confirmSample,
+  )
+  return {
+    ...plan,
+    mode: confirmSample ? 'render' : 'preview',
+    groups: plan.groups.map((g) => ({
+      ...g,
+      compared: 0,
+      failed: 0,
+      unattempted: g.selected,
+      withFindings: 0,
+      withBlockedRequests: 0,
+    })),
   }
 }

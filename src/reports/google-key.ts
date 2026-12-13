@@ -1,10 +1,11 @@
 import { z } from 'zod'
 import { GwgError, report, webUrl } from '../model.js'
 import { googleKeyJson } from '../providers/google-key.js'
+import { largeId } from './crawl-large.js'
+import { cruxSample, queryCrux } from './crux-sample.js'
 import {
   CWV_METRICS,
   hostOf,
-  summarizeCruxHistory,
   summarizeEntities,
 } from './google-key-analysis.js'
 import { define, type IssueEntry } from './shared.js'
@@ -15,8 +16,6 @@ import { define, type IssueEntry } from './shared.js'
  * Search API for how Google's public entity graph sees a brand or person.
  */
 
-const CRUX =
-  'https://chromeuxreport.googleapis.com/v1/records:queryHistoryRecord'
 const KG = 'https://kgsearch.googleapis.com/v1/entities:search'
 
 function httpOrigin(raw: string): string {
@@ -32,7 +31,7 @@ export const reports = [
     category: 'site',
     requires: ['google-api-key'],
     description:
-      'Field Core Web Vitals over time for an origin or URL from the Chrome UX Report History API: weekly p75 series for LCP, INP, CLS, FCP and TTFB, the latest good/needs-improvement/poor split, status against Google thresholds, and regressions. Free API; needs GOOGLE_API_KEY.',
+      'Field Core Web Vitals and regressions from CrUX History for one origin or URL. Preview saved crawl samples offline, then confirm URL checks by template and device. Google reads require GOOGLE_API_KEY.',
     schema: z
       .strictObject({
         origin: z
@@ -47,6 +46,36 @@ export const reports = [
           .max(2048)
           .optional()
           .describe('A single page URL; low-traffic pages often have no data'),
+        crawlId: largeId
+          .optional()
+          .describe(
+            'Use the completed crawl and its exact start URL for an offline preview of sampled CrUX URL requests.',
+          ),
+        maxPages: z
+          .number()
+          .int()
+          .min(1)
+          .max(25)
+          .optional()
+          .describe(
+            'With crawlId only. At most one CrUX request per page after confirmation. Default 5.',
+          ),
+        templateOffset: z
+          .number()
+          .int()
+          .min(0)
+          .max(999999)
+          .optional()
+          .describe(
+            'Preview another batch with nextTemplateOffset. Omit confirmSample.',
+          ),
+        confirmSample: z
+          .string()
+          .regex(/^[0-9a-f]{64}$/)
+          .optional()
+          .describe(
+            'After reviewing the selected public URLs and quota, provide the CrUX preview digest to send the batch to Google.',
+          ),
         formFactor: z
           .enum(['PHONE', 'DESKTOP', 'TABLET', 'ALL_FORM_FACTORS'])
           .optional()
@@ -65,6 +94,28 @@ export const reports = [
     run: async (input, ctx) => {
       const formFactor = input.formFactor ?? 'ALL_FORM_FACTORS'
       const count = input.collectionPeriodCount ?? 25
+      if (input.crawlId) {
+        if (!input.url)
+          throw new GwgError(
+            'INVALID_INPUT',
+            'Pass the exact crawl start URL in url instead of origin.',
+          )
+        return cruxSample(
+          { ...input, crawlId: input.crawlId, url: input.url },
+          formFactor,
+          count,
+          ctx,
+        )
+      }
+      if (
+        input.maxPages !== undefined ||
+        input.templateOffset !== undefined ||
+        input.confirmSample
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Batch settings require a completed crawlId.',
+        )
       let target:
         | { url: string; origin?: undefined }
         | { origin: string; url?: undefined }
@@ -72,27 +123,13 @@ export const reports = [
         httpOrigin(input.url)
         target = { url: webUrl(input.url) }
       } else target = { origin: httpOrigin(input.origin ?? '') }
-      const body: Record<string, unknown> = {
-        ...target,
-        metrics: CWV_METRICS.map((m) => m.key),
-        collectionPeriodCount: count,
-      }
-      if (formFactor !== 'ALL_FORM_FACTORS') body.formFactor = formFactor
       const reasons: string[] = []
       const notes = [
         'Chrome UX Report data comes from opted-in Chrome users only; each point is a 28-day window and windows advance weekly, so neighbouring points overlap.',
         'p75 values are the 75th percentile of real-user experiences, the same basis Google uses for the Core Web Vitals assessment.',
       ]
-      const response = await googleKeyJson(
-        {
-          provider: 'Chrome UX Report',
-          endpoint: CRUX,
-          body,
-          maxBytes: 4_000_000,
-        },
-        ctx,
-      )
-      if (!response.ok) {
+      const response = await queryCrux(target, formFactor, count, ctx)
+      if (response.state === 'absent') {
         const where = target.url ?? target.origin
         const suggestion = target.url
           ? { origin: new URL(target.url).origin }
@@ -119,22 +156,8 @@ export const reports = [
         r.coverage.status = 'unavailable'
         return r
       }
-      const summary = summarizeCruxHistory(response.data.record)
-      const returned = summary.target.url ?? summary.target.origin
-      const requested = target.url ?? target.origin
-      let sameTarget = false
-      try {
-        sameTarget =
-          !!returned &&
-          new URL(returned).href === new URL(requested).href &&
-          !!target.url === !!summary.target.url &&
-          summary.formFactor === formFactor
-      } catch {}
-      if (
-        !sameTarget ||
-        !summary.periods.length ||
-        !summary.metrics.some((m) => m.latest)
-      ) {
+      if (response.state !== 'observed') {
+        const sameTarget = response.state === 'invalid'
         const r = report(
           'site.cwv-history',
           { target, formFactor, available: false, periods: [], metrics: [] },
@@ -147,6 +170,7 @@ export const reports = [
         r.coverage.status = 'unavailable'
         return r
       }
+      const summary = response.summary
       for (const m of summary.metrics) {
         const gaps = m.series.length - m.periodsWithData
         if (gaps)

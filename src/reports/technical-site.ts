@@ -18,6 +18,7 @@ import {
 import { Network } from '../network.js'
 import { pagespeedKey } from '../providers/google-key.js'
 import { providerJson } from '../providers/http.js'
+import { template } from './path-template.js'
 import type { RunContext } from './shared.js'
 import { compactPage } from './technical-crawl.js'
 
@@ -208,11 +209,8 @@ function similarity(a: Set<string>, b: Set<string>) {
   for (const x of a) if (b.has(x)) shared++
   return shared / (a.size + b.size - shared)
 }
-export function template(url: string) {
-  const parts = new URL(url).pathname.split('/').filter(Boolean)
-  if (!parts.length) return '/'
-  return `/${[...parts.slice(0, -1), '*'].join('/')}`
-}
+
+export { template }
 
 export async function pseoAudit(
   input: {

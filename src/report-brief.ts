@@ -151,7 +151,7 @@ export function briefReport(report: Report) {
     }
   }
   if (
-    report.id === 'site.render-compare' &&
+    ['site.render-compare', 'site.cwv-history'].includes(report.id) &&
     data.sample &&
     typeof data.sample === 'object'
   ) {
@@ -171,6 +171,38 @@ export function briefReport(report: Report) {
         { ref: `/data/sample/${key}`, value: sample[key] },
         200,
       )
+    }
+  }
+  if (
+    report.id === 'site.cwv-history' &&
+    data.sample &&
+    typeof data.sample === 'object'
+  ) {
+    const sample = data.sample as Record<string, unknown>
+    for (const field of ['maxRequests', 'estimatedUsdMax'])
+      append(
+        brief.evidence,
+        { ref: `/data/sample/${field}`, value: sample[field] },
+        140,
+      )
+    append(
+      brief.evidence,
+      { ref: '/data/formFactor', value: data.formFactor },
+      140,
+    )
+    if (data.analysis && typeof data.analysis === 'object') {
+      const a = data.analysis as Record<string, unknown>
+      append(brief.evidence, { ref: '/data/analysis/end', value: a.end }, 140)
+      for (const key of ['groups', 'checks']) {
+        const table = a[key]
+        if (Array.isArray(table))
+          for (const [i, value] of table.slice(0, 2).entries())
+            append(
+              brief.evidence,
+              { ref: `/data/analysis/${key}/${i}`, value },
+              750,
+            )
+      }
     }
   }
   if (
@@ -300,7 +332,11 @@ export function briefReport(report: Report) {
         ? ['siteUrl']
         : []
   for (const key of [...bingFields, ...fields]) {
-    if (report.id === 'site.render-compare' && key === 'sample') continue
+    if (
+      ['site.render-compare', 'site.cwv-history'].includes(report.id) &&
+      key === 'sample'
+    )
+      continue
     if (!Object.hasOwn(data, key)) continue
     const value = data[key]
     if (value === undefined) continue

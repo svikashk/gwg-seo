@@ -102,6 +102,13 @@ Pick reports by question:
   own preview. Only after approval repeat the same inputs with `confirmSample`
   set to `data.sample.digest`. Explain skipped groups, failures and blocked
   assets. Never infer indexation or a whole-site rate from a sample.
+- For field performance by path, ask for the device and completed crawl.
+  Preview `site.cwv-history` with the exact `url` and `crawlId`. Show the
+  selected public URLs locally and explain maxRequests. Only after approval,
+  repeat the inputs with `confirmSample` from the full CrUX preview digest.
+  A URL on its own contacts Google. Report dates and denominators, use
+  `analysis.checks` for a concrete trace, and preserve unknown readings.
+  Keep origin, lab and page data separate. Never average page p75s.
 - AI crawlers in logs: `site.access-logs` with `verify`, `site.ai-bot-fetches`.
 - Use `search.agent-queries` to inspect zero-click wording patterns. The
   optional human filter includes uncertain wording. Keep the original totals.
