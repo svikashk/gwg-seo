@@ -25,3 +25,9 @@ The tests in test/reporting-scope.test.mjs exercise both cases with fictional pr
 ## Prompt to copy
 
 Use @getwickedgrowth/seo with local snapshots. Ask which domain and topic to inspect. Run reporting.share-of-voice for the last four weeks without site or any paid calls. Show both latest points, sample counts, missing sources and comparability. Explain what the evidence supports and which observation to collect next. If the samples changed, withhold any claim of a decline.
+
+## What happens when Search Console cuts off a result?
+
+I replayed seven fictional query and page pairs at position six with 100 impressions each. They earned 10, 9, 1, 0, 0, 0 and 0 clicks. The first three pairs produced a 9% median. The full set produced a zero median. An apparent eight-click opportunity depended entirely on the cutoff.
+
+When the read is incomplete, check sampleOnly in search.quick-wins, search.ctr-gaps, search.cannibalization and search.agent-queries. Review the returned rows, then shorten the period or increase maxRows. Those samples do not create findings. The action list and month plan withhold recommendations derived from an incomplete query mix even if the landing page has a high conversion rate. A loss on a matched page can still appear. With an incomplete query mix, the refresh queue ranks only matched losses and leaves both query-derived components empty. Complete reads can still exclude anonymized queries.

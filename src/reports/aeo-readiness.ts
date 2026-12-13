@@ -1,10 +1,10 @@
 import {
   authorOf,
   datesOf,
+  editorialPage,
   hostOf,
   type ParsedPage,
   QUESTION,
-  spaceBlocks,
   text,
 } from './ai-html.js'
 
@@ -95,13 +95,20 @@ function blocks(p: ParsedPage) {
       continue
     }
     // Skip list items that only wrap a paragraph we also visit.
-    if (tag === 'li' && el.querySelector('p')) continue
+    if (
+      ['li', 'td', 'dd', 'blockquote'].includes(tag) &&
+      el.querySelector('p,li,blockquote')
+    )
+      continue
     if (t) out.push({ tag, text: t, words: words(t), heading })
   }
   return { list: out, afterH1 }
 }
 
-export function scoreCitationReadiness(p: ParsedPage) {
+export function scoreCitationReadiness(
+  raw: ParsedPage | ReturnType<typeof editorialPage>,
+) {
+  const p = 'scope' in raw ? raw : editorialPage(raw)
   const { list, afterH1 } = blocks(p)
   const prose = list.filter((b) => b.tag === 'p')
   const host = hostOf(p.url)
@@ -119,8 +126,8 @@ export function scoreCitationReadiness(p: ParsedPage) {
   const start = afterH1 >= 0 ? afterH1 + 1 : 0
   let seen = 0
   let answer: Block | undefined
-  for (const b of list.slice(start)) {
-    if (/^h[1-6]$/.test(b.tag)) continue
+  for (const b of afterH1 < 0 ? [] : list.slice(start)) {
+    if (/^h[1-6]$/.test(b.tag)) break
     if (b.tag === 'p' && b.words >= 8) {
       answer = b
       break
@@ -223,18 +230,20 @@ export function scoreCitationReadiness(p: ParsedPage) {
 
   // 8-9. Visible author and date.
   const byline = text(
-    p.document.querySelector(
-      '[rel~="author"],.author,.byline,[itemprop="author"],address',
-    )?.textContent,
+    scope?.querySelector('[rel~="author"],.author,.byline,[itemprop="author"]')
+      ?.textContent,
     120,
   )
-  spaceBlocks(p.document)
-  const bodyText = text(p.document.body?.textContent, 400_000)
-  const byPhrase =
-    /\b(?:by|written by|author:|reviewed by)\s+(\p{Lu}[\p{L}'’-]+(?:\s\p{Lu}[\p{L}'’-]+){0,3})/u.exec(
-      bodyText,
+  const bodyText = text(scope?.textContent, 400_000)
+  const byPhrase = prose
+    .map(
+      (b) =>
+        /^(?:[Bb]y|[Ww]ritten by|[Aa]uthor:|[Rr]eviewed by)\s+(\p{Lu}[\p{L}'’-]+(?:\s\p{Lu}[\p{L}'’-]+){0,3})/u.exec(
+          b.text,
+        )?.[1],
     )
-  const author = byline || byPhrase?.[1] || ''
+    .find(Boolean)
+  const author = byline || byPhrase || ''
   check(
     'visible-author',
     !!author,
@@ -244,8 +253,7 @@ export function scoreCitationReadiness(p: ParsedPage) {
         ? `Author only in markup (${authorOf(p)}), not shown on the page.`
         : 'No author shown.',
   )
-  const timeText = text(p.document.querySelector('time')?.textContent, 60)
-  const shownDate = timeText || VISIBLE_DATE.exec(bodyText)?.[0] || ''
+  const shownDate = VISIBLE_DATE.exec(bodyText)?.[0] || ''
   const markup = datesOf(p)
   check(
     'visible-date',
@@ -314,7 +322,7 @@ export function quotablePassages(list: Block[], outbound: string[] = []) {
     }
     if (underQuestion) {
       score += 2
-      why.push('answers the question heading above it')
+      why.push('follows a question heading')
     }
     if (
       SOURCE_PHRASE.test(b.text) ||

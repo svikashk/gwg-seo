@@ -9,6 +9,7 @@ import {
   AiFetcher,
   authorOf,
   datesOf,
+  editorialPage,
   FETCHED_HTML_ONLY,
   hostOf,
   isHtml,
@@ -18,6 +19,7 @@ import {
   type ParsedPage,
   parsePage,
   QUESTION,
+  text,
   textEvidence,
 } from './ai-html.js'
 import { parseLlmsTxt, terms } from './ai-web.js'
@@ -152,7 +154,7 @@ const schemaMatch = define({
       FETCHED_HTML_ONLY,
       'Matching is text-based: whitespace, case, punctuation, currency symbols and number formatting (thousands separators, decimal commas) are normalized before comparing. A value shown only in an image or added by JavaScript counts as not visible.',
       'Hidden elements (hidden, aria-hidden, inline display:none) are excluded from the visible text; CSS-hidden content is not detected.',
-      'One request per page plus robots.txt; at most 10 pages.',
+      'One request per page plus robots.txt and any redirect hops. At most 10 pages.',
     ]
     const fetcher = new AiFetcher({
       ...ctx.network,
@@ -198,7 +200,7 @@ const citationReadiness = define({
   category: 'ai',
   requires: ['web'],
   description:
-    'Score up to 10 pages 0-100 on how quotable they are for AI answers (direct answer after the H1, question headings, specific numbers, named sources, visible author and date, short paragraphs, lists or tables, a definition sentence), with evidence per check, the 3 highest-impact fixes, and the 5 passages most likely to be quoted. Unlike the page-signal answerability check, this works at passage level.',
+    'Score up to 10 pages 0-100 on how quotable they are for AI answers (direct answer after the H1, question headings, specific numbers, named sources, visible author and date, short paragraphs, lists or tables, a definition sentence), with evidence per check, up to 3 highest-weight missed checks, and up to 5 passages selected by editorial rules. Unlike the page-signal answerability check, this works at passage level.',
   schema: z.strictObject({
     urls: pageUrls.describe('Pages to score (max 10)'),
   }),
@@ -207,7 +209,7 @@ const citationReadiness = define({
       FETCHED_HTML_ONLY,
       NO_VISIBILITY_CLAIM,
       `Score weights (sum 100): answer-first 20, question-headings 15, named-sources 15, specific-numbers 10, short-paragraphs 10, lists-or-tables 10, definition 10, visible-author 5, visible-date 5. Checks are text heuristics on the main content (main/article element when present).`,
-      'One request per page plus robots.txt; at most 10 pages.',
+      'One request per page plus robots.txt and any redirect hops. The score is an editorial checklist, not a citation probability. Hidden attributes, navigation and footers are excluded. CSS visibility and factual accuracy are not evaluated.',
     ]
     const fetcher = new AiFetcher({
       ...ctx.network,
@@ -217,6 +219,7 @@ const citationReadiness = define({
       fetcher,
       input.urls.map((u) => webUrl(u)),
       reasons,
+      true,
     )
     const findings: Finding[] = []
     const rows = pages.map((p) => {
@@ -261,7 +264,7 @@ const llmsCoverage = define({
   category: 'ai',
   requires: ['web'],
   description:
-    'Compare your llms.txt (and llms-full.txt when present) with your sitemap: the share of sitemap pages llms.txt links to, by site section, sections with no coverage, and llms.txt links that are dead, redirect, or are missing from the sitemap.',
+    'Compare llms.txt with your sitemap, including coverage by section, redirects, broken links and pages absent from the sitemap. Counts for llms-full.txt stay separate.',
   schema: z.strictObject({
     url: url.describe('Any URL on the site; its origin is used'),
     maxLinks: z
@@ -292,11 +295,13 @@ const llmsCoverage = define({
     })
     const reasons = [
       'llms.txt is an informal proposal; coverage describes the file, not how any AI product uses it.',
+      'Coverage, sections, link checks and findings refer to llms.txt only. Separate fullFile counts use inline Markdown links from llms-full.txt, excluding image embeds. Other hosts, including distinct subdomains, are external.',
       `Reads /llms.txt, /llms-full.txt, up to 10 sitemap documents (2000 URLs), and fetches at most ${maxLinks} linked URLs.`,
       'URLs are compared ignoring www, query strings, trailing slashes, and .md/.html suffixes (so /page.md matches /page).',
     ]
     const findings: Finding[] = []
     const links = new Map<string, { url: string; source: string }>()
+    const fullLinks = new Map<string, string>()
     const files: ReturnType<typeof textEvidence>[] = []
     let linksComplete = true
     for (const path of ['/llms.txt', '/llms-full.txt']) {
@@ -314,25 +319,42 @@ const llmsCoverage = define({
         }
         continue
       }
-      const found =
-        path === '/llms.txt'
-          ? parseLlmsTxt(body, target).sections.flatMap((s) =>
-              s.links.map((l) => l.url),
-            )
-          : [...body.matchAll(/\]\(([^)\s]+)\)/g)].flatMap((m) => {
-              try {
-                return [webUrl(m[1] ?? '', target)]
-              } catch {
-                return []
-              }
-            })
-      if (found.length > 5000) {
-        linksComplete = false
-        reasons.push(`Only the first 5000 links in ${path} were retained.`)
+      if (path === '/llms-full.txt') {
+        // Keep full-text links out of the curated list and its status checks.
+        for (const match of body.matchAll(
+          /(?<!!)\[[^[\]\r\n]{0,500}\]\(([^)\s]{1,4096})\)/g,
+        )) {
+          try {
+            const resolved = webUrl(match[1] ?? '', target)
+            const key = urlKey(resolved)
+            if (!fullLinks.has(key)) fullLinks.set(key, resolved)
+            if (fullLinks.size > 5000) {
+              fullLinks.delete(key)
+              linksComplete = false
+              reasons.push(
+                'Only the first 5000 distinct llms-full.txt destinations were retained.',
+              )
+              break
+            }
+          } catch {
+            linksComplete = false
+          }
+        }
+        continue
       }
-      for (const u of found.slice(0, 5000))
-        if (!links.has(urlKey(u)))
-          links.set(urlKey(u), { url: u, source: path.slice(1) })
+      const list = parseLlmsTxt(body, target)
+      if (list.truncated || list.invalidLinks.length) {
+        linksComplete = false
+        reasons.push(
+          'The llms.txt sample exceeded 5000 lines or contained unreadable list links. Review the original file.',
+        )
+      }
+      for (const section of list.sections)
+        for (const item of section.links) {
+          const key = urlKey(item.url)
+          if (!links.has(key))
+            links.set(key, { url: item.url, source: 'llms.txt' })
+        }
     }
     if (!files[0]?.present) {
       const r = report(
@@ -365,6 +387,21 @@ const llmsCoverage = define({
         'The comparison is incomplete. Counts cover the observed sample only. Overall coverage and section gap findings are withheld.',
       )
     const sitemapKeys = new Map(seeds.urls.map((u) => [urlKey(u), u]))
+    const fullOwn = [...fullLinks.entries()].filter(
+      ([, u]) => hostOf(u) === siteHost,
+    )
+    const fullMatched = fullOwn.filter(([key]) => sitemapKeys.has(key)).length
+    const fullFile = files[1]?.present
+      ? {
+          llmsLinks: fullOwn.length,
+          externalLinks: fullLinks.size - fullOwn.length,
+          sitemapUrlsLinked:
+            seeds.complete || sitemapKeys.size ? fullMatched : null,
+          coverage: comparable
+            ? round(ratio(fullMatched, sitemapKeys.size), 4)
+            : null,
+        }
+      : null
     // Coverage by section.
     const sections = new Map<string, { total: number; linked: number }>()
     for (const [key, u] of sitemapKeys) {
@@ -464,6 +501,7 @@ const llmsCoverage = define({
         origin: home,
         files,
         llmsLinks: own.length,
+        fullFile,
         externalLinks: external,
         sitemapComplete: seeds.complete,
         linksComplete,
@@ -492,7 +530,8 @@ const llmsCoverage = define({
 
 // ---------------------------------------------------------------- answer compare
 type Metrics = ReturnType<typeof compareMetrics>
-function compareMetrics(p: ParsedPage, question: string, now: Date) {
+function compareMetrics(raw: ParsedPage, question: string, now: Date) {
+  const p = editorialPage(raw)
   const readiness = scoreCitationReadiness(p)
   const pass = (c: string) =>
     readiness.checks.find((x) => x.check === c)?.pass ?? false
@@ -515,9 +554,10 @@ function compareMetrics(p: ParsedPage, question: string, now: Date) {
     p.links.filter((l) => hostOf(l.url) === host).map((l) => l.url),
   )
   const qTerms = question ? terms(question) : []
-  const body = (p.document.body?.textContent ?? '').toLowerCase()
+  const content = text(scope.textContent, 400000)
+  const body = new Set(terms(content))
   return {
-    wordCount: p.mainWordCount || p.wordCount,
+    wordCount: content.split(/\s+/).filter(Boolean).length,
     answerFirst: pass('answer-first'),
     questionHeadings: p.headings.filter(
       (h) => h.level >= 2 && QUESTION.test(h.text),
@@ -535,10 +575,7 @@ function compareMetrics(p: ParsedPage, question: string, now: Date) {
     tables: scope?.querySelectorAll('table').length ?? 0,
     internalLinks: internal.size,
     questionTermCoverage: qTerms.length
-      ? round(
-          ratio(qTerms.filter((t) => body.includes(t)).length, qTerms.length),
-          2,
-        )
+      ? round(ratio(qTerms.filter((t) => body.has(t)).length, qTerms.length), 2)
       : null,
     citationReadiness: readiness.score,
   }
@@ -568,6 +605,7 @@ const answerCompare = define({
       FETCHED_HTML_ONLY,
       NO_VISIBILITY_CLAIM,
       'Fetches at most 4 pages (yours plus 3 competitors) plus their robots.txt. Competitor pages disallowed for GWG-SEO in robots.txt are skipped.',
+      'Question coverage uses unique whole terms inside the selected raw content, excluding navigation and footer links. The readiness score overlaps individual checks. Do not add gaps as independent impact estimates.',
       'Gaps use yes/no rules (answer-first, question headings, any JSON-LD, dated within 365 days, author, outbound links, lists or tables) plus a citation-readiness score 15+ points behind the best competitor and fewer than half the median competitor word count.',
     ]
     const now = ctx.now ?? new Date()

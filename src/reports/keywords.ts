@@ -10,7 +10,9 @@ import {
 } from '../providers/cost.js'
 import {
   batchReasons,
+  DataForSeoError,
   dataForSeo,
+  failureCost,
   items,
   type KeywordRow,
   keywordRow,
@@ -109,6 +111,41 @@ function paidMeta(cost: number | null, input: Market) {
   return { provider: 'DataForSEO', costUsd: cost, ...marketFields(input) }
 }
 
+const phrase = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
+function metric(value: unknown, upper = Number.MAX_SAFE_INTEGER) {
+  const v = num(value)
+  return v !== null && v >= 0 && v <= upper ? v : null
+}
+function count(value: unknown, upper = Number.MAX_SAFE_INTEGER) {
+  const v = metric(value, upper)
+  return v !== null && Number.isSafeInteger(v) ? v : null
+}
+function position(value: unknown) {
+  return count(value) || null
+}
+function keywordMetrics(item: Record<string, unknown>) {
+  const r = keywordRow(item)
+  return {
+    ...r,
+    keyword: r.keyword.trim(),
+    searchVolume: count(r.searchVolume),
+    cpc: metric(r.cpc),
+    difficulty: metric(r.difficulty, 100),
+    competition: metric(r.competition, 1),
+  }
+}
+function rankEvidence(serp: Record<string, unknown>, target: string) {
+  if (serp.type !== undefined && serp.type !== 'organic') return null
+  const pos = position(serp.rank_group)
+  if (!pos || typeof serp.url !== 'string') return null
+  try {
+    const url = webUrl(serp.url)
+    if (!matchesDomain(new URL(url).hostname.toLowerCase(), target)) return null
+    return { url, position: pos }
+  } catch {
+    return null
+  }
+}
 async function ideas(
   seeds: string[],
   input: Market,
@@ -121,9 +158,12 @@ async function ideas(
     context,
   )
   const rows = items(result, limit)
-    .map(keywordRow)
+    .map(keywordMetrics)
     .filter((r) => r.keyword)
-  return { rows, cost, totalCount: num(result[0]?.total_count) }
+  const raw = result[0]?.items
+  const malformed =
+    Array.isArray(raw) && rows.length < Math.min(raw.length, limit)
+  return { rows, cost, malformed, totalCount: count(result[0]?.total_count) }
 }
 
 /** Score = searchVolume × (100 − difficulty) / 100; unknown difficulty counts as 50. */
@@ -132,16 +172,20 @@ export function opportunityScore(row: KeywordRow) {
   return round(((row.searchVolume ?? 0) * (100 - difficulty)) / 100, 1)
 }
 
-function rankedRow(item: Record<string, unknown>) {
-  const kd = obj(item.keyword_data)
+function rankedRow(item: Record<string, unknown>, target: string) {
+  const kd = keywordMetrics(obj(item.keyword_data))
   const serp = obj(obj(item.ranked_serp_element).serp_item)
-  return {
-    ...keywordRow(kd),
-    position: num(serp.rank_group),
-    absolutePosition: num(serp.rank_absolute),
-    url: str(serp.url),
-    estimatedTraffic: num(serp.etv),
-  }
+  const rank = rankEvidence(serp, target)
+  return kd.keyword && rank
+    ? [
+        {
+          ...kd,
+          ...rank,
+          absolutePosition: position(serp.rank_absolute),
+          estimatedTraffic: metric(serp.etv),
+        },
+      ]
+    : []
 }
 
 // Validate the whole sample before using absence as evidence. Dropping a
@@ -187,18 +231,29 @@ async function liveSerp(
     context,
   )
   const first = result[0] ?? {}
-  const all = serpItems(result, 300)
+  let all: Record<string, unknown>[]
+  try {
+    all = serpItems(result, 300)
+  } catch (error) {
+    if (error instanceof GwgError)
+      throw new DataForSeoError(error.code, error.message, cost)
+    throw error
+  }
   const organic = all
     .filter((i) => i.type === 'organic')
     .map((i) => ({
       position: num(i.rank_group),
-      absolutePosition: num(i.rank_absolute),
+      absolutePosition: position(i.rank_absolute),
       domain: new URL(String(i.url)).hostname.toLowerCase(),
       url: str(i.url, 4096),
       title: str(i.title, 300),
       description: str(i.description, 500),
     }))
-    .sort((a, b) => (a.absolutePosition ?? 999) - (b.absolutePosition ?? 999))
+    .sort(
+      (a, b) =>
+        (a.position ?? 999) - (b.position ?? 999) ||
+        (a.absolutePosition ?? 999) - (b.absolutePosition ?? 999),
+    )
   const types = Array.isArray(first.item_types)
     ? first.item_types
     : all.map((i) => i.type)
@@ -242,13 +297,14 @@ const dataForSeoReports: ReportDefinition[] = [
         ])
       requirePaid(input.allowPaid)
       const limit = input.limit ?? 200
-      const { rows, cost, totalCount } = await ideas(
+      const { rows, cost, totalCount, malformed } = await ideas(
         input.seeds,
         input,
         limit,
         context,
       )
       const reasons: string[] = []
+      if (malformed) reasons.push('Ignored malformed keyword idea rows.')
       if (!rows.length) reasons.push('No keyword ideas were returned.')
       if (totalCount !== null && totalCount > rows.length)
         reasons.push(`Showing ${rows.length} of ${totalCount} ideas.`)
@@ -298,11 +354,11 @@ const dataForSeoReports: ReportDefinition[] = [
       const rows = result
         .slice(0, 1000)
         .map((r) => ({
-          keyword: str(r.keyword, 200),
-          searchVolume: num(r.search_volume),
-          cpc: num(r.cpc),
+          keyword: str(r.keyword, 200).trim(),
+          searchVolume: count(r.search_volume),
+          cpc: metric(r.cpc),
           competition: str(r.competition, 20),
-          competitionIndex: num(r.competition_index),
+          competitionIndex: count(r.competition_index, 100),
           monthlySearches: (Array.isArray(r.monthly_searches)
             ? r.monthly_searches
             : []
@@ -311,11 +367,12 @@ const dataForSeoReports: ReportDefinition[] = [
             .map((m) => {
               const o = obj(m)
               return {
-                year: num(o.year),
-                month: num(o.month),
-                searchVolume: num(o.search_volume),
+                year: count(o.year, 9999),
+                month: count(o.month, 12),
+                searchVolume: count(o.search_volume),
               }
-            }),
+            })
+            .filter((m) => m.year && m.month),
         }))
         .filter((r) => r.keyword)
         .sort(
@@ -323,8 +380,12 @@ const dataForSeoReports: ReportDefinition[] = [
             (b.searchVolume ?? -1) - (a.searchVolume ?? -1) ||
             a.keyword.localeCompare(b.keyword),
         )
-      const returned = new Set(rows.map((r) => r.keyword.toLowerCase()))
-      const missing = keywords.filter((k) => !returned.has(k.toLowerCase()))
+      const returned = new Set(rows.map((r) => phrase(r.keyword)))
+      const requested = new Set(keywords.map(phrase))
+      const unmatched = rows
+        .filter((r) => !requested.has(phrase(r.keyword)))
+        .map((r) => r.keyword)
+      const missing = keywords.filter((k) => !returned.has(phrase(k)))
       const reasons: string[] = []
       const notes = [
         'Google Ads volumes are rounded monthly averages and group close variants.',
@@ -336,15 +397,25 @@ const dataForSeoReports: ReportDefinition[] = [
         )
       if (missing.length)
         reasons.push(
-          `${missing.length} keywords returned no data (not the same as zero searches).`,
+          `${missing.length} requested phrases had no exact returned row after case and whitespace normalization. Close variants may be grouped. Missing does not mean zero searches.`,
         )
-      return report(
+      if (unmatched.length)
+        reasons.push(
+          'Some returned phrases differ from the request. Check unmatched before attributing volume to any variant.',
+        )
+      if (rows.length !== returned.size)
+        reasons.push(
+          'Repeated keyword rows are not independent estimates. Avoid summing them.',
+        )
+      const output = report(
         'keywords.volume',
-        { ...paidMeta(cost, input), keywords: rows, missing },
+        { ...paidMeta(cost, input), keywords: rows, missing, unmatched },
         reasons,
         [],
         notes,
       )
+      if (!rows.length) output.coverage.status = 'unavailable'
+      return output
     },
   }),
   define({
@@ -352,7 +423,7 @@ const dataForSeoReports: ReportDefinition[] = [
     category: 'keywords',
     requires: ['dataforseo', 'google-search-console'],
     description:
-      'Keyword ideas the site does not yet receive Search Console impressions for, scored as volume × (100 − difficulty) / 100. Paid; requires allowPaid: true. site is optional.',
+      'Score keyword ideas by volume × (100 − difficulty) / 100. With a site, exclude queries observed in the Search Console sample. Paid, requires allowPaid: true.',
     schema: z.strictObject({
       seeds: z.array(seoKeyword).min(1).max(20),
       site: z
@@ -404,17 +475,24 @@ const dataForSeoReports: ReportDefinition[] = [
             'Exclusions use at most 10,000 Search Console query rows. Some existing queries may remain.',
           )
         existing = new Set(
-          gsc.data.rows.map((r) => (r.keys[0] ?? '').toLowerCase().trim()),
+          gsc.data.rows
+            .filter((r) => r.impressions > 0)
+            .map((r) => phrase(r.keys[0] ?? '')),
         )
         reasons.push(
-          'Exclusion uses exact Search Console query matches; anonymized and close-variant queries are not excluded.',
+          'Exclusions match positive-impression queries after case and whitespace normalization. Anonymized and close-variant queries can remain.',
+          ...(!existing.size
+            ? [
+                'No positive-impression Search Console queries were available for exclusion.',
+              ]
+            : []),
           ...gsc.coverage.reasons,
         )
       } else
         reasons.push(
           'No site provided, so queries the site already ranks for were not excluded.',
         )
-      const { rows, cost, totalCount } = await ideas(
+      const { rows, cost, totalCount, malformed } = await ideas(
         input.seeds,
         input,
         limit,
@@ -422,17 +500,37 @@ const dataForSeoReports: ReportDefinition[] = [
       )
       if (totalCount !== null && totalCount > rows.length)
         reasons.push(`Filtered ${rows.length} of ${totalCount} provider ideas.`)
-      const known = (r: KeywordRow) =>
-        existing.has(r.keyword.toLowerCase().trim())
+      else if (totalCount === null && rows.length >= limit)
+        reasons.push(`Row limit ${limit} reached. Additional ideas may exist.`)
+      if (malformed) reasons.push('Ignored malformed keyword idea rows.')
+      if (!rows.length) reasons.push('No usable keyword ideas were returned.')
+      const known = (r: KeywordRow) => existing.has(phrase(r.keyword))
+      const unknownVolume = rows.filter(
+        (r) => !known(r) && r.searchVolume === null,
+      ).length
+      if (unknownVolume)
+        reasons.push(
+          `Skipped ${unknownVolume} ideas without usable search volume.`,
+        )
       const minVolume = input.minVolume ?? 10
-      const opportunities = rows
-        .filter((r) => !known(r))
-        .filter((r) => (r.searchVolume ?? 0) >= minVolume)
+      const eligible = rows.filter(
+        (r) =>
+          !known(r) && r.searchVolume !== null && r.searchVolume >= minVolume,
+      )
+      const unknownDifficulty = eligible.filter(
+        (r) => r.difficulty === null,
+      ).length
+      if (unknownDifficulty)
+        reasons.push(
+          input.maxDifficulty === undefined
+            ? `Used difficulty 50 for ${unknownDifficulty} unscored ideas.`
+            : `Skipped ${unknownDifficulty} ideas without difficulty under the explicit ceiling.`,
+        )
+      const opportunities = eligible
         .filter(
           (r) =>
             input.maxDifficulty === undefined ||
-            r.difficulty === null ||
-            r.difficulty <= input.maxDifficulty,
+            (r.difficulty !== null && r.difficulty <= input.maxDifficulty),
         )
         .map((r) => ({
           ...r,
@@ -440,7 +538,7 @@ const dataForSeoReports: ReportDefinition[] = [
           difficultyKnown: r.difficulty !== null,
         }))
         .sort((a, b) => b.score - a.score || a.keyword.localeCompare(b.keyword))
-      return report(
+      const output = report(
         'keywords.new-targets',
         {
           seeds: dedupe(input.seeds),
@@ -453,12 +551,17 @@ const dataForSeoReports: ReportDefinition[] = [
             minVolume,
             maxDifficulty: input.maxDifficulty ?? null,
           },
+          totalCount,
           ideasReturned: rows.length,
+          unknownVolume,
+          unknownDifficulty,
           excludedExisting: rows.filter(known).length,
           opportunities,
         },
         reasons,
       )
+      if (!rows.length) output.coverage.status = 'unavailable'
+      return output
     },
   }),
   define({
@@ -473,6 +576,7 @@ const dataForSeoReports: ReportDefinition[] = [
       ...market,
     }),
     run: async (input, context) => {
+      const target = normalizeDomain(input.domain)
       if (input.dryRun)
         return costPreview('keywords.domain-rankings', [
           labsCall(
@@ -482,7 +586,6 @@ const dataForSeoReports: ReportDefinition[] = [
           ),
         ])
       requirePaid(input.allowPaid)
-      const target = normalizeDomain(input.domain)
       const limit = input.limit ?? 200
       const { result, cost } = await dataForSeo(
         'dataforseo_labs/google/ranked_keywords/live',
@@ -494,23 +597,30 @@ const dataForSeoReports: ReportDefinition[] = [
         },
         context,
       )
+      const raw = result[0]?.items
       const rows = items(result, limit)
-        .map(rankedRow)
-        .filter((r) => r.keyword)
+        .flatMap((item) => rankedRow(item, target))
         .sort(
           (a, b) =>
-            (b.estimatedTraffic ?? 0) - (a.estimatedTraffic ?? 0) ||
+            (b.estimatedTraffic ?? -1) - (a.estimatedTraffic ?? -1) ||
             (a.position ?? 999) - (b.position ?? 999) ||
             a.keyword.localeCompare(b.keyword),
         )
-      const total = num(result[0]?.total_count)
-      const reasons = [
-        ESTIMATE,
-        'Positions come from DataForSEO crawls and can lag live results.',
-      ]
+      const total = count(result[0]?.total_count)
+      const reasons: string[] = []
+      if (!rows.length)
+        reasons.push(
+          'No usable organic rankings for this domain and market. The domain may still rank.',
+        )
+      if (Array.isArray(raw) && rows.length < Math.min(limit, raw.length))
+        reasons.push(
+          'Omitted non-organic, invalid or out-of-domain ranking records.',
+        )
+      if (total === null && rows.length >= limit)
+        reasons.push(`Row limit ${limit} reached. More rankings may exist.`)
       if (total !== null && total > rows.length)
         reasons.push(`Returned ${rows.length} of ${total} ranked keywords.`)
-      return report(
+      const output = report(
         'keywords.domain-rankings',
         {
           domain: target,
@@ -519,7 +629,14 @@ const dataForSeoReports: ReportDefinition[] = [
           keywords: rows,
         },
         reasons,
+        [],
+        [
+          ESTIMATE,
+          'Positions come from DataForSEO crawls and can lag live results.',
+        ],
       )
+      if (!rows.length) output.coverage.status = 'unavailable'
+      return output
     },
   }),
   define({
@@ -527,7 +644,7 @@ const dataForSeoReports: ReportDefinition[] = [
     category: 'keywords',
     requires: ['dataforseo'],
     description:
-      'Keywords one or more competitors rank for where the target domain does not rank (DataForSEO Labs domain intersection). One paid request per competitor; requires allowPaid: true.',
+      'Observed organic competitor rankings absent from the target sample (DataForSEO Labs domain intersection). One paid request per competitor; requires allowPaid: true.',
     schema: z.strictObject({
       domain,
       competitors: z.array(domain).min(1).max(5),
@@ -535,15 +652,6 @@ const dataForSeoReports: ReportDefinition[] = [
       ...market,
     }),
     run: async (input, context) => {
-      if (input.dryRun)
-        return costPreview('keywords.competitor-only', [
-          labsCall(
-            'dataforseo_labs/google/domain_intersection/live',
-            new Set(input.competitors.map((c) => c.toLowerCase())).size,
-            input.limit ?? 200,
-          ),
-        ])
-      requirePaid(input.allowPaid)
       const target = normalizeDomain(input.domain)
       const competitors = [
         ...new Set(input.competitors.map(normalizeDomain)),
@@ -553,6 +661,15 @@ const dataForSeoReports: ReportDefinition[] = [
           'INVALID_INPUT',
           'Provide at least one competitor different from the domain.',
         )
+      if (input.dryRun)
+        return costPreview('keywords.competitor-only', [
+          labsCall(
+            'dataforseo_labs/google/domain_intersection/live',
+            competitors.length,
+            input.limit ?? 200,
+          ),
+        ])
+      requirePaid(input.allowPaid)
       const limit = input.limit ?? 200
       const gap = new Map<
         string,
@@ -578,27 +695,63 @@ const dataForSeoReports: ReportDefinition[] = [
         )
         return {
           value: {
+            costUsd: res.cost,
             items: items(res.result, limit),
-            totalCount: num(res.result[0]?.total_count),
+            totalCount: count(res.result[0]?.total_count),
           },
           cost: res.cost,
         }
       })
+      const reasons = batchReasons(batch, 'competitor requests')
+      const contradictions = new Set<string>()
+      let skippedRows = 0
       for (const { item: competitor, value } of batch.done) {
+        if (value.totalCount !== null && value.totalCount > value.items.length)
+          reasons.push(
+            `${competitor}: returned ${value.items.length} of ${value.totalCount} provider rows.`,
+          )
+        else if (value.totalCount === null && value.items.length >= limit)
+          reasons.push(`${competitor}: reached the ${limit} row limit.`)
         for (const item of value.items) {
-          const kd = keywordRow(obj(item.keyword_data))
-          if (!kd.keyword) continue
-          const serp = obj(item.first_domain_serp_element)
-          const key = kd.keyword.toLowerCase()
+          const kd = keywordMetrics(obj(item.keyword_data))
+          const key = phrase(kd.keyword)
+          if (item.second_domain_serp_element != null) {
+            contradictions.add(key)
+            continue
+          }
+          const rank = rankEvidence(
+            obj(item.first_domain_serp_element),
+            competitor,
+          )
+          if (!key || !rank) {
+            skippedRows++
+            continue
+          }
           const entry = gap.get(key) ?? { ...kd, competitors: [] }
-          entry.competitors.push({
-            domain: competitor,
-            position: num(serp.rank_group),
-            url: str(serp.url),
-          })
+          const duplicate = entry.competitors.find(
+            (c) => c.domain === competitor,
+          )
+          if (duplicate) {
+            if ((duplicate.position ?? Infinity) > rank.position)
+              Object.assign(duplicate, rank)
+          } else entry.competitors.push({ domain: competitor, ...rank })
           gap.set(key, entry)
         }
       }
+      for (const key of contradictions) gap.delete(key)
+      if (contradictions.size)
+        reasons.push(
+          'Excluded phrases with conflicting target ranking evidence.',
+        )
+      if (skippedRows)
+        reasons.push(
+          'Ignored incomplete, non-organic or out-of-domain rival records.',
+        )
+      const costComplete = batch.costComplete
+      if (!gap.size)
+        reasons.push(
+          'No supported gaps in these samples. Ranking coverage remains unknown outside the sample.',
+        )
       const rows = [...gap.values()]
         .map((r) => ({
           ...r,
@@ -613,7 +766,7 @@ const dataForSeoReports: ReportDefinition[] = [
             (b.searchVolume ?? -1) - (a.searchVolume ?? -1) ||
             a.keyword.localeCompare(b.keyword),
         )
-      return report(
+      const output = report(
         'keywords.competitor-only',
         {
           domain: target,
@@ -622,19 +775,25 @@ const dataForSeoReports: ReportDefinition[] = [
             domain,
             totalCount: value.totalCount,
             returned: value.items.length,
+            costUsd: value.costUsd,
           })),
           failures: batch.failures,
           skipped: batch.skipped,
           ...paidMeta(batch.cost, input),
+          costComplete,
           keywords: rows,
         },
+        reasons,
+        [],
         [
           ESTIMATE,
-          ...batchReasons(batch, 'competitor requests'),
           `Each competitor query returned at most ${limit} keywords; the gap list is a sample, not exhaustive.`,
           "Not ranking means absent from DataForSEO's tracked results for the target domain.",
         ],
       )
+      if (!batch.done.length || (!rows.length && skippedRows))
+        output.coverage.status = 'unavailable'
+      return output
     },
   }),
   define({
@@ -690,7 +849,7 @@ const dataForSeoReports: ReportDefinition[] = [
           item: 'competitors',
           code: error instanceof GwgError ? error.code : 'FAILED',
         })
-        return { result: [], cost: null }
+        return { result: [], cost: failureCost(error) }
       })
       const metrics = obj(items(overview.result, 1)[0]?.metrics)
       const shape = (m: Record<string, unknown>) => ({
@@ -728,6 +887,7 @@ const dataForSeoReports: ReportDefinition[] = [
           domain: target,
           failures,
           ...paidMeta(sumCost(overview.cost, rivals.cost), input),
+          costComplete: overview.cost !== null && rivals.cost !== null,
           organic: shape(obj(metrics.organic)),
           paid: shape(obj(metrics.paid)),
           competitors,
@@ -735,7 +895,12 @@ const dataForSeoReports: ReportDefinition[] = [
         [
           ESTIMATE,
           ...batchReasons(
-            { failures, skipped: [], stoppedBy: null },
+            {
+              failures,
+              skipped: [],
+              stoppedBy: null,
+              costComplete: overview.cost !== null && rivals.cost !== null,
+            },
             'competitor requests',
           ),
           'Competitors are domains sharing ranking keywords, not necessarily business competitors.',
@@ -830,49 +995,65 @@ const dataForSeoReports: ReportDefinition[] = [
       )
       const domains = items(result, limit)
         .map((i) => ({
-          domain: str(i.domain, 253).toLowerCase(),
-          keywordsRanked: num(i.keywords_count),
+          domain: str(i.domain, 253).toLowerCase().trim(),
+          keywordsRanked: count(i.keywords_count),
           matchingQueries: Object.entries(obj(i.keywords_positions))
-            .filter(([q]) =>
-              keywords.some((k) => k.toLowerCase() === q.toLowerCase()),
-            )
+            .filter(([q]) => keywords.some((k) => phrase(k) === phrase(q)))
             .slice(0, 10)
             .map(([query, positions]) => ({
               query,
               positions: Array.isArray(positions)
-                ? positions.filter((p) => num(p) !== null).slice(0, 10)
+                ? positions.filter((p) => position(p) !== null).slice(0, 10)
                 : [],
-            })),
-          averagePosition: num(i.avg_position),
-          medianPosition: num(i.median_position),
-          visibility: num(i.visibility),
-          estimatedTraffic: num(i.etv),
+            }))
+            .filter((r) => r.positions.length),
+          averagePosition: metric(i.avg_position) || null,
+          medianPosition: metric(i.median_position) || null,
+          visibility: metric(i.visibility),
+          estimatedTraffic: metric(i.etv),
         }))
-        .filter((d) => d.domain)
+        .filter((d) => {
+          try {
+            return (
+              !!d.domain &&
+              d.domain.length <= 253 &&
+              !/[/:@?#]/.test(d.domain) &&
+              !!normalizeDomain(d.domain) &&
+              (d.keywordsRanked !== null || d.matchingQueries.length > 0)
+            )
+          } catch {
+            return false
+          }
+        })
         .sort(
           (a, b) =>
             (b.keywordsRanked ?? 0) - (a.keywordsRanked ?? 0) ||
             (a.averagePosition ?? 999) - (b.averagePosition ?? 999) ||
             a.domain.localeCompare(b.domain),
         )
-      return report(
+      const totalCount = count(result[0]?.total_count)
+      const reasons: string[] = []
+      const raw = result[0]?.items
+      if (Array.isArray(raw) && Math.min(raw.length, limit) > domains.length)
+        reasons.push('Ignored malformed domains or rows without rank evidence.')
+      if (!domains.length)
+        reasons.push('No usable domain evidence returned for this sample.')
+      if (totalCount !== null && totalCount > domains.length)
+        reasons.push(`Showing ${domains.length} of ${totalCount} domains.`)
+      if (totalCount === null && domains.length >= limit)
+        reasons.push(`Row limit ${limit} reached. More domains may exist.`)
+      const output = report(
         'keywords.serp-domains',
-        {
-          keywords,
-          ...paidMeta(cost, input),
-          domains,
-          totalCount: num(result[0]?.total_count),
-        },
+        { keywords, ...paidMeta(cost, input), domains, totalCount },
+        reasons,
+        [],
         [
           ESTIMATE,
-          ...((num(result[0]?.total_count) ?? 0) > domains.length
-            ? [
-                `Showing ${domains.length} of ${num(result[0]?.total_count)} domains.`,
-              ]
-            : []),
-          'Query evidence is limited to 10 matching queries per domain. Based on DataForSEO SERP data for the given keywords only.',
+          'Up to 10 matching queries per domain and 10 positions per query are shown. Results cover only the requested terms.',
         ],
       )
+      if (!domains.length) output.coverage.status = 'unavailable'
+      return output
     },
   }),
   define({
@@ -889,6 +1070,9 @@ const dataForSeoReports: ReportDefinition[] = [
       ...market,
     }),
     run: async (input, context) => {
+      const target = normalizeDomain(input.domain)
+      if (!input.list && !input.keywords)
+        throw new GwgError('INVALID_INPUT', 'Provide list or keywords.')
       if (input.dryRun)
         return costPreview(
           'keywords.live-rank',
@@ -906,7 +1090,6 @@ const dataForSeoReports: ReportDefinition[] = [
               ],
         )
       requirePaid(input.allowPaid)
-      const target = normalizeDomain(input.domain)
       let keywords: string[]
       const reasons = [
         'Live positions for one location and language at one moment; rankings fluctuate and are personalized.',
@@ -936,6 +1119,7 @@ const dataForSeoReports: ReportDefinition[] = [
         return {
           cost: serp.cost,
           value: {
+            costUsd: serp.cost,
             keyword: kw,
             position: hit?.position ?? null,
             absolutePosition: hit?.absolutePosition ?? null,
@@ -948,9 +1132,9 @@ const dataForSeoReports: ReportDefinition[] = [
       })
       const cost = batch.cost
       const rows = batch.done.map((x) => x.value)
-      const failures = batch.failures.map(({ item: keyword, code }) => ({
+      const failures = batch.failures.map(({ item: keyword, ...details }) => ({
         keyword,
-        code,
+        ...details,
       }))
       reasons.push(...batchReasons(batch, 'keyword requests'))
       if (rows.some((r) => !r.organicResults))
@@ -970,12 +1154,14 @@ const dataForSeoReports: ReportDefinition[] = [
             'Search the keyword in the same market (incognito) and check Search Console impressions before acting.',
         }))
       const ranked = rows.filter((r) => r.position !== null)
-      return report(
+      const costComplete = batch.costComplete
+      const output = report(
         'keywords.live-rank',
         {
           domain: target,
           list: input.keywords ? null : (input.list ?? null),
           depth,
+          costComplete,
           ...paidMeta(cost, input),
           summary: {
             checked: rows.length,
@@ -993,7 +1179,13 @@ const dataForSeoReports: ReportDefinition[] = [
         },
         reasons,
         findings,
+        [
+          'Matches include the domain and its subdomains. The top position uses organic rank_group.',
+        ],
       )
+      if (!rows.some((r) => r.organicResults))
+        output.coverage.status = 'unavailable'
+      return output
     },
   }),
 ]

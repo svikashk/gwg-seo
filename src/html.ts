@@ -165,7 +165,18 @@ export function inspectHtml(
       document.querySelectorAll('time[datetime]'),
     ).slice(0, 20))
       dates.push({
-        source: 'time',
+        source:
+          /(?:^|\s)(?:dateModified|updated|modified|dt-updated)(?:$|\s)/i.test(
+            [el.getAttribute('itemprop'), el.getAttribute('class')].join(' '),
+          )
+            ? 'time:modified'
+            : /(?:^|\s)(?:datePublished|published|posted|dt-published)(?:$|\s)/i.test(
+                  [el.getAttribute('itemprop'), el.getAttribute('class')].join(
+                    ' ',
+                  ),
+                )
+              ? 'time:published'
+              : 'time',
         value: text(el.getAttribute('datetime'), 60),
       })
     for (const [selector, source] of [
@@ -193,15 +204,21 @@ export function inspectHtml(
   }
   for (const el of document.querySelectorAll('script,style,noscript'))
     el.remove()
-  if ((document.body?.textContent?.length ?? 0) > 200000)
+  const content =
+    document.querySelector('body')?.textContent ??
+    document.documentElement?.textContent ??
+    ''
+  if (!document.documentElement)
+    truncated.push('The response contained no HTML document element.')
+  if (content.length > 200000)
     truncated.push('Body text limited to 200000 characters')
-  const body = text(document.body?.textContent, 200000)
+  const body = text(content, 200000)
   const page: Page = {
     url: response.url,
     status: response.status,
     title,
     description,
-    language: text(document.documentElement.lang, 40),
+    language: text(document.documentElement?.lang, 40),
     headings,
     canonicals,
     robots,

@@ -333,6 +333,17 @@ test('links.referring-domains sorts by rank and computes nofollow share', async 
 async function localProbes(t) {
   // Keep the provider targets in scope while the local HTTP fixture serves the page.
   const { Network } = await import('../dist/network.js')
+  t.mock.method(Network.prototype, 'get', async (url) => {
+    assert.equal(new URL(url).pathname, '/robots.txt')
+    return {
+      url,
+      status: 200,
+      headers: {},
+      body: 'User-agent: *\nAllow: /',
+      bytes: 22,
+      redirects: [],
+    }
+  })
   const oldHop = Network.prototype.hop
   t.mock.method(Network.prototype, 'hop', function (url, method) {
     return oldHop.call(this, new URL(new URL(url).pathname, base).href, method)

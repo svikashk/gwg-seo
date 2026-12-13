@@ -291,7 +291,12 @@ export async function coveragePlan(input: IndexInput, ctx: RunContext) {
     if (b.id !== 'indexed')
       findings.push({
         code: `index-${b.id}`,
-        severity: r.inSitemap && b.id !== 'redirect' ? 'error' : b.severity,
+        severity:
+          r.inSitemap &&
+          b.id !== 'redirect' &&
+          !(r.verdict === 'PASS' && b.id === 'canonical-mismatch')
+            ? 'error'
+            : b.severity,
         url: r.url,
         observation: `${r.coverageState || r.verdict}${r.inSitemap ? ' (listed in the sitemap)' : ''}.`,
         verify: b.action,

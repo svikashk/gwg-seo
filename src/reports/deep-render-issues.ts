@@ -90,9 +90,9 @@ export const issues: IssueEntry[] = [
   {
     code: 'ai-bot-never-fetched',
     meaning:
-      'Sitemap pages were not fetched by any AI crawler during the log period.',
+      'Some sitemap URLs lacked a matching HTTP 200 GET from an included AI crawler token in the supplied sample.',
     whyItMatters:
-      'Pages AI crawlers never fetch cannot be used or cited by their assistants.',
+      'Investigate access, sampling and discovery. Other indexes and previously stored material can still inform answers.',
     verify:
       'Make sure the log covers several weeks, the pages are linked and allowed, and their content is in the raw HTML.',
     falsePositives:

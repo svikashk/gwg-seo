@@ -1,6 +1,5 @@
 import { z } from 'zod'
-import { type Finding, failure, GwgError, report, webUrl } from '../model.js'
-import { Network } from '../network.js'
+import { type Finding, GwgError, report, webUrl } from '../model.js'
 import { ahrefs, requirePaidAhrefs } from '../providers/ahrefs.js'
 import {
   ahrefsCall,
@@ -11,7 +10,9 @@ import {
 } from '../providers/cost.js'
 import {
   batchReasons,
+  DataForSeoError,
   dataForSeo,
+  failureCost,
   items,
   num,
   obj,
@@ -20,6 +21,7 @@ import {
   str,
 } from '../providers/dataforseo.js'
 import { normalizeDomain } from './keywords.js'
+import { dedupe } from './keywords-saved.js'
 import {
   addDays,
   day,
@@ -29,6 +31,7 @@ import {
   type RunContext,
 } from './shared.js'
 import { linkExport, suppliedLinks } from './supplied-exports.js'
+import { type Probe as Hop, Prober } from './technical-links.js'
 
 export const target = z
   .string()
@@ -102,6 +105,38 @@ function sampleReasons(result: Record<string, unknown>[], limit: number) {
 function observedCount(v: unknown) {
   return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null
 }
+function withinCount(value: unknown, total: number | null) {
+  const n = observedCount(value)
+  return total !== null && n !== null && n > total ? null : n
+}
+function linkShare(total: number | null, subset: unknown, complement = false) {
+  const n = withinCount(subset, total)
+  return total && n !== null
+    ? Math.round(((complement ? total - n : n) / total) * 1000) / 1000
+    : null
+}
+function referringHost(v: unknown) {
+  if (typeof v !== 'string' || v.length > 253 || /[/:@?#]/.test(v)) return ''
+  try {
+    normalizeDomain(v)
+    return v.trim().toLowerCase()
+  } catch {
+    return ''
+  }
+}
+function referringReasons(
+  rows: { nofollowShare: number | null }[],
+  inputRows: number,
+) {
+  const reasons: string[] = []
+  if (!rows.length) reasons.push('No usable referring domains were returned.')
+  if (inputRows > rows.length) reasons.push('Excluded invalid referring hosts.')
+  if (rows.some((r) => r.nofollowShare === null))
+    reasons.push(
+      'Withheld shares for absent, conflicting or invalid counts, including zero total links or a subset larger than the total.',
+    )
+  return reasons
+}
 function observedDay(v: unknown) {
   if (
     typeof v !== 'string' ||
@@ -121,7 +156,7 @@ function domainOrThrow(value: string) {
 type Market = { locationCode?: number; languageCode?: string }
 /** One AI Overview or AI Mode reference: the source the surface attached to its answer. */
 export type GoogleAiReference = { url: string; domain: string; title: string }
-function references(block: Record<string, unknown> | undefined) {
+function rawReferences(block: Record<string, unknown> | undefined) {
   if (!block) return []
   return [
     ...(Array.isArray(block.references) ? block.references : []),
@@ -130,13 +165,22 @@ function references(block: Record<string, unknown> | undefined) {
       return Array.isArray(e.references) ? e.references : []
     }),
   ]
+}
+function references(block: Record<string, unknown> | undefined) {
+  return rawReferences(block)
     .map(obj)
     .map((x): GoogleAiReference => {
       let url = ''
-      let host = str(x.domain, 253).toLowerCase()
-      if (x.url)
+      let host = str(x.domain, 254).toLowerCase().trim()
+      if (x.url == null && host) {
         try {
-          url = webUrl(String(x.url))
+          host = /[/:@?#]/.test(host) ? '' : normalizeDomain(host)
+        } catch {
+          host = ''
+        }
+      } else
+        try {
+          url = webUrl(typeof x.url === 'string' ? x.url : '')
           host = new URL(url).hostname.toLowerCase()
         } catch {
           host = ''
@@ -182,17 +226,43 @@ export async function googleAiOverview(
     ctx,
   )
   if (!Array.isArray(r.result[0]?.items))
-    throw new GwgError('DATAFORSEO_RESPONSE', 'No SERP item list returned.')
+    throw new DataForSeoError(
+      'DATAFORSEO_RESPONSE',
+      'No SERP item list returned.',
+      r.cost,
+    )
   const all = items(r.result, 300)
   const overview = all.find((i) => i.type === 'ai_overview')
   const refs = references(overview)
   const organic = all
     .filter((i) => i.type === 'organic')
-    .sort(
-      (a, b) => (num(a.rank_absolute) ?? 999) - (num(b.rank_absolute) ?? 999),
-    )
-  const hit = organic.find((o) => hostMatches(str(o.domain, 253), domain))
+    .flatMap((i) => {
+      const position = observedCount(i.rank_group)
+      if (!position) return []
+      try {
+        const url =
+          i.url == null ? null : webUrl(typeof i.url === 'string' ? i.url : '')
+        const host = url
+          ? new URL(url).hostname
+          : normalizeDomain(str(i.domain, 254))
+        return [{ url, position, host }]
+      } catch {
+        return []
+      }
+    })
+    .sort((a, b) => a.position - b.position)
+  const hit = organic.find((o) => hostMatches(o.host, domain))
+  const observed =
+    !!overview ||
+    organic.length > 0 ||
+    all.some((i) => i.type !== 'organic' && str(i.type).trim())
+  const usableReferences =
+    refs.length > 0 &&
+    refs.every((ref) => !!ref.url) &&
+    refs.length === rawReferences(overview).length
   return {
+    observed,
+    usableReferences,
     present: !!overview,
     text: overviewText(overview),
     references: refs,
@@ -204,8 +274,8 @@ export async function googleAiOverview(
       ),
     ].sort(),
     citedDomains: [...new Set(refs.map((x) => x.domain))].sort(),
-    organicPosition: hit ? num(hit.rank_group) : null,
-    organicUrl: hit ? str(hit.url) : null,
+    organicPosition: hit?.position ?? null,
+    organicUrl: hit?.url ?? null,
     cost: r.cost,
   }
 }
@@ -241,57 +311,95 @@ export async function googleAiMode(
 type Probe = {
   url: string
   status: number | null
-  outcome: 'ok' | 'redirect' | 'broken' | 'error' | 'unverified'
+  outcome: Exclude<Hop['outcome'], 'blocked'>
   reason: string
+  redirects: { url: string; status: number; location: string }[]
+  finalUrl: string | null
+  finalStatus: number | null
+  finalOutcome: Exclude<Hop['outcome'], 'blocked' | 'redirect'>
 }
-/**
- * Status-probe URLs (HEAD, then GET when HEAD is refused) with bounded
- * concurrency. Private and special-use addresses stay blocked unless the
- * operator enabled allowPrivate. Nothing is followed or parsed.
+/** Keep first-hop evidence separate from up to five same-site redirects.
+ * Every hop goes through the shared robots policy and address checks.
  */
 export async function probe(
   urls: string[],
   ctx: RunContext,
   concurrency = 4,
+  domain?: string,
 ): Promise<Probe[]> {
-  const network = new Network({
+  const prober = new Prober({
     ...ctx.network,
-    maxRequests: Math.min(5000, urls.length * 2 + 10),
+    maxRequests: Math.min(
+      ctx.network?.maxRequests ?? 5000,
+      5000,
+      urls.length * 18 + 10,
+    ),
     timeoutMs: ctx.network?.timeoutMs ?? 15000,
   })
   const out: Probe[] = new Array(urls.length)
+  const hops = new Map<string, Promise<Hop>>()
+  function hop(url: string) {
+    let entry = hops.get(url)
+    if (!entry) {
+      entry = prober.hop(url)
+      hops.set(url, entry)
+    }
+    return entry
+  }
+  const outcome = (r: Hop) =>
+    r.outcome === 'blocked' ? ('unverified' as const) : r.outcome
+  async function check(url: string): Promise<Probe> {
+    const first = await hop(url)
+    const redirects: Probe['redirects'] = []
+    const start = {
+      url,
+      status: first.status || null,
+      outcome: outcome(first),
+      redirects,
+    }
+    const seen = new Set([url])
+    const scope = domain ?? new URL(url).hostname
+    let current = first
+    while (current.outcome === 'redirect') {
+      const next = current.location
+      let reason = ''
+      if (!next || ![301, 302, 303, 307, 308].includes(current.status))
+        reason = 'unsupported-redirect'
+      else if (redirects.length >= 5) reason = 'redirect-limit'
+      else if (seen.has(next)) reason = 'redirect-loop'
+      else if (!hostMatches(new URL(next).hostname, scope))
+        reason = 'redirect-outside-domain'
+      if (reason)
+        return {
+          ...start,
+          reason,
+          finalUrl: null,
+          finalStatus: null,
+          finalOutcome: 'unverified',
+        }
+      redirects.push({
+        url: current.target,
+        status: current.status,
+        location: next,
+      })
+      seen.add(next)
+      current = await hop(next)
+    }
+    return {
+      ...start,
+      reason:
+        current.reason || (current.outcome === 'blocked' ? 'blocked' : ''),
+      finalStatus: current.status || null,
+      finalUrl: current.target,
+      finalOutcome:
+        current.outcome === 'blocked' ? 'unverified' : current.outcome,
+    }
+  }
   let next = 0
   async function worker() {
     while (next < urls.length) {
       const i = next++
-      const url = urls[i] as string
-      try {
-        let r = await network.hop(url, 'HEAD')
-        if ([405, 501].includes(r.status)) r = await network.hop(url, 'GET')
-        const s = r.status
-        out[i] = {
-          url,
-          status: s,
-          outcome:
-            s >= 200 && s < 300
-              ? 'ok'
-              : s >= 300 && s < 400
-                ? 'redirect'
-                : s === 404 || s === 410
-                  ? 'broken'
-                  : [401, 403, 429].includes(s)
-                    ? 'unverified'
-                    : 'error',
-          reason: '',
-        }
-      } catch (error) {
-        out[i] = {
-          url,
-          status: null,
-          outcome: 'unverified',
-          reason: failure(error).code,
-        }
-      }
+      out[i] = await check(urls[i] as string)
     }
   }
   await Promise.all(
@@ -361,7 +469,7 @@ const linkReports: ReportDefinition[] = [
           item: 'history',
           code: error instanceof GwgError ? error.code : 'FAILED',
         })
-        return { result: [], cost: null }
+        return { result: [], cost: failureCost(error) }
       })
       const candidates = items(history.result, 60)
       const dateFrom = isoDay(monthStart)
@@ -408,6 +516,19 @@ const linkReports: ReportDefinition[] = [
           verify:
             'Run links.lost for the same period and check whether the lost links pointed at pages that now error or redirect.',
         })
+      const referringDomains = observedCount(s.referring_domains)
+      const referringMainDomains = withinCount(
+        s.referring_main_domains,
+        referringDomains,
+      )
+      const nofollowReferringDomains = withinCount(
+        s.referring_domains_nofollow,
+        referringDomains,
+      )
+      const inconsistentDomains =
+        (s.referring_main_domains != null && referringMainDomains === null) ||
+        (s.referring_domains_nofollow != null &&
+          nofollowReferringDomains === null)
       const result = report(
         'links.overview',
         {
@@ -416,12 +537,10 @@ const linkReports: ReportDefinition[] = [
           summary: {
             rank: num(s.rank),
             backlinks: observedCount(s.backlinks),
-            referringDomains: observedCount(s.referring_domains),
-            referringMainDomains: observedCount(s.referring_main_domains),
+            referringDomains,
+            referringMainDomains,
             referringIps: observedCount(s.referring_ips),
-            nofollowReferringDomains: observedCount(
-              s.referring_domains_nofollow,
-            ),
+            nofollowReferringDomains,
             brokenBacklinks: observedCount(s.broken_backlinks),
             brokenPages: observedCount(s.broken_pages),
             spamScore: num(s.backlinks_spam_score),
@@ -439,9 +558,19 @@ const linkReports: ReportDefinition[] = [
         [
           ESTIMATE,
           ...batchReasons(
-            { failures, skipped: [], stoppedBy: null },
+            {
+              failures,
+              skipped: [],
+              stoppedBy: null,
+              costComplete: summary.cost !== null && history.cost !== null,
+            },
             'history requests',
           ),
+          ...(inconsistentDomains
+            ? [
+                'Withheld invalid referring-domain subsets or counts larger than the reported number of domains.',
+              ]
+            : []),
           ...(series.length < candidates.length
             ? [
                 'Excluded invalid dates, out-of-window records and duplicate month buckets.',
@@ -498,6 +627,7 @@ const linkReports: ReportDefinition[] = [
           input.limit ?? 100,
           ctx,
         )
+      const domain = domainOrThrow(input.target)
       const n = input.limit ?? 100
       const viaAhrefs = input.provider === 'ahrefs'
       if (input.dryRun)
@@ -508,7 +638,6 @@ const linkReports: ReportDefinition[] = [
         ])
       if (viaAhrefs) requirePaidAhrefs(input.allowPaid)
       else requirePaid(input.allowPaid)
-      const domain = domainOrThrow(input.target)
       if (viaAhrefs) {
         const r = await ahrefs(
           'site-explorer/refdomains',
@@ -527,18 +656,14 @@ const linkReports: ReportDefinition[] = [
         const rows = r.rows
           .slice(0, n)
           .map((i) => {
-            const backlinks = num(i.links_to_target)
-            const dofollow = num(i.dofollow_links)
+            const backlinks = observedCount(i.links_to_target)
+            const rank = num(i.domain_rating)
             return {
-              domain: str(i.domain, 253).toLowerCase(),
-              rank: num(i.domain_rating),
+              domain: referringHost(i.domain),
+              rank: rank !== null && rank >= 0 && rank <= 100 ? rank : null,
               backlinks,
-              nofollowShare:
-                backlinks && dofollow !== null
-                  ? Math.round(((backlinks - dofollow) / backlinks) * 1000) /
-                    1000
-                  : null,
-              firstSeen: str(i.first_seen, 40).slice(0, 10) || null,
+              nofollowShare: linkShare(backlinks, i.dofollow_links, true),
+              firstSeen: observedDay(i.first_seen),
               spamScore: null,
               spam: typeof i.is_spam === 'boolean' ? i.is_spam : null,
             }
@@ -549,22 +674,22 @@ const linkReports: ReportDefinition[] = [
               (b.rank ?? -1) - (a.rank ?? -1) ||
               a.domain.localeCompare(b.domain),
           )
-        const reasons: string[] = []
-        if (!rows.length) reasons.push('No referring domains were returned.')
+        const reasons = referringReasons(rows, Math.min(r.rows.length, n))
         const notes = [
           AHREFS_ESTIMATE,
           'rank is Ahrefs Domain Rating (0 to 100), not DataForSEO rank; spamScore is not provided by Ahrefs (see spam).',
-          'Ahrefs nofollow share counts every link without dofollow (nofollow, ugc, sponsored) as nofollow.',
+          'Ahrefs nofollowShare is the share outside dofollow_links. It can include sponsored or user-generated links and does not identify individual rel attributes.',
         ]
-        if (rows.length >= n)
+        if (r.rows.length >= n)
           reasons.push(
             `Row limit ${n} reached; more referring domains may exist.`,
           )
-        return report(
+        const result = report(
           'links.referring-domains',
           {
             target: domain,
             ...ahrefsMeta(r.units),
+            shareBasis: 'non-dofollow',
             total: null,
             domains: rows,
           },
@@ -572,6 +697,8 @@ const linkReports: ReportDefinition[] = [
           [],
           notes,
         )
+        if (!rows.length) result.coverage.status = 'unavailable'
+        return result
       }
       const r = await dataForSeo(
         'backlinks/referring_domains/live',
@@ -587,19 +714,19 @@ const linkReports: ReportDefinition[] = [
       )
       const rows = items(r.result, n)
         .map((i) => {
-          const backlinks = num(i.backlinks)
-          const nofollow = num(
-            obj(i.referring_links_attributes).nofollow ?? i.backlinks_nofollow,
-          )
+          const backlinks = observedCount(i.backlinks)
+          const attr = obj(i.referring_links_attributes).nofollow
+          const direct = i.backlinks_nofollow
+          const nofollow =
+            direct != null && attr != null && attr !== direct
+              ? null
+              : (direct ?? attr)
           return {
-            domain: str(i.domain, 253).toLowerCase(),
+            domain: referringHost(i.domain),
             rank: num(i.rank),
             backlinks,
-            nofollowShare:
-              backlinks && nofollow !== null
-                ? Math.round((nofollow / backlinks) * 1000) / 1000
-                : null,
-            firstSeen: str(i.first_seen, 40).slice(0, 10) || null,
+            nofollowShare: linkShare(backlinks, nofollow),
+            firstSeen: observedDay(i.first_seen),
             spamScore: num(i.backlinks_spam_score),
             spam: null,
           }
@@ -609,20 +736,32 @@ const linkReports: ReportDefinition[] = [
           (a, b) =>
             (b.rank ?? -1) - (a.rank ?? -1) || a.domain.localeCompare(b.domain),
         )
-      const total = num(r.result[0]?.total_count)
-      const reasons: string[] = []
-      if (!rows.length) reasons.push('No referring domains were returned.')
-      if (total === null && rows.length >= n)
+      const total = observedCount(r.result[0]?.total_count)
+      const raw = r.result[0]?.items
+      const count = Array.isArray(raw) ? Math.min(raw.length, n) : 0
+      const reasons = referringReasons(rows, count)
+      if (total === null && count >= n)
         reasons.push('Row limit reached. More referring domains may exist.')
       if (total !== null && total > rows.length)
         reasons.push(`Showing ${rows.length} of ${total} referring domains.`)
-      return report(
+      const result = report(
         'links.referring-domains',
-        { target: domain, ...meta(r.cost), total, domains: rows },
+        {
+          target: domain,
+          ...meta(r.cost),
+          total,
+          domains: rows,
+          shareBasis: 'reported-nofollow',
+        },
         reasons,
         [],
-        [ESTIMATE],
+        [
+          ESTIMATE,
+          'nofollowShare divides the reported nofollow count by backlinks. Provider attribute and backlink counts may cover different sets of links. Verify the original source before drawing conclusions.',
+        ],
       )
+      if (!rows.length) result.coverage.status = 'unavailable'
+      return result
     },
   }),
   define({
@@ -673,7 +812,7 @@ const linkReports: ReportDefinition[] = [
           [
             input.probeTargets === false
               ? 'Target probes are disabled.'
-              : 'The approved run may also probe up to 100 target URLs on your site.',
+              : 'The approved run may check robots.txt and up to 100 target URLs, following up to five redirects within your domain per target.',
           ],
         )
       requirePaid(input.allowPaid)
@@ -756,15 +895,15 @@ const linkReports: ReportDefinition[] = [
       ]
       const probed = new Map<string, Probe>()
       if (input.probeTargets !== false) {
-        for (const p of await probe(targets.slice(0, 100), ctx))
+        for (const p of await probe(targets.slice(0, 100), ctx, 4, domain))
           probed.set(p.url, p)
         if (targets.length > 100)
           reasons.push(
             `Probed 100 of ${targets.length} lost target URLs; the rest are unverified.`,
           )
-        if ([...probed.values()].some((p) => p.outcome === 'unverified'))
+        if ([...probed.values()].some((p) => p.finalOutcome === 'unverified'))
           reasons.push(
-            'Some targets could not be verified (blocked, private address, timeout); they are not counted as broken.',
+            'Some destinations could not be verified. Check probeReason for blocked requests, timeouts or unresolved redirects.',
           )
       } else reasons.push('Target URLs were not probed.')
       const rows = targets.map((t) => {
@@ -779,7 +918,12 @@ const linkReports: ReportDefinition[] = [
             .length,
           liveStatus: p?.status ?? null,
           liveOutcome: p?.outcome ?? 'not-probed',
-          recoveryCandidate: p?.outcome === 'broken',
+          probeReason: p?.reason || null,
+          redirects: p?.redirects ?? [],
+          finalUrl: p?.finalUrl ?? null,
+          finalStatus: p?.finalStatus ?? null,
+          finalOutcome: p?.finalOutcome ?? 'not-probed',
+          recoveryCandidate: p?.finalOutcome === 'broken',
           links: list
             .sort(
               (a, b) =>
@@ -795,7 +939,7 @@ const linkReports: ReportDefinition[] = [
           code: 'lost-link-broken-target',
           severity: 'error' as const,
           url: r.target,
-          observation: `${r.lostLinks} lost backlinks (${r.referringDomains} domains) pointed here, and the URL now returns HTTP ${r.liveStatus}.`,
+          observation: `${r.lostLinks} lost backlinks (${r.referringDomains} domains) pointed here. The destination after ${r.redirects.length} redirect(s) returned HTTP ${r.finalStatus}.`,
           verify:
             'Confirm the 404 or 410 and verify the source link. Restore the page or redirect only when a relevant replacement exists.',
         }))
@@ -1053,12 +1197,13 @@ const linkReports: ReportDefinition[] = [
         .flatMap((i) => {
           if (i.anchor !== null && typeof i.anchor !== 'string') return []
           const anchor = str(i.anchor, 200)
+          const backlinks = observedCount(i.backlinks)
           return [
             {
               anchor,
               type: classify(str(i.anchor, 4096)),
-              backlinks: observedCount(i.backlinks),
-              referringDomains: observedCount(i.referring_domains),
+              backlinks,
+              referringDomains: withinCount(i.referring_domains, backlinks),
               firstSeen: observedDay(i.first_seen),
             },
           ]
@@ -1127,28 +1272,37 @@ const linkReports: ReportDefinition[] = [
       dryRun,
     }),
     run: async (input, ctx) => {
+      const domain = domainOrThrow(input.target)
+      const keywords = dedupe(input.keywords)
+        .map((k) => k.toLowerCase())
+        .sort()
       if (input.dryRun)
         return costPreview('keywords.ai-overview', [
-          serpCall(
-            'serp/google/organic/live/advanced',
-            [...new Set(input.keywords.map((k) => k.toLowerCase()))],
-            20,
-            { asyncAiOverview: true },
-          ),
+          serpCall('serp/google/organic/live/advanced', keywords, 20, {
+            asyncAiOverview: true,
+          }),
         ])
       requirePaid(input.allowPaid)
-      const domain = domainOrThrow(input.target)
-      const keywords = [
-        ...new Set(input.keywords.map((k) => k.toLowerCase())),
-      ].sort()
       const batch = await paidBatch(keywords, async (keyword) => {
         const r = await googleAiOverview(keyword, domain, input, ctx, 20)
         return {
           cost: r.cost,
           value: {
+            costUsd: r.cost,
             keyword,
-            aiOverview: r.present,
-            cited: r.citedUrls.length > 0,
+            aiOverview: r.observed ? r.present : null,
+            cited:
+              r.citedUrls.length > 0 ? true : r.usableReferences ? false : null,
+            referenceStatus: !r.observed
+              ? 'unknown'
+              : !r.present
+                ? 'no-overview'
+                : r.usableReferences
+                  ? 'urls'
+                  : 'incomplete',
+            referenceUrls: [
+              ...new Set(r.references.map((ref) => ref.url).filter(Boolean)),
+            ],
             citedUrls: r.citedUrls,
             citedDomains: r.citedDomains,
             organicPosition: r.organicPosition,
@@ -1158,23 +1312,23 @@ const linkReports: ReportDefinition[] = [
       })
       const rows = batch.done.map((x) => x.value)
       const cost = batch.cost
-      const failures = batch.failures.map(({ item: keyword, code }) => ({
+      const failures = batch.failures.map(({ item: keyword, ...details }) => ({
         keyword,
-        code,
+        ...details,
       }))
       const findings: Finding[] = rows
         .filter(
           (r) =>
             r.aiOverview &&
             r.citedDomains.length > 0 &&
-            !r.cited &&
+            r.cited === false &&
             !r.citedDomains.some((d) => hostMatches(d, domain)),
         )
         .map((r) => ({
           code: 'ai-overview-not-cited',
           severity: 'review' as const,
           url: r.organicUrl ?? `https://${domain}/`,
-          observation: `An AI Overview appeared for "${r.keyword}" citing ${r.citedDomains.slice(0, 5).join(', ') || 'no listed sources'}, but not ${domain}${r.organicPosition ? ` (organic position ${r.organicPosition})` : ''}.`,
+          observation: `The returned AI Overview references for "${r.keyword}" included ${r.citedDomains.slice(0, 5).join(', ')}. No URL from ${domain} appeared in that sample${r.organicPosition ? ` (organic position ${r.organicPosition})` : ''}.`,
           verify:
             'Search the keyword in the same market and read what the cited pages answer that yours does not.',
         }))
@@ -1185,15 +1339,25 @@ const linkReports: ReportDefinition[] = [
       ]
       if (failures.length)
         reasons.push(`${failures.length} keywords could not be fetched.`)
-      return report(
+      const costComplete = batch.costComplete
+      if (rows.some((r) => r.referenceStatus === 'unknown') || !rows.length)
+        reasons.push(
+          'No usable SERP observation for one or more terms. Presence is unknown.',
+        )
+      if (rows.some((r) => r.referenceStatus === 'incomplete'))
+        reasons.push(
+          'Some AI Overviews lacked a complete list of usable URL references. Missing target citations cannot be inferred.',
+        )
+      const result = report(
         'keywords.ai-overview',
         {
           target: domain,
           location_code: input.locationCode ?? 2840,
           language_code: (input.languageCode ?? 'en').toLowerCase(),
           ...meta(cost),
+          costComplete,
           summary: {
-            checked: rows.length,
+            checked: rows.filter((r) => r.aiOverview !== null).length,
             withAiOverview: rows.filter((r) => r.aiOverview).length,
             cited: rows.filter((r) => r.cited).length,
           },
@@ -1203,7 +1367,13 @@ const linkReports: ReportDefinition[] = [
         },
         reasons,
         findings,
+        [
+          'Reference URLs came from the provider. No page content or referral was verified.',
+        ],
       )
+      if (!rows.some((r) => r.aiOverview !== null))
+        result.coverage.status = 'unavailable'
+      return result
     },
   }),
 ]

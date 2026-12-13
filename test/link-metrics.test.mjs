@@ -21,10 +21,14 @@ function harness(t, ...responses) {
       `links.${report}`,
       { target, allowPaid: approved, ...params },
       {
-        env: { DATAFORSEO_LOGIN: 'fixture', DATAFORSEO_PASSWORD: 'fixture' },
+        env: {
+          DATAFORSEO_LOGIN: 'fixture',
+          DATAFORSEO_PASSWORD: 'fixture',
+          AHREFS_API_KEY: 'fixture',
+        },
         now: new Date('2026-12-13T04:00:00Z'),
         fetch: async (url, opts) => {
-          calls.push({ url, task: JSON.parse(opts.body)[0] })
+          calls.push({ url, task: opts.body ? JSON.parse(opts.body)[0] : null })
           const next = responses.shift()
           assert.ok(next, 'unexpected provider call')
           return next instanceof Response
@@ -241,4 +245,236 @@ test('anchors retain unknown counts without manufacturing zero or normalizing a 
   for (let i = 0; i < 3; i++)
     assert.equal((await run('anchors')).data.distribution[0].share, null)
   assert.equal((await run('anchors')).coverage.status, 'unavailable')
+})
+
+test('DataForSEO referring hosts with inconsistent nofollow counts retain rows but withhold ratios', async (t) => {
+  const item = (name, backlinks, nofollow) => ({
+    domain: `${name}.example`,
+    backlinks,
+    referring_links_attributes: { nofollow },
+  })
+  const { run } = harness(
+    t,
+    {
+      items: [
+        item('none', 4, 0),
+        item('all', 4, 4),
+        item('some', 3, 1),
+        item('over', 4, 5),
+        item('negative', 3, -1),
+        item('zero', 0, 0),
+        item('fraction', 2, 0.5),
+        item('invalid', -1, 1),
+        item('blank', 5, null),
+        { ...item('disagree', 4, 3), backlinks_nofollow: 2 },
+        { ...item('backup', 4, undefined), backlinks_nofollow: 1 },
+        item('bad/path', 4, 1),
+      ],
+    },
+    { items: [] },
+  )
+  const r = await run('referring-domains')
+  assert.equal(r.data.shareBasis, 'reported-nofollow')
+  assert.equal(r.data.domains.length, 11)
+  const actual = Object.fromEntries(
+    r.data.domains.map((x) => [x.domain.split('.')[0], x.nofollowShare]),
+  )
+  assert.deepEqual(actual, {
+    none: 0,
+    all: 1,
+    some: 0.333,
+    over: null,
+    negative: null,
+    zero: null,
+    fraction: null,
+    invalid: null,
+    blank: null,
+    disagree: null,
+    backup: 0.25,
+  })
+  assert.equal(
+    r.data.domains.find((x) => x.domain === 'invalid.example').backlinks,
+    null,
+  )
+  assert.match(r.coverage.reasons.join(' '), /Withheld shares/)
+  assert.equal((await run('referring-domains')).coverage.status, 'unavailable')
+})
+
+test('Ahrefs reports the non-dofollow complement only for valid nested integer counts', async (t) => {
+  const rows = [
+    [3, 2],
+    [0, 0],
+    [3, 4],
+    [4, 0],
+    [4, 4],
+    [4, -1],
+    [null, 1],
+    [1, 0.2],
+    [4, null],
+  ]
+  const { run, calls } = harness(
+    t,
+    Response.json({
+      refdomains: rows.map(([links_to_target, dofollow_links], i) => ({
+        domain: `host${i}.example`,
+        links_to_target,
+        dofollow_links,
+      })),
+    }),
+    Response.json({ refdomains: [] }),
+  )
+  const params = { provider: 'ahrefs' }
+  const preview = await run(
+    'referring-domains',
+    { ...params, dryRun: true },
+    false,
+  )
+  assert.ok(preview.data.estimatedAhrefsUnitsMax > 0)
+  await assert.rejects(run('referring-domains', params, false), {
+    code: 'PAID_CONFIRMATION',
+  })
+  assert.equal(calls.length, 0)
+  const r = await run('referring-domains', params)
+  assert.equal(r.data.shareBasis, 'non-dofollow')
+  assert.deepEqual(
+    r.data.domains.map((x) => x.nofollowShare),
+    [0.333, null, null, 1, 0, null, null, null, null],
+  )
+  assert.equal(
+    (await run('referring-domains', params)).coverage.status,
+    'unavailable',
+  )
+})
+
+test('domain subsets cannot exceed their totals, and disclosed charge survives failed history', async (t) => {
+  const { run } = harness(
+    t,
+    {
+      referring_domains: 4,
+      referring_main_domains: 7,
+      referring_domains_nofollow: 5,
+    },
+    Response.json({
+      status_code: 20000,
+      cost: 0.003,
+      tasks: [{ status_code: 40501, cost: 0.003 }],
+    }),
+    {
+      items: [
+        { anchor: 'one', backlinks: 3, referring_domains: 4 },
+        { anchor: 'two', backlinks: 2, referring_domains: 2 },
+      ],
+    },
+  )
+  const r = await run('overview')
+  assert.equal(r.data.summary.referringMainDomains, null)
+  assert.equal(r.data.summary.nofollowReferringDomains, null)
+  assert.equal(r.data.costUsd, 0.013)
+  assert.equal(r.data.costComplete, true)
+  assert.equal(r.data.failures.length, 1)
+  const anchors = await run('anchors')
+  assert.equal(
+    anchors.data.anchors.find((x) => x.anchor === 'one').referringDomains,
+    null,
+  )
+  assert.equal(anchors.data.distribution[0].share, null)
+})
+
+test('lost links confirm HEAD errors with GET and resolve internal redirects without probing external hosts', async (t) => {
+  const network = t.mock.method(globalThis, 'fetch', async () => {
+    throw Error('No external fetch')
+  })
+  const robots = t.mock.method(Network.prototype, 'get', async (url) => {
+    assert.equal(url, 'https://store.example/robots.txt')
+    return {
+      url,
+      status: 200,
+      headers: {},
+      body: 'User-agent: *\nDisallow: /private',
+      bytes: 32,
+      redirects: [],
+    }
+  })
+  const calls = []
+  const responses = {
+    '/head404': { HEAD: [404], GET: [200] },
+    '/head410': { HEAD: [410], GET: [301, '/moved'] },
+    '/moved': { HEAD: [302, '/final'] },
+    '/final': { HEAD: [200] },
+    '/gone': { HEAD: [404], GET: [410] },
+    '/blocked': { HEAD: [301, '/private'] },
+    '/external': { HEAD: [302, 'https://outside.example/'] },
+    '/loop': { HEAD: [301, '/loop'] },
+    '/bad-chain': { HEAD: [308, '/gone'] },
+  }
+  t.mock.method(Network.prototype, 'hop', async (url, method) => {
+    const path = new URL(url).pathname
+    calls.push([path, method])
+    const [status, location] = responses[path][method]
+    return {
+      url,
+      status,
+      headers: location ? { location } : {},
+      body: '',
+      bytes: 0,
+    }
+  })
+  const items = [
+    '/head404',
+    '/head410',
+    '/gone',
+    '/blocked',
+    '/external',
+    '/loop',
+    '/bad-chain',
+  ].map((path) => ({
+    url_from: 'https://publisher.example/story',
+    url_to: `https://store.example${path}`,
+    last_seen: '2026-11-12',
+    dofollow: true,
+  }))
+  const r = await runReport(
+    'links.lost',
+    { target, allowPaid: true },
+    {
+      now: new Date('2026-12-13T00:00:00Z'),
+      env: { DATAFORSEO_LOGIN: 'fixture', DATAFORSEO_PASSWORD: 'fixture' },
+      fetch: async () =>
+        Response.json({
+          status_code: 20000,
+          tasks: [{ status_code: 20000, cost: 0.01, result: [{ items }] }],
+        }),
+    },
+  )
+  const row = (path) =>
+    r.data.targets.find((x) => x.target === `https://store.example${path}`)
+  assert.equal(row('/head404').liveStatus, 200)
+  const moved = row('/head410')
+  assert.equal(moved.liveStatus, 301)
+  assert.equal(moved.liveOutcome, 'redirect')
+  assert.equal(moved.finalStatus, 200)
+  assert.equal(moved.finalUrl, 'https://store.example/final')
+  assert.equal(moved.recoveryCandidate, false)
+  assert.deepEqual(
+    moved.redirects.map((h) => h.status),
+    [301, 302],
+  )
+  assert.equal(row('/blocked').probeReason, 'robots-disallowed')
+  assert.equal(row('/external').probeReason, 'redirect-outside-domain')
+  assert.equal(row('/loop').probeReason, 'redirect-loop')
+  for (const path of ['/blocked', '/external', '/loop'])
+    assert.equal(row(path).finalOutcome, 'unverified')
+  assert.equal(row('/gone').liveStatus, 410)
+  assert.equal(row('/bad-chain').liveStatus, 308)
+  assert.equal(row('/bad-chain').finalStatus, 410)
+  assert.equal(r.findings.length, 2)
+  assert.ok(r.findings.every((f) => f.observation.includes('HTTP 410')))
+  for (const path of ['/head404', '/head410', '/gone'])
+    assert.deepEqual(
+      calls.filter(([name]) => name === path).map(([, method]) => method),
+      ['HEAD', 'GET'],
+    )
+  assert.ok(calls.every(([path]) => Object.hasOwn(responses, path)))
+  assert.equal(robots.mock.callCount(), 1)
+  assert.equal(network.mock.callCount(), 0)
 })

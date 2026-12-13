@@ -167,8 +167,17 @@ export async function auditPage(options: CrawlOptions) {
         ? ['The HTTP response may not contain the requested content.']
         : []),
     ],
-    page.findings,
-    ['Fetched HTML only; JavaScript was not executed.'],
+    page.status === 200
+      ? page.findings
+      : page.findings.filter((f) => f.code === 'http-error'),
+    [
+      'Fetched HTML only; JavaScript was not executed.',
+      ...(page.status !== 200
+        ? [
+            'The response describes a non-200 document. Check the HTTP result before reviewing page content.',
+          ]
+        : []),
+    ],
   )
 }
 export async function crawlSite(options: CrawlOptions) {

@@ -29,9 +29,16 @@ export async function auditUrls(input: { urls: string[] }, ctx: RunContext) {
   const urls = [...new Set(input.urls.map((u) => webUrl(u)))]
   const session = new CrawlSession({
     ...ctx.network,
-    maxRequests: Math.min(5000, urls.length * 3 + 20),
+    maxRequests:
+      ctx.network?.maxRequests ??
+      6 * (urls.length + new Set(urls.map((u) => new URL(u).origin)).size),
   })
-  const pages: ReturnType<typeof compactPage>[] = [],
+  const pages: (ReturnType<typeof compactPage> & {
+      noindex: boolean
+      titleLength: number
+      descriptionLength: number
+      canonicalCount: number
+    })[] = [],
     failures: { url: string; code: string; message: string }[] = [],
     findings: Finding[] = []
   const gaps = new Set<string>()
@@ -43,8 +50,20 @@ export async function auditUrls(input: { urls: string[] }, ctx: RunContext) {
           'Some HTTP responses may not contain the requested content. Inspect page status codes.',
         )
       for (const gap of page.truncated) gaps.add(gap)
-      pages.push(compactPage(page))
-      findings.push(...page.findings)
+      const compact = compactPage(page)
+      pages.push({
+        ...compact,
+        indexable: page.status === 200 && compact.indexable,
+        noindex: !compact.indexable,
+        titleLength: [...page.title].length,
+        descriptionLength: [...page.description].length,
+        canonicalCount: page.canonicals.length,
+      })
+      findings.push(
+        ...page.findings.filter(
+          (f) => page.status === 200 || f.code === 'http-error',
+        ),
+      )
     } catch (error) {
       failures.push({ url, ...failure(error) })
     }
@@ -54,7 +73,12 @@ export async function auditUrls(input: { urls: string[] }, ctx: RunContext) {
     reasons.push('Some URLs could not be inspected; see failures.')
   const result = report(
     'site.url-batch',
-    { pages, failures },
+    {
+      pages,
+      failures,
+      attempted: urls.length,
+      duplicateInputs: input.urls.length - urls.length,
+    },
     reasons,
     findings,
     ['Fetched HTML only; JavaScript was not executed.'],
@@ -348,9 +372,12 @@ export async function performance(
       ]
   const findings: Finding[] = []
   const results: unknown[] = []
-  for (const raw of input.urls) {
-    const url = webUrl(raw)
-    for (const strategy of input.strategies ?? ['mobile', 'desktop']) {
+  const usable = (n: unknown): n is number =>
+    typeof n === 'number' && Number.isFinite(n) && n >= 0
+  const strategies = new Set(input.strategies ?? ['mobile', 'desktop'])
+  let observed = 0
+  for (const url of new Set(input.urls.map((raw) => webUrl(raw)))) {
+    for (const strategy of strategies) {
       const q = new URLSearchParams({ url, strategy, category: 'performance' })
       if (key) q.set('key', key)
       try {
@@ -362,23 +389,38 @@ export async function performance(
           timeoutMs: 120000,
         })
         const lh = (data.lighthouseResult ?? {}) as {
+          runtimeError?: unknown
           categories?: { performance?: { score?: number } }
           audits?: Record<string, { numericValue?: number }>
         }
         const lab: Record<string, number | null> = {}
         for (const [audit, name] of LAB) {
           const v = lh.audits?.[audit]?.numericValue
-          lab[name] = typeof v === 'number' ? Math.round(v * 1000) / 1000 : null
+          lab[name] =
+            !lh.runtimeError && usable(v) ? Math.round(v * 1000) / 1000 : null
         }
-        const le = (data.loadingExperience ?? {}) as {
+        type Experience = {
           metrics?: Record<string, { percentile?: number; category?: string }>
           origin_fallback?: boolean
+          originFallback?: boolean
         }
+        const page = (data.loadingExperience ?? {}) as Experience
+        const origin = (data.originLoadingExperience ?? {}) as Experience
+        const hasSample = (v: Experience) =>
+          FIELD.some(([k]) => usable(v.metrics?.[k]?.percentile))
+        const useOrigin = !hasSample(page) && hasSample(origin)
+        const le = useOrigin ? origin : page
+        const fallback =
+          useOrigin || le.origin_fallback === true || le.originFallback === true
+        if (fallback)
+          reasons.push(
+            `Only origin-level field data is available for ${url} (${strategy}).`,
+          )
         const field: Record<string, { p75: number; category: string } | null> =
           {}
         for (const [metric, name, good, poor] of FIELD) {
           const m = le.metrics?.[metric]
-          if (typeof m?.percentile !== 'number') {
+          if (!usable(m?.percentile)) {
             field[name] = null
             continue
           }
@@ -388,29 +430,38 @@ export async function performance(
             findings.push({
               code: 'cwv-field',
               severity: p75 > poor ? 'error' : 'review',
-              url,
-              observation: `${strategy} field ${name} p75 is ${p75} (${p75 > poor ? 'poor' : 'needs improvement'}; good is <= ${good}).${le.origin_fallback ? ' Origin-level data.' : ''}`,
+              url: fallback ? new URL(url).origin : url,
+              observation: `${strategy} field ${name} p75 is ${p75} (${p75 > poor ? 'poor' : 'needs improvement'}; good is <= ${good}).${fallback ? ' Origin-level data.' : ''}`,
               verify:
                 'Reproduce with the PageSpeed Insights diagnostics for this URL and fix the largest contributors first.',
             })
         }
         const hasField = Object.values(field).some(Boolean)
+        const rawScore = lh.categories?.performance?.score
+        const score =
+          !lh.runtimeError && usable(rawScore) && rawScore <= 1
+            ? Math.round(rawScore * 100)
+            : null
+        const hasLab =
+          score !== null || Object.values(lab).some((v) => v !== null)
+        if (hasField || hasLab) observed++
+        if (!hasLab)
+          reasons.push(`No usable Lighthouse results for ${url} (${strategy}).`)
+        if (hasField && (!field.lcpMs || !field.inpMs || !field.cls))
+          reasons.push(
+            `At least one core field metric is missing for ${url} (${strategy}).`,
+          )
         if (!hasField)
           reasons.push(
-            `No Chrome UX Report field data for ${url} (${strategy}); only lab metrics are shown.`,
+            `No Chrome UX Report field data for ${url} (${strategy}).`,
           )
-        const score = lh.categories?.performance?.score
         results.push({
           url,
           strategy,
-          score: typeof score === 'number' ? Math.round(score * 100) : null,
+          score,
           lab,
           field,
-          fieldScope: hasField
-            ? le.origin_fallback
-              ? 'origin'
-              : 'url'
-            : 'none',
+          fieldScope: hasField ? (fallback ? 'origin' : 'url') : 'none',
         })
       } catch (error) {
         results.push({ url, strategy, error: failure(error) })
@@ -418,11 +469,15 @@ export async function performance(
       }
     }
   }
-  reasons.push(
-    'Lab results come from one simulated load and vary run to run; field data is the 28-day Chrome UX Report p75.',
+  const result = report(
+    'site.pagespeed',
+    { results, observed },
+    reasons,
+    findings,
+    [
+      'Lab results describe one simulated load. Field data describes the 28-day Chrome UX Report p75. An origin fallback cannot establish the performance of a single URL.',
+    ],
   )
-  const result = report('site.pagespeed', { results }, reasons, findings)
-  if (results.every((r) => (r as { error?: unknown }).error))
-    result.coverage.status = 'unavailable'
+  if (!observed) result.coverage.status = 'unavailable'
   return result
 }

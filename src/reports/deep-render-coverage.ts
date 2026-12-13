@@ -14,15 +14,8 @@ export type CoverageInput = {
   url: string
   maxBytes?: number
   verify?: boolean
+  readFrom?: 'start' | 'end'
   maxPages?: number
-}
-
-const pathKey = (path: string) => {
-  let p = path
-  try {
-    p = decodeURI(p)
-  } catch {}
-  return p.length > 1 ? p.replace(/\/+$/, '') : p
 }
 
 type Hit = { hits: number; lastDay: string; statuses: Map<string, number> }
@@ -39,35 +32,66 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
     path: string
     query: string
     token?: string
+    method?: string
     day: string
     status: string
   }[] = []
   let rawCapped = false,
-    truncated = 0
-  const read = await readLog(input.file, input.maxBytes, ctx, (e) => {
-    if (!e.family || !AI_FAMILIES.includes(e.family)) return
-    if (e.truncated) {
-      truncated++
-      return
-    }
-    if (raw.length >= 2_000_000) {
-      rawCapped = true
-      return
-    }
-    raw.push({
-      family: e.family,
-      ip: e.ip,
-      path: e.path,
-      query: e.query,
-      token: ROBOTS_TOKENS[e.family]?.find((t) =>
-        e.agent.toLowerCase().includes(t.toLowerCase()),
-      ),
-      day: e.day,
-      status: e.status,
-    })
-    if (input.verify) tracker.add(e.family, e.ip)
-  })
+    truncated = 0,
+    outsideHost = 0,
+    missingHost = 0,
+    unknownMethod = 0
+  const read = await readLog(
+    input.file,
+    input.maxBytes,
+    ctx,
+    (e) => {
+      if (!e.family || !AI_FAMILIES.includes(e.family)) return
+      if (e.host && e.host !== new URL(origin).host) {
+        outsideHost++
+        return
+      }
+      if (!e.host) missingHost++
+      if (!e.method) unknownMethod++
+      if (e.truncated) {
+        truncated++
+        return
+      }
+      if (raw.length >= 2_000_000) {
+        rawCapped = true
+        return
+      }
+      raw.push({
+        family: e.family,
+        ip: e.ip,
+        path: e.path,
+        query: e.query,
+        method: e.method,
+        token: ROBOTS_TOKENS[e.family]?.find((t) =>
+          e.agent.toLowerCase().includes(t.toLowerCase()),
+        ),
+        day: e.day,
+        status: e.status,
+      })
+      if (input.verify) tracker.add(e.family, e.ip)
+    },
+    input.readFrom,
+  )
   reasons.push(...read.reasons)
+  if (outsideHost)
+    reasons.push(
+      `${String(outsideHost)} AI requests for another host were excluded.`,
+    )
+  if (missingHost)
+    reasons.push(
+      `${String(missingHost)} AI requests have no host field. Use a single-host log for this report.`,
+    )
+  if (unknownMethod)
+    reasons.push(
+      `${String(unknownMethod)} AI requests had no method and cannot establish a successful GET.`,
+    )
+  if (tracker.capped)
+    reasons.push('Verification was limited to 20,000 addresses per family.')
   if (truncated)
     reasons.push(
       `Skipped ${truncated} requests with long targets to avoid joining on a truncated path.`,
@@ -90,8 +114,11 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
   const seeds = await seedFromSitemaps(session, start, origin, reasons)
   const maxPages = input.maxPages ?? 2000
   const sitemapPaths = new Map<string, string>()
-  for (const u of seeds.urls.slice(0, maxPages))
-    sitemapPaths.set(pathKey(new URL(u).pathname), u)
+  for (const u of seeds.urls.slice(0, maxPages)) {
+    const parsed = new URL(u)
+    if (parsed.origin === origin)
+      sitemapPaths.set(parsed.pathname + parsed.search, u)
+  }
   if (seeds.urls.length > maxPages)
     reasons.push(`Compared the first ${maxPages} sitemap URLs.`)
   let policy: Awaited<ReturnType<CrawlSession['policy']>> | undefined
@@ -107,6 +134,7 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
     {
       requests: number
       pages: Map<string, Hit>
+      attempted: Set<string>
       statuses: Map<string, number>
       lastDay: string
       disallowedHits: number
@@ -124,6 +152,7 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
     const f = byFamily.get(r.family) ?? {
       requests: 0,
       pages: new Map(),
+      attempted: new Set<string>(),
       statuses: new Map(),
       lastDay: '',
       disallowedHits: 0,
@@ -132,8 +161,14 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
     f.requests++
     f.statuses.set(r.status, (f.statuses.get(r.status) ?? 0) + 1)
     if (r.day > f.lastDay) f.lastDay = r.day
-    const key = pathKey(r.path)
-    if (sitemapPaths.has(key)) {
+    const key = r.path + (r.query ? `?${r.query}` : '')
+    if (sitemapPaths.has(key)) f.attempted.add(key)
+    if (
+      sitemapPaths.has(key) &&
+      r.method === 'GET' &&
+      r.status === '200' &&
+      r.token
+    ) {
       const h = f.pages.get(key) ?? {
         hits: 0,
         lastDay: '',
@@ -177,7 +212,8 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
         family,
         requests: 0,
         sitemapPagesFetched: 0,
-        coverage: 0,
+        sitemapPagesRequested: 0,
+        coverage: sitemapPaths.size && counted ? 0 : null,
         lastDay: '',
         statuses: {},
         robotsForStart: robots,
@@ -208,7 +244,8 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
       family,
       requests: f.requests,
       sitemapPagesFetched: f.pages.size,
-      coverage: Math.round(coverage * 1000) / 1000,
+      sitemapPagesRequested: f.attempted.size,
+      coverage: sitemapPaths.size ? Math.round(coverage * 1000) / 1000 : null,
       lastDay: f.lastDay,
       statuses: Object.fromEntries(
         [...f.statuses].sort((a, b) => b[1] - a[1]).slice(0, 10),
@@ -239,12 +276,12 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
         a.fetchedBy.length - b.fetchedBy.length || a.url.localeCompare(b.url),
     )
   const never = pages.filter((p) => !p.fetchedBy.length)
-  if (sitemapPaths.size && never.length)
+  if (sitemapPaths.size && never.length && counted)
     findings.push({
       code: 'ai-bot-never-fetched',
       severity: 'review',
       url: start,
-      observation: `${never.length} of ${sitemapPaths.size} sitemap pages were not fetched by any AI crawler in this log (e.g. ${never
+      observation: `${never.length} of ${sitemapPaths.size} sitemap URLs have no matching HTTP 200 GET from an included AI crawler token in this log (e.g. ${never
         .slice(0, 3)
         .map((p) => p.url)
         .join(', ')}).`,
@@ -260,13 +297,23 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
         parsed: read.parsed,
         aiRequests: raw.length,
         counted,
+        excluded,
+        outsideHost,
+        unknownMethod,
+        missingHost,
+        missingUserAgent: read.missingAgent,
+        readFrom: read.readFrom,
+        clipped: read.clipped,
       },
       verified: input.verify === true,
+      evidence: input.verify ? 'verified-request' : 'user-agent-claim',
+      fetchDefinition:
+        'GET with status 200, a recognized AI crawler token and an exact sitemap path and query. A log entry alone cannot establish that a crawler read, indexed or cited a page.',
       sitemap: { sitemaps: seeds.sitemaps, pages: sitemapPaths.size },
       families,
       neverFetched: {
-        count: never.length,
-        sample: never.slice(0, 200).map((p) => p.url),
+        count: counted ? never.length : null,
+        sample: counted ? never.slice(0, 200).map((p) => p.url) : [],
       },
       pages: pages.filter((p) => p.fetchedBy.length).slice(0, 500),
     },
@@ -276,7 +323,11 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
     ],
     findings,
   )
-  if (!read.parsed || !sitemapPaths.size) result.coverage.status = 'unavailable'
+  if (!counted)
+    result.coverage.reasons.push(
+      'No eligible AI requests remained. The log cannot establish fetch coverage.',
+    )
+  if (!counted || !sitemapPaths.size) result.coverage.status = 'unavailable'
   if (pages.filter((p) => p.fetchedBy.length).length > 500)
     result.coverage.reasons.push('Page table capped at 500 fetched pages.')
   return result

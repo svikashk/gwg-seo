@@ -178,9 +178,9 @@ export async function canonicalReport(
             finding(
               'canonical-to-blocked',
               p.url,
-              `Canonical target ${c} is disallowed by robots.txt.`,
-              'Search engines cannot crawl the target to confirm it; allow it or change the canonical.',
-              'error',
+              `Canonical target ${c} is disallowed for GWG-SEO by robots.txt.`,
+              'Check rules for the intended search crawler separately. This probe cannot verify its access.',
+              'review',
             ),
           )
         }

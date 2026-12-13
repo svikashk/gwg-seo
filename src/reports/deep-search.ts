@@ -86,7 +86,7 @@ const agentQueries = define({
       humanThreshold:
         input.humanThreshold ?? CLASSIFIER_DEFAULTS.humanThreshold,
     }
-    const { rows, reasons } = await fetchRows(ctx, {
+    const { rows, notes, gaps } = await fetchRows(ctx, {
       site: input.site,
       window: w,
       dimensions: ['query', 'page'],
@@ -230,6 +230,7 @@ const agentQueries = define({
         startDate: w.startDate,
         endDate: w.endDate,
         thresholds: options,
+        sampleOnly: Boolean(gaps.length),
         signalCatalog: SIGNALS,
         totals: { all, ...byAudience },
         agentImpressionShare: all.impressions ? round(agentShare, 3) : null,
@@ -245,11 +246,19 @@ const agentQueries = define({
         pagesByAgentShare: pages,
       },
       [
-        ...reasons,
+        ...gaps,
+        ...(gaps.length && rows.length
+          ? [
+              'Agent share findings withheld for an incomplete sample. Shorten the period or increase maxRows before comparing audiences.',
+            ]
+          : []),
+      ],
+      gaps.length ? [] : findings,
+      [
+        ...notes,
         'Classification is a heuristic built from query wording and click patterns; Google does not label automated queries. Review uncertain queries before acting.',
         'Rows are query+page pairs, so anonymized queries are not included in these totals.',
       ],
-      findings,
     )
     if (!rows.length) result.coverage.status = 'unavailable'
     return result
@@ -284,28 +293,39 @@ const topicMap = define({
   }),
   run: async (input, ctx) => {
     const w = resolveWindow(input, ctx)
-    const { rows, reasons } = await fetchRows(ctx, {
+    const { rows, gaps, notes } = await fetchRows(ctx, {
       site: input.site,
       window: w,
       dimensions: ['query', 'page'],
       maxRows: input.maxRows,
       searchType: input.searchType,
     })
-    const built = buildTopics(rows, {
+    const usable = rows.filter(
+      (r) =>
+        r.query?.trim() &&
+        r.page?.trim() &&
+        r.impressions > 0 &&
+        r.position >= 1,
+    )
+    if (usable.length !== rows.length)
+      gaps.push(
+        'Rows without query, page, impressions or a usable position were excluded.',
+      )
+    const built = buildTopics(usable, {
       similarity: input.similarity ?? 0.35,
       maxQueries: input.maxQueries ?? 1500,
       minImpressions: input.minImpressions ?? 100,
     })
     const top = input.limit ?? 100
     const findings: Finding[] = []
-    for (const t of built.topics) {
+    for (const t of built.topics.slice(0, top)) {
       const url = t.pages[0]?.page ?? input.site
       if (t.flags.includes('thin'))
         findings.push(
           finding(
             'topic-thin',
             url,
-            `Topic "${t.label}" has ${t.impressions} impressions served by one page averaging position ${t.position}.`,
+            `Topic "${t.label}" has ${t.impressions} impressions with one page holding at least 5% of them. Topic average position is ${t.position}.`,
             'Check whether that page fully covers the topic queries listed, and whether supporting pages or internal links would help.',
           ),
         )
@@ -314,7 +334,7 @@ const topicMap = define({
           finding(
             'topic-without-page',
             url,
-            `Topic "${t.label}" has ${t.impressions} impressions, but no ranking page's URL matches it (best page fit ${t.bestPageFit}).`,
+            `Topic "${t.label}" has ${t.impressions} impressions. URL paths with at least 10% share showed little word overlap with the queries (best page fit ${t.bestPageFit}).`,
             'Search the topic queries yourself. If the ranking page only mentions the topic in passing, consider a dedicated page.',
           ),
         )
@@ -323,7 +343,7 @@ const topicMap = define({
           finding(
             'topic-split',
             url,
-            `Topic "${t.label}" splits impressions across ${t.pages.filter((p) => p.share >= 0.2).length} pages with 20%+ share each.`,
+            `Topic "${t.label}" splits impressions across ${t.splitPages} pages with 20%+ share each.`,
             'Compare intent of the competing pages. Merge, differentiate, or link them so one page clearly owns the topic.',
           ),
         )
@@ -339,19 +359,26 @@ const topicMap = define({
         topics: built.topics.slice(0, top),
       },
       [
-        ...reasons,
+        ...gaps,
         ...built.reasons,
-        'Topics come from shared words in queries and URL paths, so synonyms can land in separate topics. Labels are the most weighted terms, not editorial names.',
+        ...(built.topics.length > top
+          ? [
+              `Showing ${top} of ${built.topics.length} topics with associated findings. Summary counts cover all clustered topics.`,
+            ]
+          : []),
+        ...(findings.length > 300
+          ? [
+              'Showing only the first 300 findings. Check individual topic flags for additional matches.',
+            ]
+          : []),
       ],
       findings.slice(0, 300),
+      [
+        ...notes,
+        'Topics use shared query and URL words. Synonyms can form separate topics. Each label uses the leading query. Top queries and pages show up to ten entries each. URL fit measures wording only. Verify content and search intent manually.',
+      ],
     )
-    if (built.topics.length > top)
-      result.coverage.reasons.push(
-        `Showing ${top} of ${built.topics.length} topics (sorted by impressions).`,
-      )
-    if (!rows.length) result.coverage.status = 'unavailable'
-    else if (result.coverage.status === 'complete')
-      result.coverage.status = 'partial'
+    if (!built.topics.length) result.coverage.status = 'unavailable'
     return result
   },
 })

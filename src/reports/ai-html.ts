@@ -140,31 +140,41 @@ export function parsePage(response: ResponseData) {
     }
   }
   const jsonLd: JsonLdNode[] = []
+  const nestedEntities = new WeakMap<JsonLdNode, string>()
+  const referencedAuthors = new Set<string>()
   let invalidJsonLd = 0
   for (const s of Array.from(
     document.querySelectorAll('script[type="application/ld+json"]'),
   ).slice(0, 30)) {
     try {
-      const queue: unknown[] = [JSON.parse(s.textContent ?? '')]
+      const queue: [unknown, string][] = [[JSON.parse(s.textContent ?? ''), '']]
       let visited = 0
       while (queue.length && visited++ < 500 && jsonLd.length < 200) {
-        const v = queue.shift()
-        if (Array.isArray(v)) queue.push(...v.slice(0, 50))
-        else if (v && typeof v === 'object') {
+        const [v, role] = queue.shift() ?? []
+        if (Array.isArray(v)) {
+          for (const item of v.slice(0, 50)) queue.push([item, role ?? ''])
+        } else if (v && typeof v === 'object') {
           const o = v as Record<string, unknown>
           const t = o['@type']
           const types = (Array.isArray(t) ? t : [t]).filter(
             (x): x is string => typeof x === 'string',
           )
-          if (types.length) jsonLd.push({ ...o, types })
-          if (o['@graph']) queue.push(o['@graph'])
+          if (role === 'author' && typeof o['@id'] === 'string')
+            referencedAuthors.add(o['@id'])
+          if (types.length) {
+            const node = { ...o, types }
+            if (role) nestedEntities.set(node, role)
+            jsonLd.push(node)
+          }
+          if (o['@graph']) queue.push([o['@graph'], role ?? ''])
           for (const key of [
             'mainEntity',
             'publisher',
             'author',
             'itemListElement',
           ])
-            if (o[key] && typeof o[key] === 'object') queue.push(o[key])
+            if (o[key] && typeof o[key] === 'object')
+              queue.push([o[key], role || key])
         }
       }
     } catch {
@@ -217,6 +227,8 @@ export function parsePage(response: ResponseData) {
     alternates,
     jsonLd,
     invalidJsonLd,
+    nestedEntities,
+    referencedAuthors,
     scripts,
     wordCount: words(document.body?.textContent),
     mainWordCount: main ? words(main.textContent) : 0,
@@ -364,5 +376,26 @@ export function spaceBlocks(document: ParsedPage['document']) {
   ).slice(0, 20_000)) {
     el.before(' ')
     el.after(' ')
+  }
+}
+
+/** Narrow the parsed page to its editorial content, preserving structured metadata.
+ * Apply only to pages used for content checks, never to link-discovery samples. */
+export function editorialPage(page: ParsedPage) {
+  for (const el of page.document.querySelectorAll(
+    'nav,footer,[role="navigation"],[role="contentinfo"],[hidden],[aria-hidden="true" i]',
+  ))
+    el.remove()
+  const main = page.document.querySelector('main,article,[role="main"]')
+  const scope = main ?? page.document.body
+  spaceBlocks(page.document)
+  const contains = (element: Element) =>
+    !!scope?.contains(element) && page.document.contains(element)
+  return {
+    ...page,
+    main,
+    scope,
+    headings: page.headings.filter((h) => contains(h.element)),
+    links: page.links.filter((l) => contains(l.element)),
   }
 }

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { GwgError, report } from '../model.js'
+import { GwgError, report, webUrl } from '../model.js'
 import { googleKeyJson } from '../providers/google-key.js'
 import {
   CWV_METRICS,
@@ -20,7 +20,7 @@ const CRUX =
 const KG = 'https://kgsearch.googleapis.com/v1/entities:search'
 
 function httpOrigin(raw: string): string {
-  const u = new URL(raw)
+  const u = new URL(webUrl(raw))
   if (u.protocol !== 'https:' && u.protocol !== 'http:')
     throw new GwgError('INVALID_INPUT', 'Use an http or https URL.')
   return u.origin
@@ -70,7 +70,7 @@ export const reports = [
         | { origin: string; url?: undefined }
       if (input.url) {
         httpOrigin(input.url)
-        target = { url: new URL(input.url).href }
+        target = { url: webUrl(input.url) }
       } else target = { origin: httpOrigin(input.origin ?? '') }
       const body: Record<string, unknown> = {
         ...target,
@@ -78,7 +78,8 @@ export const reports = [
         collectionPeriodCount: count,
       }
       if (formFactor !== 'ALL_FORM_FACTORS') body.formFactor = formFactor
-      const reasons = [
+      const reasons: string[] = []
+      const notes = [
         'Chrome UX Report data comes from opted-in Chrome users only; each point is a 28-day window and windows advance weekly, so neighbouring points overlap.',
         'p75 values are the 75th percentile of real-user experiences, the same basis Google uses for the Core Web Vitals assessment.',
       ]
@@ -107,7 +108,7 @@ export const reports = [
             metrics: [],
           },
           [
-            `Chrome UX Report has no ${formFactor === 'ALL_FORM_FACTORS' ? '' : `${formFactor.toLowerCase()} `}data for ${where}: not enough eligible Chrome traffic.`,
+            `Chrome UX Report has no ${formFactor === 'ALL_FORM_FACTORS' ? '' : `${formFactor.toLowerCase()} `}data for ${where}: there may be not enough eligible traffic or a mismatch in the requested scope.`,
             ...(suggestion
               ? [`Try the origin instead: {"origin":"${suggestion.origin}"}.`]
               : formFactor === 'ALL_FORM_FACTORS'
@@ -119,11 +120,29 @@ export const reports = [
         return r
       }
       const summary = summarizeCruxHistory(response.data.record)
-      if (!summary.periods.length || !summary.metrics.length) {
+      const returned = summary.target.url ?? summary.target.origin
+      const requested = target.url ?? target.origin
+      let sameTarget = false
+      try {
+        sameTarget =
+          !!returned &&
+          new URL(returned).href === new URL(requested).href &&
+          !!target.url === !!summary.target.url &&
+          summary.formFactor === formFactor
+      } catch {}
+      if (
+        !sameTarget ||
+        !summary.periods.length ||
+        !summary.metrics.some((m) => m.latest)
+      ) {
         const r = report(
           'site.cwv-history',
           { target, formFactor, available: false, periods: [], metrics: [] },
-          ['Chrome UX Report returned no collection periods or metrics.'],
+          [
+            sameTarget
+              ? 'Chrome UX Report returned no usable dated percentiles.'
+              : 'No matching Chrome UX Report target and device class were returned.',
+          ],
         )
         r.coverage.status = 'unavailable'
         return r
@@ -143,7 +162,7 @@ export const reports = [
           `No data returned for ${missing.map((d) => d.name).join(', ')}.`,
         )
       if (summary.metrics.some((m) => m.metric.startsWith('experimental')))
-        reasons.push(
+        notes.push(
           'TTFB is an experimental CrUX metric and not a Core Web Vital.',
         )
       const { findings, ...data } = summary
@@ -156,6 +175,7 @@ export const reports = [
         },
         reasons,
         findings,
+        notes,
       )
     },
   }),
@@ -214,13 +234,45 @@ export const reports = [
         'resultScore is a relative relevance score, comparable only within one response.',
       ]
       if (!response.ok)
-        reasons.push(
-          'Knowledge Graph Search returned HTTP 404; treated as no results.',
+        throw new GwgError(
+          'KNOWLEDGE_GRAPH_SEARCH_API',
+          'Knowledge Graph Search returned HTTP 404. Check the endpoint before interpreting results.',
         )
-      const summary = summarizeEntities(response.ok ? response.data : {}, {
+      const items = response.data.itemListElement
+      if (!Array.isArray(items))
+        throw new GwgError(
+          'KNOWLEDGE_GRAPH_SEARCH_API',
+          'Knowledge Graph Search returned no result list. Retry before interpreting this as an empty sample.',
+        )
+      const summary = summarizeEntities(response.data, {
         name: input.name,
         domain,
       })
+      if (items.length > 0 && !summary.entities.length)
+        throw new GwgError(
+          'KNOWLEDGE_GRAPH_SEARCH_API',
+          'Knowledge Graph Search returned no usable entities. Retry for complete names, IDs and relevance scores.',
+        )
+      if (items.length !== summary.entities.length) {
+        reasons.push(
+          'Skipped incomplete results without a usable ID, name or score. Review the original response before inferring absence.',
+        )
+        summary.findings = summary.findings.filter(
+          (f) => f.code !== 'entity-not-in-knowledge-graph',
+        )
+      }
+      if (summary.nameVariants.length)
+        reasons.push(
+          'Some names differ by a common company suffix. Review nameVariants against official URLs before identifying the entity.',
+        )
+      if (summary.bestMatch && !summary.bestMatch.exactName)
+        reasons.push(
+          'The domain matched but the name differed. Verify identity manually before relying on this candidate.',
+        )
+      if (summary.bestMatch?.resultScore === 0)
+        reasons.push(
+          'The selected score is zero. A relative ambiguity comparison is unavailable.',
+        )
       if (!summary.entities.length)
         reasons.push(`No entities returned for "${input.name}".`)
       const { findings, ...data } = summary
@@ -233,7 +285,7 @@ export const issues: IssueEntry[] = [
   {
     code: 'cwv-regressed',
     meaning:
-      'A field Core Web Vital left the good band or its p75 worsened by 20% or more over four weekly periods.',
+      'A field metric left the good band or worsened by at least 20% and ended outside good over four weekly periods.',
     whyItMatters:
       'Real users got slower experiences, and page experience is part of how Google evaluates pages.',
     verify:

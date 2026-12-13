@@ -70,7 +70,7 @@ export const reports = [
     category: 'site',
     requires: ['web'],
     description:
-      'Compare visible dates, JSON-LD datePublished/dateModified, sitemap lastmod, and HTTP Last-Modified. Flags stale pages, conflicting or future dates, generated sitemap lastmod, outdated title years, and old pages with time-sensitive wording.',
+      'Compare declared publication and update dates with sitemap lastmod and HTTP Last-Modified. Flags stale pages, conflicting or future dates, generated sitemap lastmod, outdated title years, and old pages with time-sensitive wording.',
     schema: z
       .strictObject({
         ...scope,
@@ -83,9 +83,9 @@ export const reports = [
   define({
     id: 'site.link-suggestions',
     category: 'site',
-    requires: ['web', 'google-search-console'],
+    requires: ['web'],
     description:
-      'Suggest internal links (source page, target page, anchor text) from TF-IDF content similarity across a crawl, skipping pairs already linked. Optional Search Console demand boosts targets with impressions. Search Console is optional.',
+      'Suggest internal links (source page, target page, anchor text) from TF-IDF content similarity across a crawl, skipping pairs already linked. Optional Search Console demand boosts targets with impressions.',
     schema: z
       .strictObject({
         ...scope,

@@ -61,7 +61,7 @@ export class Prober {
     try {
       await this.slot(url)
       let r = await this.session.network.hop(url, 'HEAD')
-      if ([400, 403, 405, 501].includes(r.status)) {
+      if ([400, 403, 404, 405, 410, 501].includes(r.status)) {
         await this.slot(url)
         r = await this.session.network.hop(url, 'GET')
       }
@@ -518,7 +518,9 @@ export async function linkRecovery(
       }
   if (linkCandidates > 500)
     reasons.push('Only 500 uncrawled internal link targets were checked.')
-  let searchRows = 0
+  let searchRows = 0,
+    outsideOrigin = 0,
+    invalidRows = 0
   if (input.site) {
     const w = resolveWindow(input, ctx, 90)
     try {
@@ -535,15 +537,16 @@ export async function linkRecovery(
       reasons.push(...coverageGaps(sc.coverage))
       notes.push(...(sc.coverage.notes ?? []))
       for (const r of sc.data.rows) {
-        const u = r.keys[0] ?? ''
+        let u: string
         try {
-          if (
-            !sameOrigin(u, data.start) ||
-            liveSet.has(u) ||
-            r.impressions <= 0
-          )
+          u = webUrl(r.keys[0] ?? '')
+          if (!sameOrigin(u, data.start)) {
+            outsideOrigin++
             continue
+          }
+          if (liveSet.has(u) || r.impressions <= 0) continue
         } catch {
+          invalidRows++
           continue
         }
         searchRows++
@@ -557,6 +560,10 @@ export async function linkRecovery(
       )
     }
   }
+  if (outsideOrigin || invalidRows)
+    reasons.push(
+      `${String(outsideOrigin)} Search Console rows outside the crawl origin and ${invalidRows} invalid URLs were excluded. Check scheme and host variants separately.`,
+    )
   const unknown = [...candidates]
     .filter(([, c]) => !c.status)
     .map(([u]) => u)
@@ -602,16 +609,17 @@ export async function linkRecovery(
         url: u,
         status: c.status,
         evidence: c.source.sort(),
-        clicks: c.clicks,
-        impressions: c.impressions,
+        clicks: c.source.includes('search-console') ? c.clicks : null,
+        impressions: c.source.includes('search-console') ? c.impressions : null,
+        referrerCount: inlinks.get(u)?.length ?? 0,
         linkedFrom: (inlinks.get(u) ?? []).sort().slice(0, 5),
         suggestions,
       }
     })
     .sort(
       (a, b) =>
-        b.impressions - a.impressions ||
-        b.linkedFrom.length - a.linkedFrom.length ||
+        (b.impressions ?? -1) - (a.impressions ?? -1) ||
+        b.referrerCount - a.referrerCount ||
         a.url.localeCompare(b.url),
     )
   const unresolved = [...candidates]
@@ -630,17 +638,25 @@ export async function linkRecovery(
     code: 'broken-url-recoverable',
     severity: 'error',
     url: b.url,
-    observation: `HTTP ${b.status}; ${b.linkedFrom.length} internal referrers, ${b.impressions} Search Console impressions.${b.suggestions[0] ? ` Closest live page: ${b.suggestions[0].url}.` : ''}`,
+    observation: `HTTP ${b.status}; ${b.referrerCount} internal referrers. ${b.impressions === null ? 'No matched Search Console observation.' : `${b.impressions} Search Console impressions.`}${b.suggestions[0] ? ` Closest live page: ${b.suggestions[0].url}.` : ''}`,
     verify:
       'Confirm a suggested page serves the same intent before adding a 301; otherwise fix or remove the internal links.',
   }))
-  return report(
+  if (broken.length > 500 || unresolved.length > 500)
+    reasons.push(
+      'The broken and unresolved tables each show at most 500 candidates.',
+    )
+  const result = report(
     'site.broken-url-redirects',
     {
       start: data.start,
       pagesCrawled: data.pages.length,
       livePages: live.length,
       searchConsoleCandidates: searchRows,
+      outsideOrigin,
+      invalidRows,
+      brokenCount: broken.length,
+      unresolvedCount: unresolved.length,
       broken: broken.slice(0, 500),
       unresolved: unresolved.slice(0, 500),
     },
@@ -651,6 +667,9 @@ export async function linkRecovery(
       'Suggestions use URL and title word overlap only. They are leads, not verified equivalents.',
     ],
   )
+  if (!data.pages.length && !broken.length)
+    result.coverage.status = 'unavailable'
+  return result
 }
 
 function variants(url: string) {
@@ -725,7 +744,8 @@ export async function redirectTrace(
           outcome = 'loop'
           break
         }
-        if (hops.length >= maxHops) {
+        if (hops.length > maxHops) {
+          reason = 'MAX_HOPS'
           outcome = 'too-long'
           break
         }
@@ -758,7 +778,9 @@ export async function redirectTrace(
         add(
           'redirect-chain',
           'review',
-          `${hops.length} redirect hops before the final URL.`,
+          outcome === 'too-long'
+            ? `Observed ${hops.length} redirect responses. Stopped before following more than ${maxHops} hops.`
+            : `${hops.length} redirect hops before the final URL.`,
           'Redirect the first URL directly to the final destination.',
         )
       if (temporary && outcome === 'redirected')
@@ -791,6 +813,10 @@ export async function redirectTrace(
       })
   }
   const reasons: string[] = []
+  if (traces.some((t) => t.outcome === 'too-long'))
+    reasons.push(
+      'At least one trace reached the redirect limit before a terminal response. The final field is the last observed response.',
+    )
   if (traces.some((t) => t.outcome === 'error' || t.outcome === 'blocked'))
     reasons.push(
       'Some variants could not be fetched (no TLS, DNS, robots, or access rules); those chains are unverified.',

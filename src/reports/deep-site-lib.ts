@@ -189,7 +189,8 @@ export async function acquire(
   if (input.urls?.length) {
     const session = new CrawlSession({
       ...ctx.network,
-      maxRequests: Math.min(5000, input.urls.length * 3 + 20),
+      maxRequests:
+        ctx.network?.maxRequests ?? Math.min(5000, 12 * input.urls.length),
     })
     const pages: Page[] = []
     for (const raw of [...new Set(input.urls)].slice(0, 100)) {
@@ -276,6 +277,14 @@ export const sortFindings = (findings: Finding[]) =>
 /** Parse an ISO 8601-ish date; returns epoch ms or NaN. */
 export function parseDate(value: string): number {
   const v = value.trim()
+  if (/^\d{4}-\d{2}-\d{2}/.test(v)) {
+    const date = v.slice(0, 10)
+    if (
+      !Number.isFinite(Date.parse(date)) ||
+      new Date(date).toISOString().slice(0, 10) !== date
+    )
+      return Number.NaN
+  }
   if (!/^\d{4}-\d{2}(-\d{2})?([T ][\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(v))
     return Number.isFinite(Date.parse(v)) && /\d{4}/.test(v)
       ? Date.parse(v)

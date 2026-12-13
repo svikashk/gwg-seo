@@ -171,6 +171,7 @@ export function strikingDistance(
       (a, b) =>
         b.impressions - a.impressions ||
         a.position - b.position ||
-        cmp(a.query, b.query),
+        cmp(a.query, b.query) ||
+        cmp(a.page, b.page),
     )
 }

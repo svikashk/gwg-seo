@@ -69,9 +69,11 @@ export const issues: IssueEntry[] = [
   },
   {
     code: 'canonical-to-blocked',
-    meaning: 'The canonical target is disallowed in robots.txt.',
-    whyItMatters: 'Crawlers cannot fetch the target to confirm it.',
-    verify: 'Allow the target or change the canonical.',
+    meaning: 'The checker was disallowed for this canonical target.',
+    whyItMatters:
+      'The checker could not verify the target. Rules for search crawlers can differ.',
+    verify:
+      'Check the target for the intended crawler before changing any rules.',
     falsePositives: 'Rules for other user agents can differ from GWG-SEO.',
   },
   {
@@ -273,15 +275,17 @@ export const issues: IssueEntry[] = [
   },
   {
     code: 'title-year-outdated',
-    meaning: 'The title references a past year.',
+    meaning:
+      'A title with a recency cue references a past year and omits the current year.',
     whyItMatters:
-      'Outdated years lower click-through and signal stale content.',
+      'Readers may expect a current edition. Check the intent before changing the date.',
     verify: 'Update the content and title, or drop the year.',
     falsePositives: 'Historical or archive pages.',
   },
   {
     code: 'time-sensitive-stale',
-    meaning: 'Time-sensitive wording on a page with old or no dates.',
+    meaning:
+      'Time-sensitive wording on a page whose declared content age exceeds the configured threshold.',
     whyItMatters: 'Prices, versions and "latest" claims go stale quickly.',
     verify: 'Re-verify the claims, then update visible and structured dates.',
     falsePositives: 'Mentions of history or quotes.',

@@ -75,13 +75,23 @@ export function bingColumns(headers: string[]) {
     return i
   }
   const date = pick((h) => /^(date|day|citation date|week|period)$/.test(h))
-  const query = pick((h) => /\b(query|queries|prompt|grounding)\b/.test(h))
-  const citations = pick(
-    (h) =>
-      /\bcitations?\b|\bcited\b|\bcount\b/.test(h) &&
-      !/\b(url|page|link|address)\b/.test(h),
+  // Match dimensions and metrics independently. "Query count" is neither
+  // a grounding phrase nor a citation count, regardless of column order.
+  const metric =
+    /\b(counts?|totals?|volume|number|distinct|average|share|rate|clicks?|impressions?|citations?)\b/
+  const query = pick(
+    (h) => /\b(query|queries|prompts?|grounding)\b/.test(h) && !metric.test(h),
   )
-  const page = pick((h) => /\b(url|urls|page|pages|address|link)\b/.test(h))
+  const namedCitations = pick((h) =>
+    /^(?:(?:total|all|bing|ai|copilot|number of|page|url) )*(?:citations?(?: count| total)?|times cited|cited)$/.test(
+      h,
+    ),
+  )
+  const citations =
+    namedCitations >= 0 ? namedCitations : pick((h) => h === 'count')
+  const page = pick(
+    (h) => /\b(urls?|pages?|address|link)\b/.test(h) && !metric.test(h),
+  )
   return { page, citations, date, query }
 }
 

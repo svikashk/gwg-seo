@@ -30,10 +30,16 @@ export const reports: ReportDefinition[] = [
     category: 'site',
     requires: ['local-file', 'web'],
     description:
-      'From a local access log and the site sitemap: which pages each AI crawler actually fetched, pages no AI crawler fetched, recency, error statuses served to AI bots, and fetches of robots-disallowed paths. Optional IP verification.',
+      'Compare exact sitemap addresses with logged GET 200 responses. Separate claimed and verified AI traffic, unsuccessful requests, dates and restrictions under current robots rules. Optional IP verification.',
     schema: z.strictObject({
       file: z.string().min(1).max(4096),
       url,
+      readFrom: z
+        .enum(['start', 'end'])
+        .optional()
+        .describe(
+          'Read the first or last complete records inside maxBytes. Default start. CloudFront TSV requires its Fields header in the selected window.',
+        ),
       maxBytes: z.number().int().min(1000).max(1_000_000_000).optional(),
       verify: z
         .boolean()

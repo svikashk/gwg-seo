@@ -14,6 +14,7 @@ import {
   authorOf,
   collectPages,
   datesOf,
+  editorialPage,
   FETCHED_HTML_ONLY,
   hostOf,
   isHtml,
@@ -30,23 +31,12 @@ import {
 } from './ai-html.js'
 import { define, resolveWindow, round, site, url, window } from './shared.js'
 
-/** Robots tokens used by AI crawlers and AI training/answer agents. */
-export const AI_CRAWLERS = [
-  'GPTBot',
-  'OAI-SearchBot',
-  'ChatGPT-User',
-  'ClaudeBot',
-  'Claude-SearchBot',
-  'Claude-User',
-  'PerplexityBot',
-  'Perplexity-User',
-  'Google-Extended',
-  'Applebot-Extended',
-  'CCBot',
-  'Bytespider',
-  'Amazonbot',
-  'meta-externalagent',
-] as const
+import { CRAWLERS } from './technical-site.js'
+
+/** Share the token list with site.bot-access. */
+export const AI_CRAWLERS = CRAWLERS.filter(([, purpose]) =>
+  purpose.startsWith('ai-'),
+).map(([agent]) => agent)
 
 type Check = {
   check: string
@@ -144,14 +134,16 @@ const agentReadiness = define({
     const crawlers: { userAgent: string; homepageAllowed: boolean | null }[] =
       []
     let declaredSitemaps: string[] = []
+    let allowedAt: (url: string, agent: string) => boolean | null = () => null
     try {
       const policy = await fetcher.session.policy(start)
       reasons.push(...fetcher.session.policyNotes)
       declaredSitemaps = policy.getSitemaps().slice(0, 20)
+      if (!unknownPolicy(fetcher.session))
+        allowedAt = (url, agent) =>
+          origin(url) === home ? (policy.isAllowed(url, agent) ?? null) : null
       for (const ua of AI_CRAWLERS) {
-        const allowed = unknownPolicy(fetcher.session)
-          ? null
-          : policy.isAllowed(start, ua) !== false
+        const allowed = allowedAt(start, ua)
         crawlers.push({ userAgent: ua, homepageAllowed: allowed })
         if (allowed === false)
           add(
@@ -234,6 +226,49 @@ const agentReadiness = define({
       pages,
       failures,
     } = await collectPages(fetcher, start, input.urls, count, reasons)
+    const inspected = [
+      ...new Set([
+        start,
+        ...(input.urls ?? []).map((u) => webUrl(u)),
+        ...pages.map((p) => p.url),
+        ...failures.map((f) => f.url),
+      ]),
+    ]
+    const crawlerAccess = inspected.map((url) => {
+      const rules = AI_CRAWLERS.map((userAgent) => ({
+        userAgent,
+        allowed: allowedAt(url, userAgent),
+      }))
+      const denied = rules.filter((r) => r.allowed === false)
+      if (url !== start && denied.length)
+        add(
+          'ai-crawler-blocked',
+          url,
+          `robots.txt disallows ${denied.length} listed crawler tokens for this path: ${denied.map((r) => r.userAgent).join(', ')}.`,
+          'Check that the restriction is intentional for this exact path. A rule does not establish an actual visit.',
+        )
+      return { url, rules }
+    })
+    if (inspected.length > 1) {
+      const restricted = crawlerAccess.filter((item) =>
+        item.rules.some((rule) => rule.allowed === false),
+      ).length
+      const unknown = crawlerAccess.filter((item) =>
+        item.rules.some((rule) => rule.allowed === null),
+      ).length
+      checks.push({
+        check: 'sampled-path-access',
+        status: restricted ? 'review' : unknown ? 'unknown' : 'pass',
+        detail: `${restricted} of ${inspected.length} sampled URLs restrict a listed crawler. ${unknown} have unknown rules. Only the starting origin's policy is evaluated.`,
+      })
+      if (unknown)
+        reasons.push(
+          'Some sampled URLs have unknown rules. Check each origin separately.',
+        )
+    }
+    reasons.push(
+      'Robots directives describe declared policy by path. They do not verify crawler visits, successful fetches or citations.',
+    )
     let markdownHome: ReturnType<typeof textEvidence> | undefined
     if (startPage) {
       const declared = startPage.alternates.find((a) =>
@@ -308,11 +343,11 @@ const agentReadiness = define({
       check: 'content-in-raw-html',
       status: !summaries.length
         ? 'unknown'
-        : summaries.some((s) => s.likelyClientRendered)
+        : summaries.some((s) => s.likelyClientRendered || !s.wordCount)
           ? 'review'
           : 'pass',
       detail: summaries.length
-        ? `${summaries.filter((s) => !s.likelyClientRendered).length} of ${summaries.length} pages have readable text without JavaScript`
+        ? `${summaries.filter((s) => !s.likelyClientRendered && s.wordCount).length} of ${summaries.length} pages contain raw text and avoid the client shell heuristic`
         : 'No pages fetched',
     })
     checks.push({
@@ -342,6 +377,7 @@ const agentReadiness = define({
         url: start,
         checks,
         crawlers,
+        crawlerAccess,
         llmsTxt,
         sitemaps: declaredSitemaps,
         markdownHome,
@@ -385,28 +421,37 @@ const readiness = define({
       supplied.length ? rest.length : (input.maxPages ?? 2),
       reasons,
     )
-    const rows = pages.map((p) => {
+    reasons.push(
+      'Direct answers measure the length of the next recognised block after a question. Relevance and the quality of external links are not verified.',
+    )
+    const rows = pages.map((page) => {
+      const p = editorialPage(page)
       const host = hostOf(p.url)
       const questions = p.headings.filter(
         (h) => h.level >= 2 && QUESTION.test(h.text),
       )
-      let directAnswers = 0
-      for (const q of questions) {
-        let sib = q.element.nextElementSibling
-        while (
-          sib &&
-          /^(DIV|SECTION)$/.test(sib.tagName) &&
-          !sib.textContent?.trim()
-        )
-          sib = sib.nextElementSibling
-        if (sib && /^(P|UL|OL|DL|TABLE)$/.test(sib.tagName)) {
-          const words = text(sib.textContent, 5000)
-            .split(/\s+/)
-            .filter(Boolean).length
-          if (words >= 8 && words <= 80) directAnswers++
+      const scope = p.scope
+      const blocks = Array.from(
+        scope.querySelectorAll(
+          'h1,h2,h3,h4,h5,h6,p,ul,ol,dl,table,blockquote,pre',
+        ),
+      ).filter(
+        (el) => !el.parentElement?.closest('ul,ol,dl,table,blockquote,pre'),
+      )
+      const answers = questions.map((q) => {
+        const at = blocks.indexOf(q.element)
+        const next = at < 0 ? undefined : blocks[at + 1]
+        const words =
+          next && /^(P|UL|OL|DL|TABLE)$/.test(next.tagName)
+            ? text(next.textContent, 5000).split(/\s+/).filter(Boolean).length
+            : null
+        return {
+          heading: q.text,
+          words,
+          direct: words !== null && words >= 8 && words <= 80,
         }
-      }
-      const scope = p.main ?? p.document.body
+      })
+      const directAnswers = answers.filter((a) => a.direct).length
       const lists = scope?.querySelectorAll('ul,ol').length ?? 0
       const tables = scope?.querySelectorAll('table').length ?? 0
       const types = new Set(p.jsonLd.flatMap((n) => n.types))
@@ -437,7 +482,7 @@ const readiness = define({
         add(
           'no-question-headings',
           p.url,
-          'No question-style subheadings were found.',
+          `0 of ${p.headings.filter((h) => h.level >= 2).length} subheadings match a question pattern.`,
           'If readers ask specific questions about this topic, consider sections that state the question and answer it directly.',
         )
       else if (!directAnswers)
@@ -471,8 +516,10 @@ const readiness = define({
       return {
         url: p.url,
         title: p.title,
-        wordCount: p.mainWordCount || p.wordCount,
+        wordCount: text(scope.textContent, 400000).split(/\s+/).filter(Boolean)
+          .length,
         questionHeadings: questions.length,
+        answers,
         directAnswers,
         lists,
         tables,
@@ -499,7 +546,9 @@ const readiness = define({
 
 // ---------------------------------------------------------------- llms.txt audit
 export function parseLlmsTxt(body: string, base: string) {
-  const lines = body.replace(/\r\n?/g, '\n').split('\n').slice(0, 5000)
+  const lines = body.split(/\r\n?|\n/, 5001)
+  const truncated = lines.length > 5000
+  if (truncated) lines.length = 5000
   const h1: string[] = [],
     summary: string[] = []
   const sections: {
@@ -539,7 +588,8 @@ export function parseLlmsTxt(body: string, base: string) {
     startsWithH1: /^#\s+/.test(firstContent),
     h1,
     summary: summary.join(' '),
-    sections: sections.slice(0, 100),
+    sections,
+    truncated,
     linkCount: sections.reduce((n, s) => n + s.links.length, 0),
     invalidLinks: invalidLinks.slice(0, 50),
   }
@@ -575,6 +625,12 @@ const llmsAudit = define({
       if (path === '/llms.txt') {
         if (!file.present) continue
         parsed = parseLlmsTxt(body, target)
+        if (parsed.truncated)
+          reasons.push('Only the first 5000 lines of llms.txt were inspected.')
+        if (parsed.sections.length > 100)
+          reasons.push(
+            'Only the first 100 sections are displayed. The link count and status sample use all inspected sections.',
+          )
         if (!parsed.startsWithH1 || parsed.h1.length !== 1)
           add(
             'llms-txt-h1',
@@ -597,7 +653,7 @@ const llmsAudit = define({
             'No H2 sections were found.',
             'Group key links under "## Section" headings as markdown lists.',
           )
-        for (const s of parsed.sections)
+        for (const s of parsed.sections.slice(0, 100))
           if (!s.links.length)
             add(
               'llms-txt-empty-section',
@@ -650,7 +706,14 @@ const llmsAudit = define({
     }
     const result = report(
       'ai.llms-txt-check',
-      { origin: home, files, structure: parsed ?? null, linkChecks },
+      {
+        origin: home,
+        files,
+        structure: parsed
+          ? { ...parsed, sections: parsed.sections.slice(0, 100) }
+          : null,
+        linkChecks,
+      },
       reasons,
       findings,
     )
@@ -831,6 +894,10 @@ const entityReadiness = define({
     const load = async (u: string) => {
       try {
         const { response } = await fetcher.get(u)
+        if (response.status !== 200) {
+          failures.push({ url: u, code: `HTTP_${response.status}` })
+          return
+        }
         if (!isHtml(response)) throw new GwgError('NOT_HTML', 'Not HTML')
         const p = parsePage(response)
         pages.push(p)
@@ -848,8 +915,18 @@ const entityReadiness = define({
       )?.url
     const about = find(/\babout\b|\bcompany\b|\bteam\b/i)
     const contact = find(/\bcontact\b/i)
-    for (const u of [about, contact])
+    for (const u of new Set([about, contact]))
       if (u && u !== homePage?.url) await load(u)
+    if (failures.length)
+      reasons.push(
+        'Some pages could not be inspected. Check failures and use the final hostname after any domain redirect.',
+      )
+    if (pages.some((p) => p.invalidJsonLd))
+      reasons.push(
+        'One or more JSON-LD blocks were unreadable. Missing fields may reflect parse errors.',
+      )
+    const normalName = (name: string) =>
+      name.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ')
     const entities = pages.flatMap((p) =>
       p.jsonLd
         .filter((n) => n.types.some((t) => ENTITY_TYPES.includes(t)))
@@ -862,6 +939,11 @@ const entityReadiness = define({
               : []
           return {
             page: p.url,
+            role:
+              p.nestedEntities.get(n) ??
+              (typeof n['@id'] === 'string' && p.referencedAuthors.has(n['@id'])
+                ? 'author'
+                : 'root'),
             types: n.types,
             name: typeof n.name === 'string' ? n.name.slice(0, 200) : '',
             url: typeof n.url === 'string' ? n.url.slice(0, 500) : '',
@@ -872,56 +954,73 @@ const entityReadiness = define({
                   ? String((logo as { url?: unknown }).url ?? '').slice(0, 500)
                   : '',
             sameAs: sameAs
-              .filter((s): s is string => typeof s === 'string')
+              .filter(
+                (s): s is string =>
+                  typeof s === 'string' &&
+                  /^https?:\/\//i.test(s) &&
+                  !!p.abs(s),
+              )
               .slice(0, 30),
           }
         }),
     )
-    const businesses = entities.filter((e) =>
+    const principals = entities.filter(
+      (e) => e.role === 'root' || e.role === 'publisher',
+    )
+    const businessCandidates = principals.filter((e) =>
       e.types.some(
         (t) => ENTITY_TYPES.includes(t) && !['Person', 'WebSite'].includes(t),
       ),
     )
+    const primary = businessCandidates.filter((e) => e.role === 'root')
+    const businesses = primary.length ? primary : businessCandidates
     const orgs = businesses.length
       ? businesses
-      : entities.filter((e) => e.types.includes('Person'))
+      : principals.filter((e) => e.types.includes('Person'))
     const names = [
       ...new Set(
-        (orgs.length ? orgs : entities).map((e) => e.name).filter(Boolean),
+        (orgs.length
+          ? orgs
+          : principals.filter((e) => e.types.includes('WebSite'))
+        )
+          .map((e) => e.name.trim())
+          .filter(Boolean),
       ),
     ].sort()
     const sameAs = [...new Set(orgs.flatMap((e) => e.sameAs))].sort()
     const logo = orgs.find((e) => e.logo)?.logo ?? ''
-    if (!orgs.length)
+    const complete =
+      !!homePage && !failures.length && !pages.some((p) => p.invalidJsonLd)
+    if (complete && !orgs.length)
       add(
         'entity-schema-missing',
         start,
-        'No Organization or Person JSON-LD found on the homepage, about, or contact pages.',
+        'No site-level Organization or Person was identified in readable JSON-LD on the sampled pages.',
         'Add Organization (or Person) markup with name, url, logo, and sameAs, then validate it.',
         'error',
       )
-    if (!entities.some((e) => e.types.includes('WebSite')))
+    if (complete && !entities.some((e) => e.types.includes('WebSite')))
       add(
         'website-schema-missing',
         start,
         'No WebSite JSON-LD found.',
         'Consider WebSite markup with the site name so the preferred name is explicit.',
       )
-    if (businesses.length && !logo)
+    if (complete && businesses.length && !logo)
       add(
         'entity-logo-missing',
         start,
         'Organization markup has no logo.',
         'Add a logo URL to the Organization markup.',
       )
-    if (orgs.length && !sameAs.length)
+    if (complete && orgs.length && !sameAs.length)
       add(
         'entity-sameas-missing',
         start,
         'Organization or Person markup lists no sameAs profiles.',
         'List official profiles (LinkedIn, X, GitHub, Wikipedia, Crunchbase) that you control or that describe you.',
       )
-    if (names.length > 1)
+    if (new Set(names.map(normalName)).size > 1)
       add(
         'entity-name-inconsistent',
         start,
@@ -931,9 +1030,7 @@ const entityReadiness = define({
     if (
       input.name &&
       names.length &&
-      !names.some((n) =>
-        n.toLowerCase().includes(input.name?.toLowerCase() ?? ''),
-      )
+      !names.some((n) => normalName(n) === normalName(input.name ?? ''))
     )
       add(
         'entity-name-mismatch',
@@ -941,20 +1038,23 @@ const entityReadiness = define({
         `Expected name "${input.name}" does not appear in structured data names.`,
         'Check the name field in Organization/WebSite markup.',
       )
-    if (!about)
+    if (homePage && !about)
       add(
         'about-page-missing',
         start,
         'No about page link was found on the homepage.',
         'Make an about page reachable from the homepage or footer.',
       )
-    if (!contact)
+    if (homePage && !contact)
       add(
         'contact-page-missing',
         start,
         'No contact page link was found on the homepage.',
         'Make contact details reachable from the homepage or footer.',
       )
+    reasons.push(
+      'The summary prefers root business nodes, then publisher businesses, then site-level Person nodes. Authors and embedded subjects are excluded. sameAs entries are declared HTTP(S) URLs, not verified ownership.',
+    )
     const result = report(
       'ai.entity-signals',
       {
@@ -986,7 +1086,7 @@ export function terms(value: string) {
     ...new Set(
       value
         .toLowerCase()
-        .normalize('NFKD')
+        .normalize('NFKC')
         .replace(/[^\p{L}\p{N}\s]/gu, ' ')
         .split(/\s+/)
         .filter((t) => t.length > 1 && !STOP.has(t)),
@@ -1022,9 +1122,19 @@ const contentOptimization = define({
     )
     const fetcher = new AiFetcher(ctx.network)
     const { response } = await fetcher.get(page)
+    if (response.status !== 200)
+      throw new GwgError(
+        'PAGE_UNAVAILABLE',
+        `Page returned HTTP ${response.status}. Check the published URL before comparing terms.`,
+      )
     if (!isHtml(response))
       throw new GwgError('NOT_HTML', 'Response was not served as HTML.')
-    const p = parsePage(response)
+    if (page !== response.url)
+      throw new GwgError(
+        'PAGE_REDIRECT',
+        'The requested page redirected. Rerun with the final URL as listed in Search Console.',
+      )
+    const p = editorialPage(parsePage(response))
     const title = new Set(terms(p.title))
     const h1 = new Set(
       terms(
@@ -1045,6 +1155,11 @@ const contentOptimization = define({
     const body = new Set(
       terms(text((p.main ?? p.document.body)?.textContent, 400_000)),
     )
+    if (!body.size)
+      throw new GwgError(
+        'NO_PAGE_TEXT',
+        'No usable body terms in the raw HTML. Check the page and compare rendered content before evaluating query coverage.',
+      )
     const findings: Finding[] = [],
       add = finder(findings)
     const rows = search.data.rows
@@ -1064,7 +1179,7 @@ const contentOptimization = define({
           missingFromBody: missing,
           bodyCoverage: qt.length
             ? round((qt.length - missing.length) / qt.length, 2)
-            : 1,
+            : null,
         }
       })
       .sort(
@@ -1091,7 +1206,12 @@ const contentOptimization = define({
     const reasons = [
       ...search.coverage.reasons,
       FETCHED_HTML_ONLY,
-      'Term matching is literal after lowercasing; synonyms and inflections are not matched.',
+      'Term matching uses lowercased Unicode words, skipping single-character terms and common English words. No comparison is available for an empty term set. Headings inside the content count toward the body.',
+      ...(p.canonical && p.canonical !== page
+        ? [
+            'The declared canonical differs from the requested page. Confirm the exact Search Console URL before interpreting gaps.',
+          ]
+        : []),
     ]
     const result = report(
       'ai.query-coverage',
@@ -1103,6 +1223,7 @@ const contentOptimization = define({
         title: p.title,
         h1: p.headings.filter((h) => h.level === 1).map((h) => h.text),
         queries: rows,
+        canonical: p.canonical,
         missingTerms: gaps,
       },
       reasons,
@@ -1110,7 +1231,7 @@ const contentOptimization = define({
     )
     if (!rows.length)
       result.coverage.reasons.push(
-        'Search Console returned no queries for this exact page URL in the window.',
+        'No usable queries for this exact page URL. Verify the property, canonical, hostname, trailing slash and date window in Search Console. Missing rows do not establish zero demand.',
       )
     if (!rows.length) result.coverage.status = 'partial'
     return result

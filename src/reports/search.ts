@@ -482,6 +482,9 @@ type OverviewInput = {
   searchType?: 'web' | 'image' | 'video' | 'news'
   top?: number
 }
+const sampleLimit =
+  'Findings based on the query mix were withheld because the input rows were incomplete. Review the sample, then shorten the window or raise maxRows before prioritizing these candidates.'
+
 async function readRows(
   ctx: RunContext,
   options: Parameters<typeof fetchRows>[1],
@@ -821,9 +824,10 @@ async function computeTopFixes(input: FixInput, ctx: RunContext, max: number) {
     optionalRows(ctx, { ...opts, window: p, dimensions: ['page'] }),
   ])
   const actions: Omit<Action, 'rank'>[] = []
-  const pool = weight ? qp.rows.length : 200
+  const pairs = qp.gaps.length ? [] : qp.rows
+  const pool = weight ? pairs.length : 200
   const seen = new Set<string>()
-  for (const r of quickWins(qp.rows, min, pool).rows) {
+  for (const r of quickWins(pairs, min, pool).rows) {
     seen.add(`${r.query}\n${r.page}`)
     actions.push({
       type: 'quick-win',
@@ -837,7 +841,7 @@ async function computeTopFixes(input: FixInput, ctx: RunContext, max: number) {
         'Search the query, compare the live snippet with competitors, then measure CTR after 28 days with search.before-after.',
     })
   }
-  const gaps = ctrGaps(qp.rows, min, 0.5, pool)
+  const gaps = ctrGaps(pairs, min, 0.5, pool)
   for (const r of gaps.rows) {
     if (seen.has(`${r.query}\n${r.page}`)) continue
     actions.push({
@@ -864,7 +868,7 @@ async function computeTopFixes(input: FixInput, ctx: RunContext, max: number) {
       verify:
         'Run search.page-queries for this URL to see which queries dropped.',
     })
-  for (const r of cannibalization(qp.rows, 0.1, min, 100).rows)
+  for (const r of cannibalization(pairs, 0.1, min, 100).rows)
     actions.push({
       type: 'cannibalization',
       target: r.pages.map((x) => x.page).join(' | '),
@@ -909,6 +913,7 @@ async function computeTopFixes(input: FixInput, ctx: RunContext, max: number) {
       [
         ...matchedRows(pp.rows, pc.rows, 'page').gaps,
         ...curveGaps(gaps.uncovered),
+        ...(qp.gaps.length && qp.rows.length ? [sampleLimit] : []),
       ],
       [
         MATCHED,
@@ -992,13 +997,18 @@ const definitions = [
         'search.quick-wins',
         {
           site: input.site,
+          sampleOnly: Boolean(f.gaps.length),
           window: windowMeta(w),
           ctrCurve: curveTable(q.curve),
           total: q.total,
           rows: q.rows,
         },
-        evidence([f], curveGaps(q.uncovered), [HEURISTIC]),
-        q.rows
+        evidence(
+          [f],
+          [...curveGaps(q.uncovered), ...(f.gaps.length ? [sampleLimit] : [])],
+          [HEURISTIC],
+        ),
+        (f.gaps.length ? [] : q.rows)
           .slice(0, 25)
           .map((r) =>
             finding(
@@ -1046,11 +1056,28 @@ const definitions = [
         {
           site: input.site,
           window: windowMeta(w),
-          criteria: { minPosition: lo, maxPosition: hi },
+          criteria: {
+            minPosition: lo,
+            maxPosition: hi,
+            minImpressions: input.minImpressions ?? 50,
+          },
+          hidden: rows.length - kept.length,
           total: rows.length,
           rows: kept,
         },
-        evidence([f], [], [HEURISTIC]),
+        evidence(
+          [f],
+          [],
+          [
+            HEURISTIC,
+            'The position range is inclusive before rounding. Use minPosition 10.5 to include fractional positions just below 11.',
+            ...(rows.length > kept.length
+              ? [
+                  `Showing ${kept.length} of ${rows.length} qualifying pairs. Increase limit to see additional rows and findings.`,
+                ]
+              : []),
+          ],
+        ),
         kept
           .slice(0, 25)
           .map((r) =>
@@ -1083,7 +1110,7 @@ const definitions = [
         }),
       ])
       const byPage = group(qp.rows, (r) => r.page)
-      const rows = pages.rows
+      const eligible = pages.rows
         .filter(
           (r) =>
             r.position >= 10 &&
@@ -1094,34 +1121,50 @@ const definitions = [
           (a, b) =>
             b.impressions - a.impressions || cmp(a.page ?? '', b.page ?? ''),
         )
-        .slice(0, input.limit ?? 100)
-        .map((r) => ({
-          page: r.page ?? '',
-          clicks: r.clicks,
-          impressions: r.impressions,
-          ctr: round(r.ctr, 4),
-          position: round(r.position, 2),
-          topQueries: [...(byPage.get(r.page ?? '') ?? [])]
-            .sort(
-              (a, b) =>
-                b.impressions - a.impressions ||
-                cmp(a.query ?? '', b.query ?? ''),
-            )
-            .slice(0, 10)
-            .map(shapeRow),
-        }))
+      const rows = eligible.slice(0, input.limit ?? 100).map((r) => ({
+        page: r.page ?? '',
+        clicks: r.clicks,
+        impressions: r.impressions,
+        ctr: round(r.ctr, 4),
+        position: round(r.position, 2),
+        observedQueries: byPage.get(r.page ?? '')?.length ?? 0,
+        topQueries: [...(byPage.get(r.page ?? '') ?? [])]
+          .sort(
+            (a, b) =>
+              b.impressions - a.impressions ||
+              cmp(a.query ?? '', b.query ?? ''),
+          )
+          .slice(0, 10)
+          .map(shapeRow),
+      }))
       return done(
         'search.page-two',
-        { site: input.site, window: windowMeta(w), rows },
+        {
+          site: input.site,
+          window: windowMeta(w),
+          criteria: {
+            minPosition: 10,
+            maxPosition: 20,
+            minImpressions: input.minImpressions ?? 100,
+          },
+          total: eligible.length,
+          hidden: eligible.length - rows.length,
+          rows,
+        },
         evidence(
           [pages, qp],
           rows.some((r) => !r.topQueries.length)
             ? [
-                'At least one returned page has no matching query rows. Narrow the URL filter or check the row limit before choosing a target query.',
+                'At least one returned page has no matching query rows. Check the row limit or run search.page-queries for the exact page before choosing a target query.',
               ]
             : [],
           [
-            'A page average blends many queries. Check the query list before acting.',
+            'A page average blends many queries. Top queries show up to ten observed rows per page. Their impressions can differ from the independent page total.',
+            ...(eligible.length > rows.length
+              ? [
+                  `Showing ${rows.length} of ${eligible.length} qualifying pages. Raise limit to see more.`,
+                ]
+              : []),
           ],
         ),
         rows
@@ -1131,7 +1174,9 @@ const definitions = [
               'page-two',
               r.page,
               `Average position ${r.position} across ${r.impressions} impressions.`,
-              'Compare the page with the top three results for its main query and note what they cover that it does not.',
+              r.topQueries.length
+                ? 'Compare the page with the top three results for its main query and note what they cover that it does not.'
+                : 'Use search.page-queries for this exact URL before selecting a query to investigate.',
             ),
           ),
         !pages.rows.length,
@@ -1169,16 +1214,21 @@ const definitions = [
         'search.ctr-gaps',
         {
           site: input.site,
+          sampleOnly: Boolean(f.gaps.length),
           window: windowMeta(w),
           ctrCurve: curveTable(g.curve),
           total: g.total,
           rows: g.rows,
         },
-        evidence([f], curveGaps(g.uncovered), [
-          HEURISTIC,
-          'SERP features, brand effects or intent mismatch can also explain low CTR.',
-        ]),
-        g.rows
+        evidence(
+          [f],
+          [...curveGaps(g.uncovered), ...(f.gaps.length ? [sampleLimit] : [])],
+          [
+            HEURISTIC,
+            'SERP features, brand effects or intent mismatch can also explain low CTR.',
+          ],
+        ),
+        (f.gaps.length ? [] : g.rows)
           .slice(0, 25)
           .map((r) =>
             finding(
@@ -1223,18 +1273,15 @@ const definitions = [
         'search.cannibalization',
         {
           site: input.site,
+          sampleOnly: Boolean(f.gaps.length),
           window: windowMeta(w),
           total: c.total,
           rows: c.rows,
         },
-        evidence(
-          [f],
-          [],
-          [
-            'Several pages ranking for one query is often fine (for example sitelinks or different intents). Treat these as candidates to review.',
-          ],
-        ),
-        c.rows
+        evidence([f], f.gaps.length ? [sampleLimit] : [], [
+          'Several pages ranking for one query is often fine (for example sitelinks or different intents). Treat these as candidates to review.',
+        ]),
+        (f.gaps.length ? [] : c.rows)
           .slice(0, 25)
           .map((r) =>
             finding(
@@ -1568,7 +1615,7 @@ const definitions = [
           dimensions: ['query', 'page'],
         }),
       ])
-      const curve = ctrCurve(siteRows.rows)
+      const curve = ctrCurve(siteRows.gaps.length ? [] : siteRows.rows)
       const min = input.minImpressions ?? 10,
         max = input.limit ?? 100
       const sorted = [...pageRows.rows].sort(
@@ -1651,10 +1698,15 @@ const definitions = [
         ]),
       )
       const striking = new Map<string, number>()
-      for (const r of strikingDistance(qp.rows, 4, 20, 10))
+      for (const r of strikingDistance(
+        qp.gaps.length ? [] : qp.rows,
+        4,
+        20,
+        10,
+      ))
         striking.set(r.page, (striking.get(r.page) ?? 0) + r.impressions)
       const gap = new Map<string, number>()
-      const estimated = ctrGaps(qp.rows, 10, 1, 100000)
+      const estimated = ctrGaps(qp.gaps.length ? [] : qp.rows, 10, 1, 100000)
       const curvePages = new Set(
         qp.rows
           .filter(
@@ -1673,7 +1725,9 @@ const definitions = [
         .map((page) => {
           const components = {
             lostClicks: lost.has(page) ? round(lost.get(page) ?? 0, 1) : null,
-            strikingImpressions: round(striking.get(page) ?? 0, 0),
+            strikingImpressions: qp.gaps.length
+              ? null
+              : round(striking.get(page) ?? 0, 0),
             ctrClickGap: curvePages.has(page)
               ? round(gap.get(page) ?? 0, 1)
               : null,
@@ -1697,12 +1751,14 @@ const definitions = [
             .join('; ')
           return { page, score, components, explanation }
         })
-        .filter((r) => r.score > 0 || r.components.strikingImpressions > 0)
+        .filter(
+          (r) => r.score > 0 || (r.components.strikingImpressions ?? 0) > 0,
+        )
         .sort(
           (a, b) =>
             b.score - a.score ||
-            b.components.strikingImpressions -
-              a.components.strikingImpressions ||
+            (b.components.strikingImpressions ?? 0) -
+              (a.components.strikingImpressions ?? 0) ||
             cmp(a.page, b.page),
         )
         .slice(0, input.limit ?? 50)
@@ -1720,6 +1776,11 @@ const definitions = [
           [
             ...matchedRows(b.rows, c.rows, 'page').gaps,
             ...curveGaps(estimated.uncovered),
+            ...(qp.gaps.length && qp.rows.length
+              ? [
+                  'CTR estimates and striking-distance tie breaks withheld because query rows were incomplete. Remaining scores use matched page losses only.',
+                ]
+              : []),
             ...(rows.some((r) => r.components.lostClicks === null)
               ? [
                   'Some refresh candidates have no matched page comparison. Check both page windows before inferring a loss.',
@@ -1880,7 +1941,17 @@ const definitions = [
       'Compares a window with the previous one by URL segment, device and country. Set queryGroups to include brand, category and commercial intent trends.',
     schema: z.strictObject({ ...base, segments, limit, queryGroups }),
     run: async (input, ctx) => {
+      const names = input.segments?.map((s) => s.name.trim()) ?? []
+      if (
+        new Set(names).size !== names.length ||
+        names.some((n) => !n || n === '(other)')
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Segment names must be distinct, nonempty and cannot use (other).',
+        )
       const seg = checkSegments(input.segments)
+      const split = input.queryGroups ? queryBreakdown(input.queryGroups) : null
       const w = resolveWindow(input, ctx),
         p = previousWindow(w)
       const [pc, pp, dc, dp, cc, cp] = await Promise.all([
@@ -1894,12 +1965,11 @@ const definitions = [
       const queryReasons: string[] = [],
         queryNotes: string[] = []
       let querySegments = null
-      if (input.queryGroups) {
-        const split = queryBreakdown(input.queryGroups)
+      if (split) {
         try {
           const [before, after] = await Promise.all(
             [p, w].map((window) =>
-              readRows(ctx, { ...input, window, dimensions: ['query'] }),
+              optionalRows(ctx, { ...input, window, dimensions: ['query'] }),
             ),
           )
           if (before && after) {
@@ -1924,10 +1994,13 @@ const definitions = [
       }
       const max = input.limit ?? 50
       const pool = matchedRows(pp.rows, pc.rows, 'page')
-      const segs = compare(pool.before, pool.after, (r) => seg(r.page)).slice(
-        0,
-        max,
+      const matchedSegments = compare(pool.before, pool.after, (r) =>
+        seg(r.page),
       )
+      const segs = matchedSegments.slice(0, max)
+      const countries = compare(cp.rows, cc.rows, (r) => r.country)
+      const hiddenSegments = matchedSegments.length - segs.length
+      const hiddenCountries = Math.max(0, countries.length - max)
       return done(
         'search.segment-trends',
         {
@@ -1937,7 +2010,9 @@ const definitions = [
           segments: segs,
           querySegments,
           devices: compare(dp.rows, dc.rows, (r) => r.device),
-          countries: compare(cp.rows, cc.rows, (r) => r.country).slice(0, max),
+          countries: countries.slice(0, max),
+          hiddenSegments,
+          hiddenCountries,
         },
         evidence(
           [pc, pp, dc, dp, cc, cp],
@@ -1949,6 +2024,11 @@ const definitions = [
           ],
           [
             ...queryNotes,
+            ...(hiddenSegments || hiddenCountries
+              ? [
+                  `The display limit hid ${hiddenSegments} segment and ${hiddenCountries} country comparisons. Increase limit to see more.`,
+                ]
+              : []),
             MATCHED,
             'Segment changes use pages returned in both windows. Page rows can be capped or anonymized.',
           ],
@@ -2610,7 +2690,14 @@ const definitions = [
         dimensions: ['page'],
       })
       const minPages = input.minPages ?? 5
-      const rows = [...group(f.rows, (r) => template(r.page ?? ''))]
+      const usable = f.rows.filter(
+        (r) =>
+          r.impressions > 0 &&
+          r.position >= 1 &&
+          template(r.page ?? '') !== undefined,
+      )
+      const incomplete = f.gaps.length > 0 || usable.length !== f.rows.length
+      const eligible = [...group(usable, (r) => template(r.page ?? ''))]
         .filter(([, l]) => l.length >= minPages)
         .map(([tpl, l]) => {
           const t = totals(l)
@@ -2623,11 +2710,13 @@ const definitions = [
             pages: l.length,
             ...t,
             clicksPerPage: round(ratio(t.clicks, l.length), 2),
-            zeroClickShare: round(zero / l.length, 3),
-            weak: zero / l.length >= 0.8 || t.position > 20,
+            sampleZeroClickShare: round(zero / l.length, 3),
+            zeroClickShare: incomplete ? null : round(zero / l.length, 3),
+            weak: incomplete ? null : zero / l.length >= 0.8 || t.position > 20,
             best: sorted.slice(0, 5).map((r) => ({
               page: r.page ?? '',
               clicks: r.clicks,
+              impressions: r.impressions,
               position: round(r.position, 2),
             })),
             worst: sorted
@@ -2635,6 +2724,7 @@ const definitions = [
               .reverse()
               .map((r) => ({
                 page: r.page ?? '',
+                clicks: r.clicks,
                 impressions: r.impressions,
                 position: round(r.position, 2),
               })),
@@ -2644,15 +2734,31 @@ const definitions = [
           (a, b) =>
             b.impressions - a.impressions || cmp(a.template, b.template),
         )
-        .slice(0, input.limit ?? 100)
+      const rows = eligible.slice(0, input.limit ?? 100)
       return done(
         'search.template-performance',
-        { site: input.site, window: windowMeta(w), minPages, templates: rows },
+        {
+          site: input.site,
+          window: windowMeta(w),
+          minPages,
+          total: eligible.length,
+          hidden: eligible.length - rows.length,
+          templates: rows,
+        },
         evidence(
           [f],
-          [],
+          incomplete
+            ? [
+                'Template judgments withheld. A capped or incomplete page sample can undercount zero-click pages. Inspect sampleZeroClickShare for the returned rows only, then retry with a larger maxRows or a shorter window.',
+              ]
+            : [],
           [
-            'Only pages with impressions appear in Search Console, so templates look healthier than they are. Compare page counts with your sitemap.',
+            'Only pages with impressions and a usable position are counted. Compare observed page counts with your sitemap.',
+            ...(eligible.length > rows.length
+              ? [
+                  `Showing ${rows.length} of ${eligible.length} eligible templates.`,
+                ]
+              : []),
             'Templates use the first path directory plus depth; different page types can share a template.',
           ],
         ),
@@ -2662,11 +2768,11 @@ const definitions = [
             finding(
               'weak-template',
               input.site,
-              `${r.template}: ${r.pages} pages, ${pct(r.zeroClickShare)} with no clicks, average position ${r.position}.`,
+              `${r.template}: ${r.pages} pages, ${pct(r.sampleZeroClickShare)} with no clicks, average position ${r.position}.`,
               'Sample pages from this template and check for thin or duplicated content and index status.',
             ),
           ),
-        !f.rows.length,
+        !usable.length,
       )
     },
   }),
@@ -2689,14 +2795,20 @@ const definitions = [
           'KEYWORDS_MISSING',
           `No saved keyword list named ${input.list}. Save one with a keywords report first.`,
         )
-      const keywords = [
+      const unique = [
         ...new Set(
           saved.keywords
             .filter((k) => typeof k === 'string')
             .map((k) => k.trim().toLowerCase())
             .filter(Boolean),
         ),
-      ].slice(0, 500)
+      ]
+      const keywords = unique.slice(0, 500)
+      if (!keywords.length)
+        throw new GwgError(
+          'KEYWORDS_MISSING',
+          'The saved keyword list contains no usable terms. Save at least one keyword first.',
+        )
       const w = resolveWindow(input, ctx)
       const f = await readRows(ctx, {
         ...input,
@@ -2704,45 +2816,72 @@ const definitions = [
         window: w,
         dimensions: ['query', 'page'],
       })
-      const byQuery = group(f.rows, (r) => r.query?.toLowerCase())
+      const usable = f.rows.filter((r) => r.impressions > 0 && r.position >= 1)
+      const byQuery = group(usable, (r) => r.query?.trim().toLowerCase())
+      const incomplete = f.gaps.length > 0 || usable.length !== f.rows.length
+      type RankData = {
+        list?: string
+        site?: string
+        searchType?: string
+        window?: Window
+        sampleIncomplete?: boolean
+        rows?: {
+          keyword: string
+          position: number | null
+          impressions?: number | null
+        }[]
+      }
+      let fallback: Report | undefined
       let previous: Report | undefined
       for (const id of (await store.ids('snapshot-')).reverse().slice(0, 200)) {
         const r = await store.read<Report>(id)
-        const d = r?.data as
-          | {
-              list?: string
-              site?: string
-              searchType?: string
-              window?: Window
-            }
-          | undefined
+        const d = r?.data as RankData | undefined
         if (
           r?.id === 'search.rank-tracking' &&
           d?.list === input.list &&
           d?.site === input.site &&
           (d.searchType ?? 'web') === (input.searchType ?? 'web') &&
           d.window?.days === w.days &&
-          d.window.endDate <= w.endDate
+          d.window.endDate <= w.endDate &&
+          Array.isArray(d.rows) &&
+          d.rows.some(
+            (row) =>
+              row?.position != null &&
+              row.position >= 1 &&
+              keywords.includes(row.keyword),
+          )
         ) {
+          if (
+            d.window.endDate >= w.startDate ||
+            d.sampleIncomplete ||
+            r.coverage?.reasons?.some((reason) =>
+              reason.startsWith('Row limit reached'),
+            )
+          ) {
+            fallback ??= r
+            continue
+          }
           previous = r
           break
         }
       }
-      const priorWindow = (previous?.data as { window?: Window } | undefined)
-        ?.window
+      previous ??= fallback
+      const priorData = previous?.data as RankData | undefined
+      const priorWindow = priorData?.window
+      const priorIncomplete =
+        priorData?.sampleIncomplete ||
+        previous?.coverage?.reasons?.some((reason) =>
+          reason.startsWith('Row limit reached'),
+        )
       const overlapping = !!priorWindow && priorWindow.endDate >= w.startDate
       const before = new Map(
-        (
-          (
-            previous?.data as
-              | { rows?: { keyword: string; position: number | null }[] }
-              | undefined
-          )?.rows ?? []
-        ).map((r) => [r.keyword, r.position]),
+        (priorData?.rows ?? [])
+          .filter((row) => row?.position != null && row.position >= 1)
+          .map((row) => [row.keyword, row]),
       )
       const rows = keywords.map((keyword) => {
         const list = byQuery.get(keyword)
-        const prior = before.get(keyword) ?? null
+        const prior = before.get(keyword)?.position ?? null
         if (!list)
           return {
             keyword,
@@ -2772,7 +2911,8 @@ const definitions = [
       })
       const reasons: string[] = []
       const notes = [
-        'Positions are Search Console averages over the window, not a live results-page check.',
+        'Positions are Search Console averages over the window. Decline findings require at least 10 impressions in each window and a position increase of at least 3.',
+        'Among the latest 200 saved reports, a comparable non-overlapping sample takes priority over an overlapping or incomplete one.',
       ]
       if (overlapping)
         reasons.push(
@@ -2783,7 +2923,11 @@ const definitions = [
         reasons.push(
           `${unobserved} keywords had no rows: no impressions, anonymized, or beyond the row limit. Not observed is not position zero.`,
         )
-      if (saved.keywords.length > 500)
+      if (incomplete || priorIncomplete)
+        reasons.push(
+          'A current or prior ranking sample was incomplete. Decline findings are withheld. Retry with a larger row limit or a shorter window.',
+        )
+      if (unique.length > 500)
         reasons.push('Only the first 500 keywords were tracked.')
       const result = done(
         'search.rank-tracking',
@@ -2795,6 +2939,7 @@ const definitions = [
           searchType: input.searchType ?? 'web',
           previousWindow: priorWindow ?? null,
           overlapping,
+          sampleIncomplete: incomplete,
           rows,
         },
         evidence([f], reasons, notes),
@@ -2802,6 +2947,9 @@ const definitions = [
           .filter(
             (r) =>
               !overlapping &&
+              !incomplete &&
+              !priorIncomplete &&
+              (before.get(r.keyword)?.impressions ?? 0) >= 10 &&
               (r.impressions ?? 0) >= 10 &&
               r.positionChange !== null &&
               r.positionChange >= 3,
@@ -2814,7 +2962,7 @@ const definitions = [
               'Search the keyword and compare the ranking page with what now ranks above it.',
             ),
           ),
-        !f.rows.length,
+        !rows.some((r) => r.observed),
       )
       if (input.save) await store.save(result)
       return result

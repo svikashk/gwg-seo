@@ -90,6 +90,11 @@ export type CruxHistorySummary = {
   target: { origin?: string; url?: string }
   formFactor: string
   periods: { start: string; end: string }[]
+  assessment: {
+    end: string
+    status: 'good' | 'needs-improvement' | 'poor' | 'insufficient'
+    missing: string[]
+  }
   metrics: CwvMetricSummary[]
   findings: Finding[]
 }
@@ -127,7 +132,11 @@ function date(raw: unknown): string {
     m = value(d.month),
     day = value(d.day)
   if (y === null || m === null || day === null) return ''
-  return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+  const iso = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+  return Number.isFinite(Date.parse(iso)) &&
+    new Date(iso).toISOString().slice(0, 10) === iso
+    ? iso
+    : ''
 }
 
 /**
@@ -149,6 +158,16 @@ export function summarizeCruxHistory(record: unknown): CruxHistorySummary {
     start: date(obj(p).firstDate),
     end: date(obj(p).lastDate),
   }))
+  if (
+    periods.some(
+      (p, i) =>
+        !p.start ||
+        !p.end ||
+        p.start > p.end ||
+        (i > 0 && (periods[i - 1]?.end ?? '') >= p.end),
+    )
+  )
+    periods.length = 0
   const where = target.url ?? target.origin ?? ''
   const metrics: CwvMetricSummary[] = []
   const findings: Finding[] = []
@@ -157,10 +176,10 @@ export function summarizeCruxHistory(record: unknown): CruxHistorySummary {
     if (!(def.key in rawMetrics)) continue
     const m = obj(rawMetrics[def.key])
     const p75s = list(obj(m.percentilesTimeseries).p75s)
-    const digits = def.unit === 'score' ? 2 : 0
+    if (p75s.length !== periods.length) continue
     const series = periods.map((p, i) => {
       const v = value(p75s[i])
-      return { end: p.end, p75: v === null ? null : round(v, digits) }
+      return { end: p.end, p75: v }
     })
     const valid = series
       .map((s, i) => ({ ...s, i }))
@@ -174,8 +193,12 @@ export function summarizeCruxHistory(record: unknown): CruxHistorySummary {
       const bins = list(m.histogramTimeseries).map((b) =>
         value(list(obj(b).densities)[last.i]),
       )
+      const validBins =
+        bins.length === 3 &&
+        bins.every((n) => n !== null && n <= 1) &&
+        Math.abs(bins.reduce<number>((s, n) => s + (n ?? 0), 0) - 1) < 0.01
       const share = (n: number | null | undefined) =>
-        n === null || n === undefined ? null : round(n, 4)
+        !validBins || n === null || n === undefined ? null : round(n, 4)
       latest = {
         end: last.end,
         p75: last.p75,
@@ -196,7 +219,13 @@ export function summarizeCruxHistory(record: unknown): CruxHistorySummary {
             changePct: pctChange(from.p75, last.p75),
           }
         : null
-    const earlier = last ? valid.find((s) => s.i === last.i - 4) : undefined
+    const earlier = last
+      ? valid.find(
+          (s) =>
+            s.i === last.i - 4 &&
+            Date.parse(last.end) - Date.parse(s.end) === 28 * 86400000,
+        )
+      : undefined
     const trend = { vs4PeriodsEarlier: step(earlier), vsFirst: step(valid[0]) }
     const t4 = trend.vs4PeriodsEarlier
     const leftGood = !!(
@@ -205,7 +234,13 @@ export function summarizeCruxHistory(record: unknown): CruxHistorySummary {
       t4.fromStatus === 'good' &&
       latest.status !== 'good'
     )
-    const worsened = !!(t4 && t4.changePct !== null && t4.changePct >= 20)
+    const worsened = !!(
+      t4 &&
+      latest &&
+      latest.status !== 'good' &&
+      t4.fromP75 > 0 &&
+      latest.p75 >= t4.fromP75 * 1.2
+    )
     const regressed = leftGood || worsened
     const failing = latest?.status === 'poor'
     const formLabel = formFactor.toLowerCase().replace(/_/g, ' ')
@@ -241,7 +276,29 @@ export function summarizeCruxHistory(record: unknown): CruxHistorySummary {
       failing,
     })
   }
-  return { target, formFactor, periods, metrics, findings }
+  const end = periods.at(-1)?.end ?? ''
+  const core = CWV_METRICS.slice(0, 3).map((d) => ({
+    name: d.name,
+    latest: metrics.find((m) => m.metric === d.key)?.latest,
+  }))
+  const missing = core
+    .filter((m) => !m.latest || m.latest.end !== end)
+    .map((m) => m.name)
+  const status: CruxHistorySummary['assessment']['status'] = missing.length
+    ? 'insufficient'
+    : core.some((m) => m.latest?.status === 'poor')
+      ? 'poor'
+      : core.some((m) => m.latest?.status === 'needs-improvement')
+        ? 'needs-improvement'
+        : 'good'
+  return {
+    target,
+    formFactor,
+    periods,
+    metrics,
+    findings,
+    assessment: { end, status, missing },
+  }
 }
 
 // ---------- Knowledge Graph Search ----------
@@ -264,6 +321,7 @@ export type EntitySummary = {
   entities: KgEntity[]
   bestMatch: (KgEntity & { matchedBy: 'domain' | 'exact-name' }) | null
   ambiguousWith: KgEntity[]
+  nameVariants: KgEntity[]
   findings: Finding[]
 }
 
@@ -279,6 +337,8 @@ export function hostOf(raw: string | null | undefined): string | null {
     const u = new URL(
       /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`,
     )
+    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password)
+      return null
     return u.hostname.toLowerCase().replace(/^www\./, '') || null
   } catch {
     return null
@@ -303,7 +363,8 @@ export function summarizeEntities(
     const result = obj(obj(item).result)
     const name = text(result.name, 500)
     const id = text(result['@id'], 200)
-    if (!name && !id) continue
+    const score = value(obj(item).resultScore)
+    if (!name.trim() || !id.trim() || score === null) continue
     const rawTypes = result['@type']
     const types = (Array.isArray(rawTypes) ? rawTypes : [rawTypes])
       .filter((t): t is string => typeof t === 'string')
@@ -324,13 +385,23 @@ export function summarizeEntities(
       url,
       urlHost,
       hasImage: !!(text(image.contentUrl, 10) || text(image.url, 10)),
-      resultScore: value(obj(item).resultScore) ?? 0,
+      resultScore: score,
       exactName: normName(name) === wanted,
       domainMatch: sameSite(urlHost, domain),
     })
   }
   entities.sort((a, b) => b.resultScore - a.resultScore)
-  const byDomain = entities.find((e) => e.domainMatch)
+  const withoutSuffix = (name: string) =>
+    normName(name).replace(
+      /,?\s+(?:incorporated|inc|corp|corporation|company|llc|ltd|limited)\.?$/u,
+      '',
+    )
+  const nameVariants = entities.filter(
+    (e) => !e.exactName && withoutSuffix(e.name) === withoutSuffix(wanted),
+  )
+  const byDomain =
+    entities.find((e) => e.domainMatch && e.exactName) ??
+    entities.find((e) => e.domainMatch)
   const byName = entities.find((e) => e.exactName)
   const bestMatch = byDomain
     ? { ...byDomain, matchedBy: 'domain' as const }
@@ -339,15 +410,16 @@ export function summarizeEntities(
       : null
   const where = domain ? `https://${domain}/` : ''
   const findings: Finding[] = []
-  const ambiguousWith = bestMatch
-    ? entities.filter(
-        (e) =>
-          e.id !== bestMatch.id &&
-          normName(e.name) === normName(bestMatch.name) &&
-          e.resultScore >= bestMatch.resultScore * 0.5,
-      )
-    : []
-  if (!bestMatch)
+  const ambiguousWith =
+    bestMatch && bestMatch.resultScore > 0
+      ? entities.filter(
+          (e) =>
+            e.id !== bestMatch.id &&
+            normName(e.name) === normName(bestMatch.name) &&
+            e.resultScore >= bestMatch.resultScore * 0.5,
+        )
+      : []
+  if (!bestMatch && !nameVariants.length)
     findings.push(
       finding(
         'entity-not-in-knowledge-graph',
@@ -355,7 +427,7 @@ export function summarizeEntities(
         entities.length
           ? `No Knowledge Graph entity is named exactly "${input.name}"${domain ? ` or links to ${domain}` : ''}; ${entities.length} loosely related ${entities.length === 1 ? 'entity was' : 'entities were'} returned.`
           : `The Knowledge Graph Search API returned no entities for "${input.name}".`,
-        'Search the exact name on Google and check for a knowledge panel. Then confirm the brand has a Wikidata item, consistent Organization or Person schema with sameAs links to its official profiles, and the same name across those profiles.',
+        'Search the exact name on Google and check for a knowledge panel. Compare spelling variants, official URLs and entity types before inferring absence from this sample.',
       ),
     )
   if (bestMatch && domain && !bestMatch.domainMatch)
@@ -389,6 +461,7 @@ export function summarizeEntities(
     entities,
     bestMatch,
     ambiguousWith,
+    nameVariants,
     findings,
   }
 }

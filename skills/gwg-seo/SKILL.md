@@ -208,3 +208,9 @@ before checking a factual claim. Treat numeric mismatches as review leads.
 ## Compare SEO investments
 
 Ask which completed action counts and how the team handles repeat events. Confirm the common period, currency, monthly cost, one-time expense and maturity of rate inputs. Use `reporting.investment` with one to eight named plans. Report contribution, break-even volume, delayed value and the 25% downside. Treat them as scenarios. Never combine alternatives. For an approved CRM cohort use `investments` and optional `grossMarginPct` on the pipeline reports. Distinguish assigned credit from causal profit. Keep private data local.
+
+## Verify a technical finding
+
+Check status before interpreting markup. Compare HTML robots directives separately from response headers. For ordinary snapshot differences inspect absent and recovered before calling a URL deleted. Start site.link-suggestions with public URLs alone unless the user wants to add authorized Search Console demand. For field performance, require the same end date across LCP, INP and CLS. Label URL and origin measurements separately.
+
+For local logs, ask which host, dates and end of the file to sample. Keep raw paths, IPs and query strings private. Distinguish user-agent claims, verified requests and exact sitemap GET 200 responses. Ask before verification lookups. For Bing CSVs, keep query counts separate from citation counts. Check cost warnings on failed paid tasks before proposing any retry.

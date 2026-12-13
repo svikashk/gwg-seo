@@ -63,6 +63,7 @@ export async function renderCompare(
   const session = new CrawlSession(ctx.network)
   const reasons = [
     'Rendered with headless Chromium in a fresh profile (no cookies or storage). Search engines and AI crawlers render differently or not at all; this shows what JavaScript changes, not what any one crawler indexes.',
+    'Robots fields compare meta tags only. X-Robots-Tag values describe separate navigation responses. The raw word-count ratio does not measure matching text.',
     'Interactions (scrolling, clicks, consent banners) were not performed; content behind them is not observed.',
   ]
   const failures: {
@@ -91,8 +92,21 @@ export async function renderCompare(
         break
       }
       let raw: Page
+      let rawHeader: string,
+        browserHeader: string | null = null
       try {
-        raw = await session.page(url, new URL(url).origin, { keepText: true })
+        const response = await session.html(url, new URL(url).origin)
+        rawHeader = (response.headers['x-robots-tag'] ?? '').slice(0, 500)
+        // Compare markup with markup. HTTP response directives cannot be changed by DOM scripts.
+        raw = inspectHtml(
+          { ...response, headers: { ...response.headers, 'x-robots-tag': '' } },
+          { keepText: true },
+        )
+        if (raw.status !== 200)
+          throw new GwgError(
+            'RAW_STATUS',
+            `Raw response returned HTTP ${raw.status}. A 200 document is required for a DOM comparison.`,
+          )
       } catch (error) {
         failures.push({ url, stage: 'raw', ...failure(error) })
         continue
@@ -138,7 +152,22 @@ export async function renderCompare(
           userAgent: RENDER_USER_AGENT,
           maxRequests: 300,
         })
-        if (r.html.length > 5_000_000)
+        if (r.status !== 200)
+          throw new GwgError(
+            'RENDER_STATUS',
+            `Browser navigation returned status ${r.status}. A 200 document is required for a DOM comparison.`,
+          )
+        if (webUrl(r.finalUrl || url) !== webUrl(raw.url))
+          throw new GwgError(
+            'RENDER_DESTINATION',
+            'Raw and rendered final URLs differ. Compare the same destination before diagnosing JavaScript changes.',
+          )
+        browserHeader = r.xRobotsTag?.slice(0, 500) ?? null
+        if (browserHeader !== null && browserHeader !== rawHeader)
+          reasons.push(
+            'Navigation X-Robots-Tag differed between requests. Inspect the HTTP responses separately from the DOM.',
+          )
+        if (Buffer.byteLength(r.html) > 5_000_000)
           throw new GwgError('BODY_LIMIT', 'Rendered DOM exceeded 5 MB.')
         meta = {
           finalUrl: r.finalUrl,
@@ -195,6 +224,7 @@ export async function renderCompare(
       pages.push({
         url,
         render: meta,
+        xRobotsTag: { raw: rawHeader, browser: browserHeader },
         raw: strip(a),
         rendered: strip(b),
         rawWordShare: Math.round(rawShare * 1000) / 1000,
@@ -223,7 +253,7 @@ export async function renderCompare(
       if (b.wordCount >= 150 && rawShare < 0.5)
         add(
           'js-dependent-content',
-          `Raw HTML holds ${a.wordCount} words; the rendered page holds ${b.wordCount} (${Math.round(rawShare * 100)}% present without JavaScript).`,
+          `Raw HTML holds ${a.wordCount} words; the rendered page holds ${b.wordCount} (${Math.round(rawShare * 100)}% word-count ratio).`,
           'Compare view-source with the rendered page. Crawlers and AI fetchers that do not run JavaScript only see the raw HTML; consider server-side rendering for the main content.',
           rawShare < 0.2 ? 'error' : 'review',
         )
@@ -246,7 +276,7 @@ export async function renderCompare(
       if (changed.includes('robots'))
         add(
           'js-robots-change',
-          `Robots directives change from "${a.robots || '(none)'}" to "${b.robots || '(none)'}" after rendering.`,
+          `Robots meta directives change from "${a.robots || '(none)'}" to "${b.robots || '(none)'}" after rendering.`,
           'Serve the intended robots meta in the raw HTML; crawlers may act on either version.',
           'error',
         )

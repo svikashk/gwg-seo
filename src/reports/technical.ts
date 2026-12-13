@@ -542,6 +542,12 @@ export const reports = [
       'Summarize a local common/combined, CloudFront standard TSV or Cloudflare HTTP NDJSON access log by crawler family: hits, status codes, top paths, and crawl frequency. With verify, checks claimed crawlers against published IP ranges and reverse DNS and counts spoofed requests.',
     schema: z.strictObject({
       file: z.string().min(1).max(4096),
+      readFrom: z
+        .enum(['start', 'end'])
+        .optional()
+        .describe(
+          'Read the first or last complete records inside maxBytes. Default start. CloudFront TSV requires its Fields header in the selected window.',
+        ),
       maxBytes: z.number().int().min(1000).max(1_000_000_000).optional(),
       verify: z
         .boolean()

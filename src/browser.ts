@@ -10,6 +10,8 @@ export type RenderedPage = {
   finalUrl: string
   /** HTTP status of the main document (0 when unknown). */
   status: number
+  /** Navigation response header. Undefined when the renderer did not capture it. */
+  xRobotsTag?: string
   /** Serialized DOM after rendering. */
   html: string
   /** Subresource requests refused by the address or budget guard. */
@@ -148,6 +150,9 @@ export async function openRenderer(): Promise<Renderer> {
           url,
           finalUrl: page.url() as string,
           status: (response?.status() as number | undefined) ?? 0,
+          xRobotsTag: response
+            ? String(response.headers()['x-robots-tag'] ?? '').slice(0, 500)
+            : undefined,
           html: (await page.content()) as string,
           blockedRequests,
           requests,

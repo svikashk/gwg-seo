@@ -1165,9 +1165,9 @@ export type SubmittedSitemap = {
   isPending: boolean
   isSitemapsIndex: boolean
   type: string
-  warnings: number
-  errors: number
-  contents: { type: string; submitted: number }[]
+  warnings: number | null
+  errors: number | null
+  contents: { type: string; submitted: number | null }[]
 }
 /**
  * Search Console Sitemaps API: sitemaps submitted for a property. Google no
@@ -1195,19 +1195,31 @@ export async function searchConsoleSitemaps(
   const str = (v: unknown) =>
     typeof v === 'string' && v ? v.slice(0, 4096) : null
   const count = (v: unknown) => {
-    const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : 0
-    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0
+    if (
+      typeof v !== 'number' &&
+      !(typeof v === 'string' && /^[0-9]+$/.test(v.trim()))
+    )
+      return null
+    const n = Number(v)
+    return Number.isSafeInteger(n) && n >= 0 ? n : null
   }
+  // googleJson bounds the response at 4 MB. Apply display limits only after totals.
   const out: SubmittedSitemap[] = []
-  for (const raw of ((data.sitemap ?? []) as unknown[]).slice(0, 1000)) {
+  for (const raw of (data.sitemap ?? []) as unknown[]) {
     const s = raw as Record<string, unknown> | null
-    if (!s || typeof s !== 'object' || typeof s.path !== 'string')
+    if (
+      !s ||
+      typeof s !== 'object' ||
+      typeof s.path !== 'string' ||
+      !s.path.trim() ||
+      s.path.length > 4096
+    )
       throw new GwgError(
         'GOOGLE_RESPONSE',
         'Search Console returned a malformed sitemap entry.',
       )
     out.push({
-      path: s.path.slice(0, 4096),
+      path: s.path,
       lastSubmitted: str(s.lastSubmitted),
       lastDownloaded: str(s.lastDownloaded),
       isPending: s.isPending === true,
@@ -1215,15 +1227,13 @@ export async function searchConsoleSitemaps(
       type: str(s.type) ?? 'unknown',
       warnings: count(s.warnings),
       errors: count(s.errors),
-      contents: (Array.isArray(s.contents) ? s.contents : [])
-        .slice(0, 20)
-        .map((c) => {
-          const x = (c ?? {}) as Record<string, unknown>
-          return {
-            type: str(x.type) ?? 'unknown',
-            submitted: count(x.submitted),
-          }
-        }),
+      contents: (Array.isArray(s.contents) ? s.contents : []).map((c) => {
+        const x = (c ?? {}) as Record<string, unknown>
+        return {
+          type: str(x.type) ?? 'unknown',
+          submitted: count(x.submitted),
+        }
+      }),
     })
   }
   return out

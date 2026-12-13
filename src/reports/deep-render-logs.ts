@@ -72,6 +72,7 @@ const MONTHS: Record<string, string> = {
 export type LogEntry = {
   /** Absent when the log did not supply a request method. */
   method?: string
+  host?: string
   ip: string
   day: string
   path: string
@@ -98,6 +99,7 @@ function edgeRecord(
   code: unknown,
   ua: unknown,
   method: unknown,
+  host?: unknown,
 ): LogEntry | undefined {
   if (
     typeof ip !== 'string' ||
@@ -118,6 +120,8 @@ function edgeRecord(
     ip,
     day,
     method: logMethod(method),
+    host:
+      typeof host === 'string' && host !== '-' ? host.toLowerCase() : undefined,
     path: path.slice(0, 300),
     query: query.slice(0, 300),
     truncated: path.length > 300 || query.length > 300,
@@ -146,6 +150,7 @@ function edgeLine(line: string, fields: string[]) {
         obj.EdgeResponseStatus,
         obj.ClientRequestUserAgent,
         obj.ClientRequestMethod,
+        obj.ClientRequestHost,
       )
     }
     if (!fields.length) return
@@ -162,6 +167,7 @@ function edgeLine(line: string, fields: string[]) {
       get('sc-status'),
       decodeURIComponent(get('cs(User-Agent)') ?? ''),
       get('cs-method'),
+      get('x-host-header'),
     )
   } catch {
     return
@@ -195,6 +201,7 @@ export async function readLog(
   maxBytes: number | undefined,
   ctx: RunContext,
   onEntry: (entry: LogEntry) => void,
+  readFrom: 'start' | 'end' = 'start',
 ) {
   if (ctx.allowFiles !== true)
     throw new GwgError(
@@ -213,20 +220,41 @@ export async function readLog(
   }
   const reasons: string[] = []
   let lines = 0,
+    missingAgent = 0,
+    clipped = false,
     parsed = 0
+  const emit = (entry: LogEntry) => {
+    if (!entry.agent.trim() || entry.agent.trim() === '-') missingAgent++
+    onEntry(entry)
+  }
   try {
     const stat = await handle.stat()
     if (!stat.isFile())
       throw new GwgError('FILE_READ', 'Provide a regular log file.')
-    if (stat.size > cap)
-      reasons.push(`Read the first ${cap} of ${stat.size} bytes.`)
+    clipped = stat.size > cap
+    const tail = clipped && readFrom === 'end'
+    const start = tail ? stat.size - cap : 0
+    if (clipped)
+      reasons.push(
+        `Read the ${tail ? 'last ' : 'first '}${cap} of ${stat.size} bytes. Partial boundary records are excluded.`,
+      )
+    let skipFirst = false
+    if (tail) {
+      const boundary = Buffer.alloc(1)
+      await handle.read(boundary, 0, 1, start - 1)
+      skipFirst = boundary[0] !== 10
+    }
     const stream = handle.createReadStream({
-      start: 0,
-      end: Math.max(0, cap - 1),
+      start,
+      end: Math.max(0, Math.min(stat.size, start + cap) - 1),
       autoClose: false,
     })
     let fields: string[] = []
-    for await (const line of boundedLines(stream, stat.size > cap)) {
+    for await (const line of boundedLines(stream, clipped && !tail)) {
+      if (skipFirst) {
+        skipFirst = false
+        continue
+      }
       if (line.startsWith('#Fields:')) {
         fields = line.slice(8).trim().split(/\s+/)
         continue
@@ -237,21 +265,27 @@ export async function readLog(
         const e = edgeLine(line, fields)
         if (e) {
           parsed++
-          onEntry(e)
+          emit(e)
         }
         continue
       }
       const m = LINE.exec(line)
-      if (!m) continue
-      parsed++
+      if (!m || !/^[1-5]\d{2}$/.test(m[5] ?? '')) continue
       const agent = m[7] ?? ''
       const [path = '-', ...rest] = (m[4] ?? '-').split('?')
       const query = rest.join('?')
       const d = /^(\d{2})\/(\w{3})\/(\d{4})/.exec(m[2] ?? '')
-      onEntry({
+      const day = d ? `${d[3]}-${MONTHS[d[2] ?? ''] ?? '00'}-${d[1]}` : ''
+      if (
+        !Number.isFinite(Date.parse(day)) ||
+        new Date(day).toISOString().slice(0, 10) !== day
+      )
+        continue
+      parsed++
+      emit({
         ip: (m[1] ?? '').slice(0, 64),
         method: logMethod(m[3]),
-        day: d ? `${d[3]}-${MONTHS[d[2] ?? ''] ?? '00'}-${d[1]}` : '',
+        day,
         path: path.slice(0, 300),
         query: query.slice(0, 300),
         truncated: path.length > 300 || query.length > 300,
@@ -267,7 +301,15 @@ export async function readLog(
     reasons.push(
       `${lines - parsed} of ${lines} lines were incomplete, oversized or outside supported common/combined, CloudFront TSV and Cloudflare NDJSON formats. Skipped these lines.`,
     )
-  return { lines, parsed, reasons }
+  if (missingAgent)
+    reasons.push(
+      `${String(missingAgent)} parsed requests had no user agent. Crawler coverage is unknown for those requests.`,
+    )
+  if (clipped && readFrom === 'end')
+    reasons.push(
+      'The end of a file is only the latest period when sorted chronologically. Include the Fields header when exporting CloudFront TSV.',
+    )
+  return { lines, parsed, reasons, missingAgent, clipped, readFrom }
 }
 
 /** Collect unique IPs per family (bounded) for verification. */
@@ -286,7 +328,12 @@ export class ClaimTracker {
 }
 
 export async function serverLogs(
-  input: { file: string; maxBytes?: number; verify?: boolean },
+  input: {
+    file: string
+    maxBytes?: number
+    verify?: boolean
+    readFrom?: 'start' | 'end'
+  },
   ctx: RunContext,
 ) {
   const families = new Map<
@@ -300,34 +347,47 @@ export async function serverLogs(
     }
   >()
   const tracker = new ClaimTracker()
-  let total = 0
-  const read = await readLog(input.file, input.maxBytes, ctx, (e) => {
-    total++
-    if (!e.family) return
-    const f = families.get(e.family) ?? {
-      hits: 0,
-      statuses: new Map(),
-      paths: new Map(),
-      days: new Map(),
-      ips: new Map(),
-    }
-    f.hits++
-    f.statuses.set(e.status, (f.statuses.get(e.status) ?? 0) + 1)
-    if (f.paths.size < 50_000 || f.paths.has(e.path))
-      f.paths.set(e.path, (f.paths.get(e.path) ?? 0) + 1)
-    if (e.day) f.days.set(e.day, (f.days.get(e.day) ?? 0) + 1)
-    if (input.verify) {
-      tracker.add(e.family, e.ip)
-      if (f.ips.size < 20000 || f.ips.has(e.ip))
-        f.ips.set(e.ip, (f.ips.get(e.ip) ?? 0) + 1)
-    }
-    families.set(e.family, f)
-  })
+  let total = 0,
+    limitedPaths = false
+  const read = await readLog(
+    input.file,
+    input.maxBytes,
+    ctx,
+    (e) => {
+      total++
+      if (!e.family) return
+      const f = families.get(e.family) ?? {
+        hits: 0,
+        statuses: new Map(),
+        paths: new Map(),
+        days: new Map(),
+        ips: new Map(),
+      }
+      f.hits++
+      f.statuses.set(e.status, (f.statuses.get(e.status) ?? 0) + 1)
+      if (f.paths.size < 50_000 || f.paths.has(e.path))
+        f.paths.set(e.path, (f.paths.get(e.path) ?? 0) + 1)
+      else limitedPaths = true
+      if (e.day) f.days.set(e.day, (f.days.get(e.day) ?? 0) + 1)
+      if (input.verify) {
+        tracker.add(e.family, e.ip)
+        if (f.ips.size < 20000 || f.ips.has(e.ip))
+          f.ips.set(e.ip, (f.ips.get(e.ip) ?? 0) + 1)
+      }
+      families.set(e.family, f)
+    },
+    input.readFrom,
+  )
   const reasons = [
     input.verify
       ? 'User agents were checked against vendors’ published IP ranges and documented reverse-DNS domains where available; families without either remain unverifiable.'
       : 'User-agent strings are self-declared. Run with verify: true to check published IP ranges and reverse DNS before acting.',
     ...read.reasons,
+    ...(limitedPaths
+      ? [
+          'Only the first 50,000 unique paths per family contributed to the path table.',
+        ]
+      : []),
   ]
   let verification: Awaited<ReturnType<typeof verifyCrawlers>> | undefined
   if (input.verify) {
@@ -352,6 +412,8 @@ export async function serverLogs(
           hits[verdict] += n
           if (verdict === 'spoofed') spoofedIps.push([ip, n])
         }
+        hits.unverifiable +=
+          f.hits - hits.verified - hits.spoofed - hits.unverifiable
         verified = {
           method: verification.methods[family] ?? 'none',
           hits,
@@ -365,6 +427,9 @@ export async function serverLogs(
         family,
         hits: f.hits,
         statuses: Object.fromEntries(top(f.statuses, 20)),
+        errors: [...f.statuses]
+          .filter(([s]) => s >= '400')
+          .reduce((n, [, v]) => n + v, 0),
         errorShare:
           Math.round(
             ([...f.statuses]
@@ -385,7 +450,7 @@ export async function serverLogs(
     })
     .sort((a, b) => b.hits - a.hits || a.family.localeCompare(b.family))
   const findings: Finding[] = rows
-    .filter((r) => r.hits >= 20 && r.errorShare >= 0.2)
+    .filter((r) => r.hits >= 20 && r.errors * 5 >= r.hits)
     .map((r) => ({
       code: 'crawler-errors',
       severity: 'review' as const,
@@ -417,12 +482,16 @@ export async function serverLogs(
       lines: read.lines,
       parsed: read.parsed,
       requests: total,
+      missingUserAgent: read.missingAgent,
+      clipped: read.clipped,
+      readFrom: read.readFrom,
       verified: input.verify === true,
       crawlers: rows,
     },
     reasons,
     findings,
   )
-  if (!read.parsed) result.coverage.status = 'unavailable'
+  if (!read.parsed || read.missingAgent === read.parsed)
+    result.coverage.status = 'unavailable'
   return result
 }

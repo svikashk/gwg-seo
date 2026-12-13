@@ -27,6 +27,24 @@ function pathTokens(page: string) {
     return tokens(page)
   }
 }
+// A homepage is identifiable even without slug words. ID-only routes
+// do not describe a subject, so a low fit there is not evidence of a gap.
+function descriptive(page: string) {
+  try {
+    const url = new URL(page)
+    const slug = decodeURIComponent(url.pathname)
+      .split('/')
+      .filter(Boolean)
+      .at(-1)
+    if (!slug) return !url.search
+    return (
+      /\p{L}{2}/u.test(slug) &&
+      !/^(?:[a-f\d-]{8,}|[a-z]{1,3}[-_]?\d+)$/i.test(slug)
+    )
+  } catch {
+    return false
+  }
+}
 function normalize(v: Vec): Vec {
   let norm = 0
   for (const x of v.values()) norm += x * x
@@ -154,6 +172,7 @@ export function buildTopics(
     for (const t of pathTokens(page)) v.set(t, (v.get(t) ?? 0) + idf(t))
     return v
   }
+  let unknownFit = 0
   const out = topics.map((topic) => {
     let clicks = 0,
       impressions = 0,
@@ -179,21 +198,30 @@ export function buildTopics(
         page,
         clicks: round(p.clicks),
         impressions: round(p.impressions),
-        share: round(impressions ? p.impressions / impressions : 0, 3),
-        fit: round(cosine(pageVec(page), topic.words), 3),
+        share: impressions ? p.impressions / impressions : 0,
+        fit: descriptive(page) ? cosine(pageVec(page), topic.words) : null,
       }))
       .sort((a, b) => b.impressions - a.impressions || cmp(a.page, b.page))
     const meaningful = pageRows.filter((p) => p.share >= 0.1)
-    const bestPageFit = Math.max(0, ...meaningful.map((p) => p.fit))
+    const fits = meaningful.flatMap((p) => (p.fit === null ? [] : [p.fit]))
+    const bestPageFit =
+      fits.length === meaningful.length && fits.length
+        ? Math.max(...fits)
+        : null
+    if (bestPageFit === null) unknownFit++
+    const splitPages = pageRows.filter((p) => p.share >= 0.2).length
     const position = round(impressions ? weighted / impressions : 0)
     const flags: string[] = []
     if (impressions >= options.minImpressions) {
       const sizeable = pageRows.filter((p) => p.share >= 0.05)
       if (sizeable.length === 1 && position > 10) flags.push('thin')
-      if (topic.members.length >= 2 && bestPageFit < 0.2)
+      if (
+        topic.members.length >= 2 &&
+        bestPageFit !== null &&
+        bestPageFit < 0.2
+      )
         flags.push('no-dedicated-page')
-      if (pageRows.filter((p) => p.share >= 0.2).length >= 2)
-        flags.push('split')
+      if (splitPages >= 2) flags.push('split')
     }
     const leader = topic.members[0] as QueryAgg
     return {
@@ -204,7 +232,9 @@ export function buildTopics(
       impressions: round(impressions),
       ctr: round(impressions ? clicks / impressions : 0, 4),
       position,
-      bestPageFit: round(bestPageFit, 3),
+      bestPageFit: bestPageFit === null ? null : round(bestPageFit, 3),
+      splitPages,
+      pageCount: pageRows.length,
       flags,
       topQueries: topic.members.slice(0, 10).map((m) => ({
         query: m.query.slice(0, 300),
@@ -212,9 +242,17 @@ export function buildTopics(
         impressions: round(m.impressions),
         position: round(m.impressions ? m.weighted / m.impressions : 0),
       })),
-      pages: pageRows.slice(0, 10),
+      pages: pageRows.slice(0, 10).map((p) => ({
+        ...p,
+        share: round(p.share, 5),
+        fit: p.fit === null ? null : round(p.fit, 3),
+      })),
     }
   })
+  if (unknownFit)
+    reasons.push(
+      `URL fit unknown for ${unknownFit} topic(s). A path is opaque or no page has a 10% share. Check the page text before assessing coverage.`,
+    )
   out.sort((a, b) => b.impressions - a.impressions || cmp(a.label, b.label))
   const withIds = out.map((t, i) => ({ id: `t${i + 1}`, ...t }))
   return {
@@ -224,10 +262,11 @@ export function buildTopics(
       clustering:
         'Queries by impressions join the most similar topic centroid at or above the similarity threshold, else start a topic.',
       similarity: options.similarity,
+      minImpressions: options.minImpressions,
       flags: {
         thin: 'impressions >= minImpressions, one page with 5%+ share, position worse than 10',
         'no-dedicated-page':
-          '2+ queries and no page with 10%+ share has URL-path similarity of 0.2 or more to the topic words',
+          '2+ queries and at least one page with 10%+ share. Each such page has measurable URL-path similarity below 0.2. Verify page content before drawing conclusions.',
         split: '2+ pages each with 20%+ of topic impressions',
       },
     },
