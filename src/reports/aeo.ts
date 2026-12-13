@@ -72,9 +72,7 @@ async function loadPages(
     try {
       const { response } = await fetcher.get(raw)
       if (!isHtml(response)) failures.push({ url: raw, code: 'NOT_HTML' })
-      else if (response.status >= 400)
-        failures.push({ url: raw, code: `HTTP_${response.status}` })
-      else if (comparison && response.status !== 200)
+      else if (response.status !== 200)
         failures.push({ url: raw, code: `HTTP_${response.status}` })
       else if (comparison && pages.some((p) => p.url === response.url))
         failures.push({ url: raw, code: 'DUPLICATE_DESTINATION' })
@@ -153,7 +151,8 @@ const schemaMatch = define({
     const reasons = [
       FETCHED_HTML_ONLY,
       'Matching is text-based: whitespace, case, punctuation, currency symbols and number formatting (thousands separators, decimal commas) are normalized before comparing. A value shown only in an image or added by JavaScript counts as not visible.',
-      'Hidden elements (hidden, aria-hidden, inline display:none) are excluded from the visible text; CSS-hidden content is not detected.',
+      'Date checks look for the calendar day written in the claim without converting the day to UTC. An attribute alone cannot prove the date appears in the text. Check local display formats manually.',
+      'Hidden elements (hidden, aria-hidden and common inline hiding styles) are excluded from the visible text. External stylesheets are not evaluated.',
       'One request per page plus robots.txt and any redirect hops. At most 10 pages.',
     ]
     const fetcher = new AiFetcher({
@@ -209,7 +208,7 @@ const citationReadiness = define({
       FETCHED_HTML_ONLY,
       NO_VISIBILITY_CLAIM,
       `Score weights (sum 100): answer-first 20, question-headings 15, named-sources 15, specific-numbers 10, short-paragraphs 10, lists-or-tables 10, definition 10, visible-author 5, visible-date 5. Checks are text heuristics on the main content (main/article element when present).`,
-      'One request per page plus robots.txt and any redirect hops. The score is an editorial checklist, not a citation probability. Hidden attributes, navigation and footers are excluded. CSS visibility and factual accuracy are not evaluated.',
+      'One request per page plus robots.txt and any redirect hops. The score is an editorial checklist, not a citation probability. Hidden attributes, common inline hiding styles, navigation and footers are excluded. Stylesheets and factual accuracy are not evaluated.',
     ]
     const fetcher = new AiFetcher({
       ...ctx.network,

@@ -125,6 +125,34 @@ const agentQueries = define({
     const agentShare = all.impressions
       ? byAudience.agent.impressions / all.impressions
       : 0
+    // Default thresholds match the audience filter, even when this diagnostic
+    // was run with a custom threshold. Isolate the click effect separately.
+    const wordingOnly = {
+      queries: 0,
+      clicks: 0,
+      impressions: 0,
+      agentImpressionShare: null as number | null,
+      defaultThreshold: CLASSIFIER_DEFAULTS.agentThreshold,
+      changedByClickSignals: 0,
+    }
+    for (const q of queries) {
+      const text = classifyQuery(q.query).audience
+      if (text === 'agent') {
+        wordingOnly.queries++
+        wordingOnly.clicks += q.clicks
+        wordingOnly.impressions += q.impressions
+      }
+      if (
+        (text === 'agent') !==
+        (classifyQuery(q.query, q).audience === 'agent')
+      )
+        wordingOnly.changedByClickSignals++
+    }
+    if (all.impressions)
+      wordingOnly.agentImpressionShare = round(
+        wordingOnly.impressions / all.impressions,
+        3,
+      )
     const signalCounts = new Map<string, number>()
     for (const q of queries)
       for (const s of q.verdict.signals)
@@ -231,8 +259,10 @@ const agentQueries = define({
         endDate: w.endDate,
         thresholds: options,
         sampleOnly: Boolean(gaps.length),
+        searchType: input.searchType ?? 'web',
         signalCatalog: SIGNALS,
         totals: { all, ...byAudience },
+        wordingOnly,
         agentImpressionShare: all.impressions ? round(agentShare, 3) : null,
         humanOnly: {
           ...byAudience.human,
@@ -256,6 +286,7 @@ const agentQueries = define({
       gaps.length ? [] : findings,
       [
         ...notes,
+        'wordingOnly uses the default audience filter on these query pairs. changedByClickSignals counts queries that cross its default agent threshold after adding click signals. Custom thresholds affect the diagnostic only.',
         'Classification is a heuristic built from query wording and click patterns; Google does not label automated queries. Review uncertain queries before acting.',
         'Rows are query+page pairs, so anonymized queries are not included in these totals.',
       ],

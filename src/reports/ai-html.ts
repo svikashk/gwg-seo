@@ -191,7 +191,8 @@ export function parsePage(response: ResponseData) {
     }))
   const meta = (selector: string) =>
     text(document.querySelector(selector)?.getAttribute('content'))
-  const links = Array.from(document.querySelectorAll('a[href]'))
+  const anchors = document.querySelectorAll('a[href]')
+  const links = Array.from(anchors)
     .slice(0, 1000)
     .flatMap((a) => {
       const url = abs(a.getAttribute('href'))
@@ -206,6 +207,8 @@ export function parsePage(response: ResponseData) {
   const main = document.querySelector('main,article,[role="main"]')
   for (const el of document.querySelectorAll('script,style,noscript,template'))
     el.remove()
+  if (!document.documentElement)
+    throw new GwgError('NO_TEXT', 'No HTML document element to inspect.')
   const words = (value: string | null | undefined) =>
     text(value, 400_000).split(/\s+/).filter(Boolean).length
   return {
@@ -224,6 +227,7 @@ export function parsePage(response: ResponseData) {
       ) ?? '',
     headings,
     links,
+    linksClipped: anchors.length > 1000,
     alternates,
     jsonLd,
     invalidJsonLd,
@@ -321,16 +325,28 @@ export const NO_VISIBILITY_CLAIM =
 export const QUESTION =
   /^(what|why|how|when|where|who|which|can|does|do|is|are|should|will)\b|\?$/i
 
+// A template or image credit can use the same CSS class as an article byline.
+export function editorialByline(scope: ParentNode) {
+  for (const el of scope.querySelectorAll(
+    '[rel~="author"],.author,.byline,[itemprop="author"]',
+  )) {
+    const candidate = text(el.textContent, 120)
+    if (
+      candidate &&
+      !/^(?:(?:site|website|theme|image|photo|design|template|illustration|graphics?|video|icons?)\s+(?:credits?(?:\s+to)?|by)|(?:powered|hosted|designed|built|developed|maintained|provided|sponsored|made)\s+by)\b/i.test(
+        candidate,
+      )
+    )
+      return candidate
+  }
+  return ''
+}
+
 /** Author signal from meta author, a byline element, or JSON-LD author. */
 export function authorOf(p: ParsedPage) {
   return (
     p.meta('meta[name="author" i]') ||
-    text(
-      p.document.querySelector(
-        '[rel~="author"],.author,.byline,[itemprop="author"]',
-      )?.textContent,
-      120,
-    ) ||
+    editorialByline(p.main ?? p.document) ||
     p.jsonLd
       .map((n) => n.author)
       .map((a) =>
@@ -355,11 +371,24 @@ export function datesOf(p: ParsedPage) {
     p.meta('meta[property="article:published_time" i]') ||
     ld('datePublished') ||
     text(
-      p.document.querySelector('time[datetime]')?.getAttribute('datetime'),
+      (p.main ?? p.document)
+        .querySelector(
+          'time[itemprop~="datePublished" i],time.published,time.dt-published',
+        )
+        ?.getAttribute('datetime'),
       40,
     )
   const modified =
-    p.meta('meta[property="article:modified_time" i]') || ld('dateModified')
+    p.meta('meta[property="article:modified_time" i]') ||
+    ld('dateModified') ||
+    text(
+      (p.main ?? p.document)
+        .querySelector(
+          'time[itemprop~="dateModified" i],time.updated,time.dt-updated',
+        )
+        ?.getAttribute('datetime'),
+      40,
+    )
   return { published, modified }
 }
 
@@ -379,11 +408,32 @@ export function spaceBlocks(document: ParsedPage['document']) {
   }
 }
 
+/** Exclude explicit non-content elements without claiming to evaluate stylesheets. */
+export function removeHidden(document: ParsedPage['document']) {
+  for (const el of document.querySelectorAll(
+    '[hidden],[aria-hidden="true" i],[style]',
+  )) {
+    if (
+      el.hasAttribute('hidden') ||
+      el.getAttribute('aria-hidden')?.toLowerCase() === 'true' ||
+      /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!\s*important\s*)?(?:;|$)/i.test(
+        el.getAttribute('style') ?? '',
+      )
+    ) {
+      // Preserve the document shell when its entire content is hidden.
+      if (el === document.documentElement || el.tagName === 'BODY')
+        el.replaceChildren()
+      else el.remove()
+    }
+  }
+}
+
 /** Narrow the parsed page to its editorial content, preserving structured metadata.
  * Apply only to pages used for content checks, never to link-discovery samples. */
 export function editorialPage(page: ParsedPage) {
+  removeHidden(page.document)
   for (const el of page.document.querySelectorAll(
-    'nav,footer,[role="navigation"],[role="contentinfo"],[hidden],[aria-hidden="true" i]',
+    'nav,footer,[role="navigation"],[role="contentinfo"]',
   ))
     el.remove()
   const main = page.document.querySelector('main,article,[role="main"]')
@@ -395,7 +445,10 @@ export function editorialPage(page: ParsedPage) {
     ...page,
     main,
     scope,
-    headings: page.headings.filter((h) => contains(h.element)),
+    headings: page.headings
+      .filter((h) => contains(h.element))
+      .map((h) => ({ ...h, text: text(h.element.textContent, 200) }))
+      .filter((h) => h.text),
     links: page.links.filter((l) => contains(l.element)),
   }
 }

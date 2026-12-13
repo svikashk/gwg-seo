@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { parseSitemap } from '../crawl.js'
 import { searchConsole } from '../google.js'
 import {
+  coverageGaps,
   type Finding,
   failure,
   GwgError,
@@ -503,7 +504,7 @@ const readiness = define({
         add(
           'dates-missing',
           p.url,
-          'No published or modified date was found in meta, schema, or time elements.',
+          'No publication or revision date was declared in metadata, structured data or a labelled time element.',
           'For time-sensitive content, show and mark up when it was published and last updated.',
         )
       if (!outbound.length)
@@ -769,12 +770,24 @@ const generateLlms = define({
     let candidates = seeds.urls.filter(usable)
     let source = 'sitemap'
     if (!candidates.length && homePage) {
-      candidates = pageLinks(homePage, home, maxPages + 1)
-        .filter(usable)
-        .slice(0, maxPages)
+      candidates = pageLinks(homePage, home, homePage.links.length).filter(
+        usable,
+      )
+      if (homePage.linksClipped)
+        reasons.push(
+          'Only the first 1,000 links in the starting HTML were inspected. Further candidates may exist.',
+        )
       source = 'homepage-links'
     }
     candidates.sort()
+    const selected = Math.min(candidates.length, maxPages)
+    const selection = {
+      candidates: candidates.length,
+      selected,
+      omitted: candidates.length - selected,
+      discoveryComplete:
+        source === 'sitemap' ? seeds.complete : !homePage?.linksClipped,
+    }
     if (candidates.length > maxPages)
       reasons.push(
         `Used ${maxPages} of ${candidates.length} candidate URLs (sorted by URL).`,
@@ -845,6 +858,7 @@ const generateLlms = define({
       {
         origin: home,
         source,
+        selection,
         pages: entries.length,
         llmsTxt: entries.length ? lines.join('\n').trimEnd() : '',
         entries,
@@ -1196,7 +1210,13 @@ const contentOptimization = define({
         (a, b) => b.impressions - a.impressions || a.term.localeCompare(b.term),
       )
       .slice(0, 50)
-    for (const g of gaps.slice(0, 10))
+    const comparableQueries = rows.filter((r) => r.bodyCoverage !== null).length
+    const sampleOnly = Boolean(
+      coverageGaps(search.coverage).length ||
+        !comparableQueries ||
+        (p.canonical && p.canonical !== page),
+    )
+    for (const g of sampleOnly ? [] : gaps.slice(0, 10))
       add(
         'query-term-missing',
         page,
@@ -1204,14 +1224,27 @@ const contentOptimization = define({
         'Check whether the page actually answers queries using this term before adding it; do not insert terms that do not fit.',
       )
     const reasons = [
-      ...search.coverage.reasons,
-      FETCHED_HTML_ONLY,
-      'Term matching uses lowercased Unicode words, skipping single-character terms and common English words. No comparison is available for an empty term set. Headings inside the content count toward the body.',
+      ...coverageGaps(search.coverage),
+      ...(sampleOnly && comparableQueries
+        ? [
+            'The query sample is incomplete or the canonical differs. Missing terms remain visible for review. Findings are withheld.',
+          ]
+        : []),
+      ...(rows.length && !comparableQueries
+        ? [
+            'No returned queries contained comparable terms. The empty comparison cannot establish that the content covers demand.',
+          ]
+        : []),
       ...(p.canonical && p.canonical !== page
         ? [
             'The declared canonical differs from the requested page. Confirm the exact Search Console URL before interpreting gaps.',
           ]
         : []),
+    ]
+    const notes = [
+      ...(search.coverage.notes ?? []),
+      FETCHED_HTML_ONLY,
+      'Term matching uses lowercased Unicode words, skipping single-character terms and common English words. No comparison is available for an empty term set. Headings inside the content count toward the body.',
     ]
     const result = report(
       'ai.query-coverage',
@@ -1223,17 +1256,20 @@ const contentOptimization = define({
         title: p.title,
         h1: p.headings.filter((h) => h.level === 1).map((h) => h.text),
         queries: rows,
+        comparableQueries,
+        sampleOnly,
         canonical: p.canonical,
         missingTerms: gaps,
       },
       reasons,
       findings,
+      notes,
     )
     if (!rows.length)
       result.coverage.reasons.push(
         'No usable queries for this exact page URL. Verify the property, canonical, hostname, trailing slash and date window in Search Console. Missing rows do not establish zero demand.',
       )
-    if (!rows.length) result.coverage.status = 'partial'
+    if (!comparableQueries) result.coverage.status = 'unavailable'
     return result
   },
 })

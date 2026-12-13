@@ -1176,19 +1176,31 @@ const linkReports: ReportDefinition[] = [
         },
         ctx,
       )
-      const brand = [
-        domain.split('.').length === 2 ? (domain.split('.')[0] ?? '') : '',
-        ...(input.brandTerms ?? []).map((t) => t.toLowerCase()),
-      ].filter(Boolean)
+      const words = (text: string) =>
+        text
+          .toLowerCase()
+          .normalize()
+          .replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
+          .trim()
+      const brand = dedupe(
+        [
+          domain.split('.').length === 2 ? (domain.split('.')[0] ?? '') : '',
+          ...(input.brandTerms ?? []),
+        ].map(words),
+      )
       const generic =
         /^(click here|here|read more|learn more|this|website|link|more|source|visit|view|homepage|this article|this post)$/i
       const classify = (a: string) => {
         const t = a.trim().toLowerCase()
         if (!t) return 'empty'
-        if (/^(https?:\/\/|www\.)/.test(t) || t.includes(domain)) return 'url'
-        const words = (text: string) =>
-          ` ${text.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `
-        if (brand.some((b) => words(t).includes(words(b)))) return 'branded'
+        const host = t.split(/[/?#]/, 1)[0]?.replace(/:\d+$/, '')
+        if (
+          /^(https?:\/\/|www\.)/.test(t) ||
+          (host && (host === domain || host.endsWith(`.${domain}`)))
+        )
+          return 'url'
+        const tokens = ` ${words(t)} `
+        if (brand.some((b) => tokens.includes(` ${b} `))) return 'branded'
         if (generic.test(t)) return 'generic'
         return 'other'
       }
@@ -1241,7 +1253,15 @@ const linkReports: ReportDefinition[] = [
         .sort((a, b) => (b.referringDomains ?? -1) - (a.referringDomains ?? -1))
       const result = report(
         'links.anchors',
-        { target: domain, ...meta(r.cost), distribution, anchors: rows },
+        {
+          target: domain,
+          ...meta(r.cost),
+          brandTerms: brand,
+          sampledAnchorRows: rows.length,
+          sampledDomainMentions: missing ? null : total,
+          distribution,
+          anchors: rows,
+        },
         [
           ESTIMATE,
           ...sampleReasons(r.result, n),
@@ -1251,6 +1271,16 @@ const linkReports: ReportDefinition[] = [
               ]
             : []),
           'Shares use the sum of referring domains per returned anchor. The same domain can appear under more than one anchor.',
+          ...(!brand.length
+            ? [
+                'No brand terms could be inferred for this host. Provide brandTerms to classify brand names.',
+              ]
+            : []),
+          ...(brand.some((b) => b.length <= 3)
+            ? [
+                'Short brand terms can also be ordinary words. Inspect the sampled anchors before interpreting branded share.',
+              ]
+            : []),
           'Anchor classification is a keyword heuristic. Add brandTerms for brand names that differ from the domain.',
         ],
       )

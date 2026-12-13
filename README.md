@@ -248,7 +248,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `site.finding-guide` | none | Explain a finding code: what it means, why it matters, how to verify it, and common false positives. Omit code to list all. |
 | `site.finding-urls` | web, snapshots | List the exact URLs behind one finding code, from a saved crawl snapshot or a fresh crawl. |
 | `site.freshness` | web | Compare declared publication and update dates with sitemap lastmod and HTTP Last-Modified. Flags stale pages, conflicting or future dates, generated sitemap lastmod, outdated title years, and old pages with time-sensitive wording. |
-| `site.hreflang` | web | Validate hreflang in HTML and sitemaps: language/region codes, self references, return links, x-default, conflicts, and targets that redirect, error, are noindex, or canonicalize elsewhere. |
+| `site.hreflang` | web | Validate hreflang in HTML, HTTP Link headers on HTML pages and sitemaps: language/region codes, self references, return links, x-default, conflicts, and targets that redirect, error, are noindex, or canonicalize elsewhere. |
 | `site.http-headers` | web | Redirect chain, status and response headers for a URL: security headers, HSTS, caching, content type and charset, compression, X-Robots-Tag, canonical Link headers and Server-Timing. Optionally a status check for up to 50 URLs. |
 | `site.indexnow` | web | Prepare an IndexNow notification for changed URLs (a list, or sitemap URLs with lastmod since a date) and verify the key file. Dry run by default; only submit: true sends it. Use expectedBatch to detect changes to the approved URL list. |
 | `site.internal-links` | web | Map the internal link graph: inlinks per page, click depth, orphan sitemap URLs, dead ends, and anchor text summary. |
@@ -293,31 +293,31 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `google.search` | google-search-console | Read bounded Search Console rows for explicit dates and dimensions. |
 | `google.sites` | google-search-console | List Search Console properties accessible to the configured Google identity. |
 | `search.agent-queries` | google-search-console | Classify Search Console query patterns as human-like, agent-like or uncertain using wording and click signals. Review example queries and page shares. These labels cannot identify who searched. |
-| `search.ai-referrals` | google-analytics | GA4 sessions referred by AI assistants (ChatGPT, Perplexity, Claude, Gemini, Copilot and others), by assistant and landing page, versus the previous window, reconciled with GA4's own AI Assistant channel so you can see sources either side misses. |
+| `search.ai-referrals` | google-analytics | GA4 sessions referred by AI assistants (ChatGPT, Perplexity, Claude, Gemini, Copilot and others), by assistant and landing page, versus the previous window, reconciled with GA4's own AI Assistant channel with an optional exact conversion event measured separately. |
 | `search.appearance` | google-search-console | Clicks, impressions and CTR by search appearance (rich result types, video and other result features) for a window versus the previous one, with the top pages for the leading appearances and the appearance types that lost most of their impressions. Data from Search Console. |
 | `search.before-after` | google-search-console | Before and after a change date for a list of URLs or a page regex, using equal windows that exclude the change day. |
 | `search.branded-split` | google-search-console | Branded versus non-branded Search clicks, impressions, CTR and position for a window versus the previous one, with the top non-branded queries and pages and the pages whose growth comes from non-branded queries. Uses Search Console’s own branded classification (data from February 21, 2026), or your brand terms when Google has none. |
-| `search.cannibalization` | google-search-console | Queries where two or more of your pages each take a meaningful share of impressions. Optional audience filter filters by estimated query patterns. |
-| `search.ctr-gaps` | google-search-console | Builds this site’s CTR-by-position curve, then lists query and page pairs whose CTR is below a fraction of it. Optional audience filter filters by estimated query patterns. |
+| `search.cannibalization` | google-search-console | Queries where two or more of your pages each take a meaningful share of impressions. Optional audience filter uses query wording alone. |
+| `search.ctr-gaps` | google-search-console | Builds this site’s CTR-by-position curve, then lists query and page pairs whose CTR is below a fraction of it. Optional audience filter uses query wording alone. |
 | `search.daily-anomalies` | google-search-console | Daily clicks or impressions with anomalies flagged against a rolling median and median absolute deviation. |
-| `search.decay` | google-search-console | Pages losing clicks versus the previous equal window, and optionally versus the same window a year earlier. Optional audience filter filters by estimated query patterns. |
+| `search.decay` | google-search-console | Pages losing clicks versus the previous equal window, and optionally versus the same window a year earlier. Optional audience filter uses query wording alone. |
 | `search.faq-brief` | google-search-console | An FAQ brief per page from the question-shaped, long and agent-like queries it already appears for in Search Console: de-duplicated questions with impressions, a suggested FAQ wording for each, and (optionally) whether key words match a subheading or paragraph in the fetched HTML. |
 | `search.forecast` | google-search-console | Project weekly clicks for specific pages or queries from observed weekday medians. Includes a last-week holdout, missing dates and assumptions. |
 | `search.forum-queries` | google-search-console | Separate community and review signals from comparison, shortlist and alternatives queries. |
 | `search.hourly` | google-search-console | Hourly Search clicks and impressions for about the last 10 days: a typical hour-of-day profile, daily totals, and the latest 24 hours versus the same hours a week earlier, to catch fresh drops before daily data settles. Data from Search Console’s preliminary hourly data. |
 | `search.local-queries` | google-search-console | Queries with local modifiers (near me, open now, postcode patterns and your own place list), grouped by modifier and place. |
 | `search.opportunities` | google-search-console | Prioritize Search Console rows with average positions 4-20 and a minimum impression threshold. No traffic forecasts. |
-| `search.overview` | google-search-console | Clicks, impressions, CTR, and position for a window versus the previous equal window, with top queries, top pages, and the biggest movers. Optional audience filter filters by estimated query patterns. |
-| `search.page-queries` | google-search-console | For one page, splits its queries into current wins (top 3), striking distance (4-20), and CTR gaps against the site curve. Optional audience filter filters by estimated query patterns. |
-| `search.page-two` | google-search-console | Pages whose impression-weighted average position is 10-20, with the queries that drive their impressions. Optional audience filter filters by estimated query patterns. |
+| `search.overview` | google-search-console | Clicks, impressions, CTR, and position for a window versus the previous equal window, with top queries, top pages, and the biggest movers. Optional audience filter uses query wording alone. |
+| `search.page-queries` | google-search-console | For one page, splits its queries into current wins (top 3), striking distance (4-20), and CTR gaps against the site curve. Optional audience filter uses query wording alone. |
+| `search.page-two` | google-search-console | Pages whose impression-weighted average position is 10-20, with the queries that drive their impressions. Optional audience filter uses query wording alone. |
 | `search.prompt-drafts` | google-search-console | Turns your top search queries into conversational prompts grouped by intent, for testing in AI assistants. Template based; no model is called. |
-| `search.query-clusters` | google-search-console | Groups queries by their most common shared term (stopwords removed, light stemming) and totals each cluster. Optional audience filter filters by estimated query patterns. |
+| `search.query-clusters` | google-search-console | Groups queries by their most common shared term (stopwords removed, light stemming) and totals each cluster. Optional audience filter uses query wording alone. |
 | `search.query-pages` | google-search-console | Which of your pages rank for a query (exact) or a query regex, with each page’s metrics. |
-| `search.quick-wins` | google-search-console | Query and page pairs at average positions 4-10 whose CTR is below this site’s own median CTR for that position. Optional audience filter filters by estimated query patterns. |
+| `search.quick-wins` | google-search-console | Query and page pairs at average positions 4-10 whose CTR is below this site’s own median CTR for that position. Optional audience filter uses query wording alone. |
 | `search.rank-tracking` | google-search-console, snapshots | Search Console positions for a saved keyword list (keywords-<list> in local storage), optionally saved and compared with the previous saved run. |
-| `search.refresh-queue` | google-search-console | Scores pages for a content refresh from lost clicks, striking-distance impressions, and CTR shortfall, and explains each score. Optional audience filter filters by estimated query patterns. |
+| `search.refresh-queue` | google-search-console | Scores pages for a content refresh from lost clicks, striking-distance impressions, and CTR shortfall, and explains each score. Optional audience filter uses query wording alone. |
 | `search.segment-trends` | google-search-console | Compares a window with the previous one by URL segment, device and country. Set queryGroups to include brand, category and commercial intent trends. |
-| `search.striking-distance` | google-search-console | Query and page pairs ranking just off page one (default average position 11-20) with meaningful impressions. Optional audience filter filters by estimated query patterns. |
+| `search.striking-distance` | google-search-console | Query and page pairs ranking just off page one (default average position 11-20) with meaningful impressions. Optional audience filter uses query wording alone. |
 | `search.surfaces` | google-search-console | Clicks and impressions per Google surface (Web, Image, Video and News search results, Discover, Google News) for a window versus the previous one, each surface’s share of clicks, and its top pages. Data from the Search Console Search Analytics API. |
 | `search.template-performance` | google-search-console | Groups pages into URL templates (for example /tools/*), totals each template, and flags templates where most pages earn no clicks. |
 | `search.topic-map` | google-search-console | Cluster Search Console queries and pages into topics (TF-IDF over query words and page paths, deterministic). Per topic: pages, queries, clicks, impressions, position. Flags thin topics, demand without a dedicated page, and topics split across pages. |
@@ -337,13 +337,13 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `issues.update` | snapshots | Accept, dismiss (with a reason), reopen or mark an issue shipped (with date, note and optional commit URL). Dismissed issues stay dismissed across syncs. |
 | `project.baseline` | snapshots, google-search-console, web | Capture a dated baseline for a saved project: Search Console totals and conversion page clicks when a property is configured, otherwise the scored web audit. Later progress reports compare against it. |
 | `project.profile` | snapshots | View or set what a saved project is for: goals, ideal customers, what it sells, competitors, conversion and high-value pages with your own values, brand terms, known update dates and an optional alert webhook. Stored locally. |
-| `reporting.action-list` | google-search-console | One ranked action list combining quick wins, CTR gaps, decaying pages, and cannibalization, with optional conversion weighting from supplied organic session counts, evidence and a verification step. Optional audience filter filters by estimated query patterns. |
+| `reporting.action-list` | google-search-console | One ranked action list combining quick wins, CTR gaps, decaying pages, and cannibalization, with optional conversion weighting from supplied organic session counts, evidence and a verification step. Optional audience filter uses query wording alone. |
 | `reporting.investment` | none | Compare SEO investment plans on modeled contribution, payback, break-even traffic and downside under 25% fewer visits. Uses supplied assumptions only. |
-| `reporting.month-plan` | google-search-console | Lays the top fixes out as four weekly batches for a month, with a measurement step for each batch. |
-| `reporting.month-review` | google-search-console | A calendar month versus the previous month and the same month a year earlier: totals, page and query movers, devices, and segments. Optional audience filter filters by estimated query patterns. |
+| `reporting.month-plan` | google-search-console | Lays the top fixes out as four weekly batches for a month, with a measurement step for each batch. Optional audience filter uses query wording alone. |
+| `reporting.month-review` | google-search-console | A calendar month versus the previous month and the same month a year earlier: totals, page and query movers, devices, and segments. Optional audience filter uses query wording alone. |
 | `reporting.progress` | snapshots | Weekly progress for a project: issues opened, shipped, verified and regressed, outcome checkpoints reached, optional saved GA4 event counts, the top three next fixes, and baseline versus now. |
 | `reporting.share-of-voice` | snapshots | Weekly share-of-voice trend per topic group, combining saved rank snapshots (search.rank-tracking, keywords.live-rank), saved AI mention runs, and optionally Search Console clicks. Uses whichever sources are saved and names the missing ones. The score formula is in the output. |
-| `reporting.summary` | google-search-console | A plain-language summary of the overview (totals, change, biggest movers) written from the numbers by fixed rules. No model is called. Optional audience filter filters by estimated query patterns. |
+| `reporting.summary` | google-search-console | A plain-language summary of the overview (totals, change, biggest movers) written from the numbers by fixed rules. No model is called. Optional audience filter uses query wording alone. |
 
 ### AI visibility (18)
 
@@ -385,7 +385,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `keywords.ideas` | dataforseo | Keyword ideas for seed terms from DataForSEO Labs with estimated volume, CPC, competition, difficulty, and search intent. Paid; requires allowPaid: true. |
 | `keywords.lists` | snapshots | Manage locally saved keyword lists (list, show, add, remove, delete). Lists feed keywords.live-rank and other keyword reports. No network calls. |
 | `keywords.live-rank` | dataforseo, snapshots | Live Google organic position of a domain for a saved keyword list or explicit keywords (one paid SERP request per keyword, max 100). Requires allowPaid: true. |
-| `keywords.new-targets` | dataforseo, google-search-console | Score keyword ideas by volume × (100 − difficulty) / 100. With a site, exclude queries observed in the Search Console sample. Paid, requires allowPaid: true. |
+| `keywords.new-targets` | dataforseo | Score keyword ideas by volume × (100 − difficulty) / 100. With a site, exclude queries observed in the Search Console sample. Paid, requires allowPaid: true. |
 | `keywords.serp` | dataforseo | Live Google organic results for one keyword (DataForSEO SERP API) with SERP features present. Paid; requires allowPaid: true. |
 | `keywords.serp-clusters` | dataforseo | Cluster queries sharing organic result URLs and show overlap evidence. Accepts free supplied rankings or paid live Google results. |
 | `keywords.serp-domains` | dataforseo | Domains that most often rank across a keyword set (DataForSEO Labs SERP competitors), with average position and estimated traffic. Paid; requires allowPaid: true. |
@@ -556,15 +556,13 @@ destinations unless `--allow-private` is set, respects robots.txt for the page,
 and caps time, requests, and pages. Without Playwright the report returns
 `RENDERER_MISSING`.
 
-## Human vs agent search queries
+## How query wording affects a comparison
 
-A growing share of Search Console impressions comes from AI agents running
-prompt-like searches that rarely click. `search.agent-queries` classifies each
-query as human, agent, or uncertain with explainable signals (length, prompt
-grammar, operators, enumerations, zero-click patterns). Most Search Console
-analysis reports accept `"audience": "human"` or `"agent"` to analyze one side.
-The classifier is a heuristic; its signals are listed in every report and the
-library exports `classifyQuery` for your own use.
+Use `search.agent-queries` to compare wording alone with a diagnostic that includes click behavior. A search operator can appear in a query from a person or a program. Neither label identifies the searcher. For filtered comparisons, `"audience": "agent"` keeps agent-like wording and `"audience": "human"` keeps the rest, including uncertain wording. The same words stay in the same group across periods. Read [the two-day example](docs/reporting-evidence.md) before using the filter to prioritize edits.
+
+For GA4 session signals use `search.ai-referrals`. Ask which completed action matters, confirm the exact name through `analytics.conversions`, then pass `eventName` to measure that action. [Compare session counts and selected events](docs/conversions.md). Recorded events may repeat and cannot establish which query or answer a visitor saw.
+
+See the verification notes on [AI and structured data](docs/ai-edges.md), [crawl coverage](docs/crawl-edges.md) and [keyword, Bing and ranking evidence](docs/acquisition-edges.md).
 
 ## Inspection batches and optional outbound actions
 

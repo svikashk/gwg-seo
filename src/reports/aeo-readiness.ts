@@ -1,6 +1,7 @@
 import {
   authorOf,
   datesOf,
+  editorialByline,
   editorialPage,
   hostOf,
   type ParsedPage,
@@ -229,11 +230,7 @@ export function scoreCitationReadiness(
   )
 
   // 8-9. Visible author and date.
-  const byline = text(
-    scope?.querySelector('[rel~="author"],.author,.byline,[itemprop="author"]')
-      ?.textContent,
-    120,
-  )
+  const byline = editorialByline(scope)
   const bodyText = text(scope?.textContent, 400_000)
   const byPhrase = prose
     .map(

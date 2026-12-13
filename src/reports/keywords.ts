@@ -1,6 +1,12 @@
 import { z } from 'zod'
 import { searchConsole } from '../google.js'
-import { type Finding, GwgError, report, webUrl } from '../model.js'
+import {
+  coverageGaps,
+  type Finding,
+  GwgError,
+  report,
+  webUrl,
+} from '../model.js'
 import {
   costPreview,
   dryRun,
@@ -267,6 +273,10 @@ async function liveSerp(
   return {
     organic,
     features,
+    device:
+      typeof first.device === 'string'
+        ? first.device.trim().toLowerCase().slice(0, 30) || null
+        : null,
     resultsCount: num(first.se_results_count),
     cost,
   }
@@ -421,7 +431,7 @@ const dataForSeoReports: ReportDefinition[] = [
   define({
     id: 'keywords.new-targets',
     category: 'keywords',
-    requires: ['dataforseo', 'google-search-console'],
+    requires: ['dataforseo'],
     description:
       'Score keyword ideas by volume × (100 − difficulty) / 100. With a site, exclude queries observed in the Search Console sample. Paid, requires allowPaid: true.',
     schema: z.strictObject({
@@ -456,6 +466,12 @@ const dataForSeoReports: ReportDefinition[] = [
       requirePaid(input.allowPaid)
       const limit = input.limit ?? 300
       const reasons = [ESTIMATE]
+      let exclusionSample: {
+        status: 'partial' | 'available' | 'unavailable'
+        returnedQueries: number
+        observedQueries: number
+        capped: boolean
+      } | null = null
       let existing = new Set<string>(),
         searchWindow: { startDate: string; endDate: string } | null = null
       if (input.site) {
@@ -470,16 +486,32 @@ const dataForSeoReports: ReportDefinition[] = [
           },
           context.google,
         )
-        if (gsc.data.rows.length >= 10000)
+        const gaps = coverageGaps(gsc.coverage)
+        const capped =
+          gsc.data.rows.length >= 10000 ||
+          gaps.some((gap) => gap.startsWith('Row limit reached'))
+        if (capped)
           reasons.push(
             'Exclusions use at most 10,000 Search Console query rows. Some existing queries may remain.',
           )
         existing = new Set(
           gsc.data.rows
             .filter((r) => r.impressions > 0)
-            .map((r) => phrase(r.keys[0] ?? '')),
+            .map((r) => phrase(r.keys[0] ?? ''))
+            .filter(Boolean),
         )
+        exclusionSample = {
+          status: !existing.size
+            ? 'unavailable'
+            : gaps.length || capped
+              ? 'partial'
+              : 'available',
+          returnedQueries: gsc.data.rows.length,
+          observedQueries: existing.size,
+          capped,
+        }
         reasons.push(
+          'A remaining idea is absent from the exclusion sample. Check for prior traffic and a suitable existing page before writing a new page.',
           'Exclusions match positive-impression queries after case and whitespace normalization. Anonymized and close-variant queries can remain.',
           ...(!existing.size
             ? [
@@ -536,6 +568,10 @@ const dataForSeoReports: ReportDefinition[] = [
           ...r,
           score: opportunityScore(r),
           difficultyKnown: r.difficulty !== null,
+          priorVisibility:
+            !exclusionSample || exclusionSample.status === 'unavailable'
+              ? 'unknown'
+              : 'not-in-sample',
         }))
         .sort((a, b) => b.score - a.score || a.keyword.localeCompare(b.keyword))
       const output = report(
@@ -544,6 +580,7 @@ const dataForSeoReports: ReportDefinition[] = [
           seeds: dedupe(input.seeds),
           site: input.site ?? null,
           searchWindow,
+          exclusionSample,
           ...paidMeta(cost, input),
           scoring: {
             formula: 'score = searchVolume × (100 − difficulty) / 100',
@@ -1121,6 +1158,7 @@ const dataForSeoReports: ReportDefinition[] = [
           value: {
             costUsd: serp.cost,
             keyword: kw,
+            device: serp.device,
             position: hit?.position ?? null,
             absolutePosition: hit?.absolutePosition ?? null,
             url: hit?.url ?? null,

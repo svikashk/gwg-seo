@@ -214,3 +214,9 @@ Ask which completed action counts and how the team handles repeat events. Confir
 Check status before interpreting markup. Compare HTML robots directives separately from response headers. For ordinary snapshot differences inspect absent and recovered before calling a URL deleted. Start site.link-suggestions with public URLs alone unless the user wants to add authorized Search Console demand. For field performance, require the same end date across LCP, INP and CLS. Label URL and origin measurements separately.
 
 For local logs, ask which host, dates and end of the file to sample. Keep raw paths, IPs and query strings private. Distinguish user-agent claims, verified requests and exact sitemap GET 200 responses. Ask before verification lookups. For Bing CSVs, keep query counts separate from citation counts. Check cost warnings on failed paid tasks before proposing any retry.
+
+## Compare query patterns and assistant referrals
+
+For a search comparison, start unfiltered. Keep audience, search surface and dates explicit. Compare wordingOnly with the click-sensitive diagnostic in search.agent-queries. A pattern cannot identify the searcher. Check audienceFilter.byRead for each date range and dimension set. Keep a clipped query sample out of priority decisions.
+
+For an assistant conversion question, ask which completed action matters and how to count repeat submissions. With permission use analytics.conversions discovery on the intended GA4 property and confirm the exact name. Pass eventName and explicit settled dates to search.ai-referrals only after that choice. Otherwise show session evidence alone. Check selectedEvent.current.gaps, previous.gaps and preliminary. Separate AI Assistant channel rows from known Referral sources and paid tags. Report occurrences separately from leads, deals and revenue.

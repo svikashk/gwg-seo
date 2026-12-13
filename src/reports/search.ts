@@ -14,7 +14,13 @@ import {
 } from '../model.js'
 import { LocalStore } from '../store.js'
 import { assistant } from './ai-sources.js'
-import { pathOnly, sourceOnly } from './conversions.js'
+import {
+  assistantEvents,
+  eventSchema,
+  pathOnly,
+  sourceOnly,
+  triggerGuidance,
+} from './conversions.js'
 import { withAudienceInput } from './deep-search-audience.js'
 import { classifyIntent, toPrompt } from './query-prompts.js'
 import {
@@ -546,12 +552,14 @@ async function computeOverview(input: OverviewInput, ctx: RunContext) {
     previous = eventTotals(dp.rows)
   const pagePool = matchedRows(pp.rows, pc.rows, 'page')
   const queryPool = matchedRows(qp.rows, qc.rows, 'query')
-  const pages = complete
-    ? compare(pagePool.before, pagePool.after, (r) => r.page)
-    : []
-  const queries = complete
-    ? compare(queryPool.before, queryPool.after, (r) => r.query)
-    : []
+  const pages =
+    complete && !pc.gaps.length && !pp.gaps.length
+      ? compare(pagePool.before, pagePool.after, (r) => r.page)
+      : []
+  const queries =
+    complete && !qc.gaps.length && !qp.gaps.length
+      ? compare(queryPool.before, queryPool.after, (r) => r.query)
+      : []
   const byClicks = (rows: Row[], key: 'query' | 'page', list: typeof pages) => {
     const deltas = new Map(list.map((item) => [item.key, item.change.clicks]))
     return aggregate(rows, (r) => r[key])
@@ -560,6 +568,10 @@ async function computeOverview(input: OverviewInput, ctx: RunContext) {
   }
   const data = {
     site: input.site,
+    breakdownComplete: {
+      pages: !pc.gaps.length && !pp.gaps.length,
+      queries: !qc.gaps.length && !qp.gaps.length,
+    },
     daysObserved: { current: dc.rows.length, previous: dp.rows.length },
     window: windowMeta(w),
     previousWindow: windowMeta(p),
@@ -637,7 +649,14 @@ function narrate(
         .filter(Boolean)
         .join(' '),
     )
-  const q = data.topQueries[0]
+  const incomplete = Object.entries(data.breakdownComplete)
+    .filter(([, ok]) => !ok)
+    .map(([key]) => key)
+  if (incomplete.length)
+    paragraphs.push(
+      `The breakdown for ${incomplete.join(' and ')} was incomplete. I withheld changes for those rows. The totals above use a separate daily read.`,
+    )
+  const q = data.breakdownComplete.queries ? data.topQueries[0] : undefined
   if (q?.impressions && q.position >= 1)
     paragraphs.push(
       `The top returned query by clicks was "${q.key}" with ${num(q.clicks)} clicks at an average position of ${q.position}.`,
@@ -1127,6 +1146,9 @@ const definitions = [
         impressions: r.impressions,
         ctr: round(r.ctr, 4),
         position: round(r.position, 2),
+        queriesInPositionBand: (byPage.get(r.page ?? '') ?? []).filter(
+          (x) => x.position >= 10 && x.position <= 20,
+        ).length,
         observedQueries: byPage.get(r.page ?? '')?.length ?? 0,
         topQueries: [...(byPage.get(r.page ?? '') ?? [])]
           .sort(
@@ -1174,9 +1196,11 @@ const definitions = [
               'page-two',
               r.page,
               `Average position ${r.position} across ${r.impressions} impressions.`,
-              r.topQueries.length
-                ? 'Compare the page with the top three results for its main query and note what they cover that it does not.'
-                : 'Use search.page-queries for this exact URL before selecting a query to investigate.',
+              r.queriesInPositionBand === 0 && r.topQueries.length
+                ? 'None of the returned queries averaged positions 10 through 20. Inspect the mix of stronger and weaker terms before choosing a target.'
+                : r.topQueries.length
+                  ? 'Compare the page with the top three results for its main query and note what they cover that it does not.'
+                  : 'Use search.page-queries for this exact URL before selecting a query to investigate.',
             ),
           ),
         !pages.rows.length,
@@ -2451,8 +2475,9 @@ const definitions = [
         dimensions: ['query'],
       })
       const places = (input.places ?? [])
-        .map((p) => p.normalize().trim())
+        .map((p) => p.normalize().trim().replace(/\s+/gu, ' '))
         .filter(Boolean)
+        .sort((a, b) => b.length - a.length || cmp(a, b))
         .map((p) => ({
           name: p,
           re: new RegExp(
@@ -2464,6 +2489,7 @@ const definitions = [
         query: string
         modifiers: string[]
         place: string | null
+        placeBasis: 'supplied' | 'inferred' | null
         clicks: number
         impressions: number
         position: number
@@ -2473,18 +2499,27 @@ const definitions = [
         const modifiers = LOCAL_MODIFIERS.filter(([, re]) => re.test(q)).map(
           ([n]) => n,
         )
-        const place =
-          places.find((p) => p.re.test(q.normalize()))?.name ??
-          /\bnear\s+(?!me\b|open\b)([a-z][a-z .'-]{2,40})$/i
-            .exec(q)?.[1]
-            ?.trim()
-            .replace(/\s+open (now|today)$/i, '')
+        const normalized = q.normalize().trim().replace(/\s+/gu, ' ')
+        const supplied = places.find((p) => p.re.test(normalized))?.name
+        const candidate = /\bnear\s+([\p{L}][\p{L}\p{M} .’'-]{1,40})$/iu
+          .exec(normalized)?.[1]
+          ?.replace(/\s+open (now|today)$/i, '')
+          .trim()
+        const inferred =
+          candidate &&
+          !/^(?:me|you|us|my|our|your|the|a|an|open|zero|miss|term|future|real[ -]time|end|death|perfect|enough|impossible|duplicate|duplicates|identical|field|infrared|shore|completion|capacity)\b/i.test(
+            candidate,
+          )
+            ? candidate
+            : undefined
+        const place = supplied ?? inferred
         if (place) modifiers.push('place')
         if (!modifiers.length) continue
         matched.push({
           query: q,
           modifiers,
           place: place || null,
+          placeBasis: supplied ? 'supplied' : inferred ? 'inferred' : null,
           clicks: r.clicks,
           impressions: r.impressions,
           position: round(r.position, 2),
@@ -2518,12 +2553,19 @@ const definitions = [
           matched: matched.length,
           byModifier: summary((m) => m.modifiers),
           byPlace: summary((m) => (m.place ? [m.place.toLowerCase()] : [])),
+          bySuppliedPlace: summary((m) =>
+            m.placeBasis === 'supplied' && m.place ? [m.place] : [],
+          ),
+          inferredPlaceQueries: matched.filter(
+            (m) => m.placeBasis === 'inferred',
+          ).length,
           rows: matched.slice(0, input.limit ?? 200),
         },
         evidence(
           [f],
           [],
           [
+            'byPlace includes possible place names after near. Only bySuppliedPlace uses the supplied list. The longest matching name wins. A wording match cannot locate a visitor.',
             'Detection is pattern based; queries with implicit local intent (no modifier) are not counted.',
           ],
         ),
@@ -2644,6 +2686,7 @@ const definitions = [
           return {
             query: r.query ?? '',
             intent,
+            origin: 'query-template',
             prompt: toPrompt(r.query ?? '', intent),
             impressions: r.impressions,
             clicks: r.clicks,
@@ -3146,12 +3189,14 @@ const definitions = [
             : null,
         }
       }
-      const pages = comparable
-        ? compare(pool.before, pool.after, (r) => r.page)
-        : []
-      const queries = comparable
-        ? compare(qp.rows, qc.rows, (r) => r.query)
-        : []
+      const pages =
+        comparable && !pc.gaps.length && !pp.gaps.length
+          ? compare(pool.before, pool.after, (r) => r.page)
+          : []
+      const queries =
+        comparable && !qc.gaps.length && !qp.gaps.length
+          ? compare(qp.rows, qc.rows, (r) => r.query)
+          : []
       return done(
         'reporting.month-review',
         {
@@ -3180,9 +3225,13 @@ const definitions = [
               .slice(0, max),
           },
           devices: aggregate(dev.rows, (r) => r.device),
-          segments: comparable
-            ? compare(pool.before, pool.after, (r) => seg(r.page)).slice(0, max)
-            : [],
+          segments:
+            comparable && !pc.gaps.length && !pp.gaps.length
+              ? compare(pool.before, pool.after, (r) => seg(r.page)).slice(
+                  0,
+                  max,
+                )
+              : [],
         },
         evidence(
           [dc, dp, dy, pc, pp, qc, qp, dev],
@@ -3233,8 +3282,18 @@ const definitions = [
     category: 'search',
     requires: ['google-analytics'],
     description:
-      "GA4 sessions referred by AI assistants (ChatGPT, Perplexity, Claude, Gemini, Copilot and others), by assistant and landing page, versus the previous window, reconciled with GA4's own AI Assistant channel so you can see sources either side misses.",
-    schema: z.strictObject({ property, ...window, maxRows: rowCap, limit }),
+      "GA4 sessions referred by AI assistants (ChatGPT, Perplexity, Claude, Gemini, Copilot and others), by assistant and landing page, versus the previous window, reconciled with GA4's own AI Assistant channel with an optional exact conversion event measured separately.",
+    schema: z.strictObject({
+      property,
+      ...window,
+      maxRows: rowCap,
+      limit,
+      eventName: eventSchema
+        .optional()
+        .describe(
+          'Ask which completed action matters. Use analytics.conversions to discover the exact case-sensitive event, then confirm before running. Adds two event reads, each capped at 500 rows.',
+        ),
+    }),
     run: async (input, ctx) => {
       const today = isoDay(ctx.now ?? new Date())
       const endDate = input.endDate ?? addDays(today, -1)
@@ -3335,6 +3394,58 @@ const definitions = [
         read(channelRequest(w)),
         read(channelRequest(p)),
       ])
+      const eventRead = async (dates: Window, eventName: string) => {
+        try {
+          return await assistantEvents(
+            input.property,
+            dates,
+            ctx,
+            eventName,
+            Math.min(500, input.maxRows ?? 500),
+          )
+        } catch (error) {
+          if (
+            !recoverableReadError(error) &&
+            !(error instanceof GwgError && error.code === 'GOOGLE_API')
+          )
+            throw error
+          return {
+            total: null,
+            byAssistant: [],
+            landingPages: [],
+            unassignedCount: null,
+            gaps: [
+              'Selected event read failed. Check event dimensions, access and quota before retrying.',
+            ],
+          }
+        }
+      }
+      const events = input.eventName
+        ? await Promise.all([
+            eventRead(w, input.eventName),
+            eventRead(p, input.eventName),
+          ])
+        : null
+      const recent = w.endDate > addDays(today, -3)
+      const selectedEvent =
+        events && input.eventName
+          ? {
+              eventName: input.eventName,
+              triggerCheck: triggerGuidance(input.eventName),
+              scope:
+                'Occurrences in the GA4 AI Assistant channel plus recognized assistant sources in Referral. Paid source matches are excluded. Repeats can count more than once. Counts cannot establish unique leads, citations or causality.',
+              current: events[0],
+              previous: events[1],
+              change:
+                !recent &&
+                !events[0].gaps.length &&
+                !events[1].gaps.length &&
+                events[0].total !== null &&
+                events[1].total !== null
+                  ? events[0].total - events[1].total
+                  : null,
+            }
+          : null
       const currentGaps = cur.gaps,
         previousGaps = prev.gaps
       const channelGaps = chCur.gaps,
@@ -3415,13 +3526,19 @@ const definitions = [
         ...previousGaps.map((g) => `Previous source list. ${g}`),
         ...channelGaps.map((g) => `Current channel. ${g}`),
         ...previousChannelGaps.map((g) => `Previous channel. ${g}`),
+        ...(selectedEvent?.current.gaps ?? []).map(
+          (g) => `Current selected event. ${g}`,
+        ),
+        ...(selectedEvent?.previous.gaps ?? []).map(
+          (g) => `Previous selected event. ${g}`,
+        ),
       ]
       const notes = [
         'Source matches include all channels, even paid sessions tagged with an assistant host. They cannot establish a citation, prompt or person. Landing paths omit query strings and fragments.',
         'Session source matching can miss visits without a referrer or from new domains. A matching source does not establish that an assistant cited a specific page.',
         `GA4 maintains its own "${AI_CHANNEL}" classification. Different source rules can produce different counts.`,
       ]
-      if (w.endDate > addDays(today, -3))
+      if (recent)
         reasons.push(
           'Recent GA4 days may still be processing. Set endDate at least three days ago for a more stable comparison.',
         )
@@ -3484,6 +3601,12 @@ const definitions = [
           landingPages,
           channel: channelSummary,
           reconciliation: comparison,
+          preliminary: recent,
+          eventName: input.eventName ?? null,
+          selectedEvent,
+          conversionQuestion: input.eventName
+            ? null
+            : 'Which completed action should count? Use analytics.conversions to review available events and confirm the exact GA4 eventName. Key events can include other actions.',
         },
         reasons,
         [],
@@ -3506,6 +3629,7 @@ const AUDIENCE_REPORTS = new Set([
   'search.refresh-queue',
   'reporting.action-list',
   'reporting.month-review',
+  'reporting.month-plan',
   'reporting.summary',
 ])
 export const reports = definitions.map((d) =>

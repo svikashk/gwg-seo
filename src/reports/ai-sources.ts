@@ -26,3 +26,13 @@ export function assistant(source: string) {
   for (const [name, re] of AI_SOURCES) if (re.test(host)) return name
   return undefined
 }
+
+/** Disjoint GA4 session signals shared with the offline event picker. */
+export function assistantEvidence(source: string, channel: string) {
+  const name = assistant(source.trim())
+  if (channel === 'AI Assistant')
+    return { name: name ?? 'Unrecognized source', basis: 'channel' as const }
+  if (channel === 'Referral' && name)
+    return { name, basis: 'referral' as const }
+  return null
+}

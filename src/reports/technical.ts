@@ -4,6 +4,8 @@ import { openLargeCrawl } from '../large-crawl.js'
 import { diffLarge } from '../large-graph.js'
 import {
   coverageGaps,
+  encoded,
+  failure,
   GwgError,
   type Report,
   report,
@@ -170,14 +172,57 @@ const summary = (r: CrawlRecord) => ({
   coverage: r.coverage.status,
 })
 
+function assertSnapshot(r: CrawlRecord, start?: string) {
+  if (
+    r.version !== 1 ||
+    typeof r.start !== 'string' ||
+    (start !== undefined && start !== r.start) ||
+    !Number.isFinite(Date.parse(r.generatedAt)) ||
+    !Array.isArray(r.failures) ||
+    !Array.isArray(r.findings) ||
+    !Array.isArray(r.coverage?.reasons) ||
+    !['complete', 'partial', 'unavailable'].includes(r.coverage.status) ||
+    (r.coverage.notes !== undefined && !Array.isArray(r.coverage.notes)) ||
+    !r.coverage.reasons.every((v) => typeof v === 'string') ||
+    !(r.coverage.notes ?? []).every((v) => typeof v === 'string') ||
+    !r.pages.every(
+      (v) => typeof v?.url === 'string' && Number.isInteger(v.status),
+    ) ||
+    !r.failures.every(
+      (v) => typeof v?.url === 'string' && typeof v.code === 'string',
+    ) ||
+    !r.findings.every(
+      (v) =>
+        typeof v?.url === 'string' &&
+        typeof v.code === 'string' &&
+        typeof v.observation === 'string' &&
+        ['error', 'review'].includes(v.severity),
+    )
+  )
+    throw new GwgError(
+      'STORE_FORMAT',
+      'Invalid saved crawl. Check the scope and choose a readable snapshot from site.crawl-list.',
+    )
+}
+
 async function crawlSnapshot(
   input: CrawlInput,
   ctx: RunContext,
 ): Promise<Report> {
   const { crawl, record } = await crawlAndRecord(input, ctx)
-  const id = record.pages.length
-    ? await saveRecord(ctx, 'crawl', record.start, record)
-    : null
+  let id: string | null = null
+  if (record.pages.length) {
+    try {
+      id = await saveRecord(ctx, 'crawl', record.start, record)
+    } catch (error) {
+      if (error instanceof GwgError && error.code === 'OUTPUT_LIMIT')
+        throw new GwgError(
+          'OUTPUT_LIMIT',
+          'Snapshot exceeds the 2 MB local record limit. No snapshot was saved. Reduce maxPages or maxDepth, or use site.crawl-large for a disk-backed crawl.',
+        )
+      throw error
+    }
+  }
   const result = report(
     'site.crawl-save',
     { savedAs: id, ...summary(record) },
@@ -191,6 +236,19 @@ async function crawlSnapshot(
     crawl.coverage.notes,
   )
   result.coverage.status = crawl.coverage.status
+  // A compact record can fit even when full verification text is too large.
+  // Keep the saved ID visible rather than failing after a successful write.
+  try {
+    encoded(result)
+  } catch (error) {
+    if (!(error instanceof GwgError) || error.code !== 'OUTPUT_LIMIT')
+      throw error
+    result.findings = []
+    result.coverage.status = 'partial'
+    result.coverage.reasons.push(
+      'The full findings exceed the 2 MB output limit. Use site.finding-urls with the saved ID and a finding code to inspect each group.',
+    )
+  }
   return result
 }
 
@@ -327,46 +385,91 @@ export const reports = [
     }),
     run: async (input, ctx) => {
       const start = webUrl(input.url)
-      if (input.large) {
-        const store = storeOf(ctx)
-        const ids = (await store.crawlIds(`large-${scopeKey(start)}-`))
-          .sort((a, b) => Number(b.split('-')[2]) - Number(a.split('-')[2]))
-          .slice(0, input.limit ?? 20)
-        const crawls = []
-        for (const id of ids) {
-          const { state } = await openLargeCrawl(store, id)
-          crawls.push({
+      const store = storeOf(ctx)
+      const ids = input.large
+        ? (await store.crawlIds(`large-${scopeKey(start)}-`)).sort(
+            (a, b) => Number(b.split('-')[2]) - Number(a.split('-')[2]),
+          )
+        : await recordIds(ctx, 'crawl', start)
+      const selected = ids.slice(0, input.limit ?? 20)
+      const crawls = []
+      const skipped: { id: string; code: string }[] = []
+      for (const id of selected) {
+        try {
+          if (input.large) {
+            const { state, meta } = await openLargeCrawl(store, id)
+            if (
+              meta.start !== start ||
+              !['running', 'paused', 'complete', 'stopped'].includes(
+                state.status,
+              ) ||
+              !Number.isSafeInteger(state.records) ||
+              state.records < 0 ||
+              !Number.isFinite(Date.parse(state.updatedAt)) ||
+              typeof state.frontierRemaining !== 'boolean'
+            )
+              throw new GwgError(
+                'STORE_FORMAT',
+                'Invalid large crawl metadata.',
+              )
+            crawls.push({
+              id,
+              status: state.status,
+              records: state.records,
+              updatedAt: state.updatedAt,
+              frontierRemaining: state.frontierRemaining,
+            })
+          } else {
+            const record = await loadCrawl(ctx, id)
+            assertSnapshot(record, start)
+            crawls.push({ id, ...summary(record) })
+          }
+        } catch (error) {
+          if (error instanceof GwgError && error.code === 'UNSAFE_STORE')
+            throw error
+          if (!(error instanceof SyntaxError || error instanceof GwgError))
+            throw error
+          skipped.push({
             id,
-            status: state.status,
-            records: state.records,
-            updatedAt: state.updatedAt,
-            frontierRemaining: state.frontierRemaining,
+            code:
+              error instanceof SyntaxError
+                ? 'STORE_FORMAT'
+                : failure(error).code,
           })
         }
-        return report(
-          'site.crawl-list',
-          { start, crawls },
-          crawls.length
-            ? []
-            : [
-                'No saved large crawls for this start URL. Run site.crawl-large first.',
-              ],
-        )
       }
-      const ids = (await recordIds(ctx, 'crawl', start)).slice(
-        0,
-        input.limit ?? 20,
-      )
-      const crawls = []
-      for (const id of ids)
-        crawls.push({ id, ...summary(await loadCrawl(ctx, id)) })
-      return report(
+      const reasons = skipped.length
+        ? [
+            `Skipped ${skipped.length} unreadable crawl records. Check local storage and choose a readable ID before comparing.`,
+          ]
+        : !ids.length
+          ? [
+              input.large
+                ? 'No saved large crawls for this start URL. Run site.crawl-large first.'
+                : 'No saved crawls for this start URL. Run site.crawl-save first.',
+            ]
+          : []
+      const result = report(
         'site.crawl-list',
-        { start, crawls },
-        crawls.length
-          ? []
-          : ['No saved crawls for this start URL. Run site.crawl-save first.'],
+        {
+          start,
+          crawls,
+          total: ids.length,
+          inspected: selected.length,
+          skippedCount: skipped.length,
+          skipped,
+        },
+        reasons,
+        [],
+        selected.length < ids.length
+          ? [
+              `Inspected the newest ${selected.length} of ${ids.length} records. The limit applies before checking readability.`,
+            ]
+          : [],
       )
+      if (skipped.length && !crawls.length)
+        result.coverage.status = 'unavailable'
+      return result
     },
   }),
   define({
@@ -455,9 +558,12 @@ export const reports = [
       }[]
       let source: string
       let notes: string[] | undefined
+      let unavailable = false
       const reasons: string[] = []
       if (input.snapshot) {
         const r = await loadCrawl(ctx, input.snapshot)
+        assertSnapshot(r)
+        unavailable = r.coverage.status === 'unavailable'
         if (input.url && webUrl(input.url) !== r.start)
           throw new GwgError(
             'SCOPE_MISMATCH',
@@ -467,7 +573,12 @@ export const reports = [
         findings = r.findings
         source = input.snapshot
         if (r.coverage.status !== 'complete')
-          reasons.push('The saved crawl was partial.')
+          reasons.push(
+            unavailable
+              ? 'The saved crawl was unavailable.'
+              : 'The saved crawl was partial.',
+            ...coverageGaps(r.coverage),
+          )
       } else if (input.url) {
         const crawl = await crawlSite({
           url: input.url,
@@ -477,6 +588,7 @@ export const reports = [
           ...ctx.network,
         })
         notes = crawl.coverage.notes
+        unavailable = crawl.coverage.status === 'unavailable'
         findings = crawl.findings
         source = 'fresh crawl'
         reasons.push(...coverageGaps(crawl.coverage))
@@ -490,7 +602,7 @@ export const reports = [
         }))
         .sort((a, b) => a.url.localeCompare(b.url))
       if (urls.length > 2000) reasons.push('URL list capped at 2000.')
-      return report(
+      const result = report(
         'site.finding-urls',
         {
           code: input.code,
@@ -502,6 +614,8 @@ export const reports = [
         [],
         notes,
       )
+      if (unavailable) result.coverage.status = 'unavailable'
+      return result
     },
   }),
   define({

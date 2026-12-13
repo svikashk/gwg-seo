@@ -162,12 +162,10 @@ test('sitemap seeding reports omitted declarations and invalid entries alongside
   const result = await seedFromSitemaps(
     {
       policy: async () => ({ getSitemaps: () => maps }),
-      network: {
-        get: async (url) => ({
-          status: 200,
-          body: `<urlset><url><loc>${url}/p</loc></url><url><loc>/invalid</loc></url></urlset>`,
-        }),
-      },
+      sitemap: async (url) => ({
+        status: 200,
+        body: `<urlset><url><loc>${url}/p</loc></url><url><loc>/invalid</loc></url></urlset>`,
+      }),
     },
     base,
     base,

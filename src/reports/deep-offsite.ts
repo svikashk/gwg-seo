@@ -25,6 +25,7 @@ import { cmp, fetchRows } from './search-lib.js'
 import {
   addDays,
   day,
+  daysBetween,
   define,
   isoDay,
   property,
@@ -738,6 +739,23 @@ type RankPoint = {
   observed?: boolean
   impressions?: number
   organicResults?: number
+  device?: string
+  provider?: string
+}
+type SavedWindow = { days?: number; startDate?: string; endDate?: string }
+function rankWindow(w?: SavedWindow) {
+  if (!w) return null
+  const valid = (value: unknown): value is string =>
+    typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    isoDay(new Date(value)) === value
+  if (!valid(w.startDate) || !valid(w.endDate) || w.endDate < w.startDate)
+    return 'invalid'
+  const days = daysBetween(w.startDate, w.endDate)
+  return w.days !== undefined && days !== w.days
+    ? 'invalid'
+    : { start: w.startDate, end: w.endDate, days }
 }
 function phrase(text: string) {
   return (
@@ -853,7 +871,7 @@ const shareOfVoice = define({
       )
     const notes = [
       'Snapshot weeks begin on Monday UTC. Positions use the latest observation per keyword in each week. Scores are descriptive visibility indices, not percentages of a market or observed traffic.',
-      'Only adjacent weeks with matching rank and answer samples can raise a drop finding. Date windows for saved averages may overlap. Review them before assigning a cause.',
+      'Only adjacent snapshot weeks with matching samples can raise a drop finding. Overlapping, reversed or incomplete rank windows are excluded from alerts. Check provider and device changes separately.',
       'Clicks are sums of returned matching query rows. A missing match is unknown. Groups can overlap. A citation is provider attribution, separate from verification or referrals.',
     ]
     if ((await store.ids('snapshot-')).length > SCAN_LIMIT)
@@ -865,7 +883,12 @@ const shareOfVoice = define({
         site?: string
         domain?: string
         searchType?: string
-        window?: { days?: number }
+        window?: SavedWindow
+        provider?: string
+        device?: string
+        sampleIncomplete?: boolean
+        failures?: unknown[]
+        skipped?: number | unknown[]
         location_code?: number
         language_code?: string
         depth?: number
@@ -903,7 +926,12 @@ const shareOfVoice = define({
     let ignored = 0,
       missingRanks = 0,
       excluded = 0
-    type Rank = { position: number | null; source: string }
+    type Rank = {
+      position: number | null
+      source: string
+      window: ReturnType<typeof rankWindow>
+      incomplete: boolean
+    }
     const rankByWeek = new Map<string, Map<string, Rank>>()
     for (const { report: r } of ranks) {
       const d = r.data
@@ -919,15 +947,21 @@ const shareOfVoice = define({
       if (!Array.isArray(points)) continue
       const w = weekOf(r.generatedAt)
       const m = rankByWeek.get(w) ?? new Map<string, Rank>()
-      const source = JSON.stringify([
+      const period = rankWindow(d.window)
+      const incomplete =
+        d.sampleIncomplete === true ||
+        Boolean(d.failures?.length) ||
+        Boolean(Array.isArray(d.skipped) ? d.skipped.length : d.skipped) ||
+        period === 'invalid'
+      const source = [
         r.id,
         d.site,
         d.searchType,
-        d.window?.days,
+        period && period !== 'invalid' ? period.days : null,
         d.location_code,
         d.language_code,
         d.depth,
-      ])
+      ]
       for (const p of points) {
         if (!p || typeof p.keyword !== 'string') continue
         const k = p.keyword.toLowerCase().trim()
@@ -949,7 +983,16 @@ const shareOfVoice = define({
           m.delete(k)
           continue
         }
-        m.set(k, { position: p.position, source })
+        m.set(k, {
+          position: p.position,
+          source: JSON.stringify([
+            ...source,
+            p.provider ?? d.provider,
+            p.device ?? d.device,
+          ]),
+          window: period,
+          incomplete,
+        })
       }
       rankByWeek.set(w, m)
     }
@@ -1110,7 +1153,24 @@ const shareOfVoice = define({
             .map((a) => JSON.stringify([sampleKey(a), a.model, a.mode]))
             .sort(),
         ])
+        const prior = rankByWeek.get(addDays(week, -7))
+        const incompleteRanks = tracked.some(
+          (k) => ranks?.get(k)?.incomplete || prior?.get(k)?.incomplete,
+        )
+        const overlappingRanks = tracked.some((k) => {
+          const current = ranks?.get(k)?.window
+          const previous = prior?.get(k)?.window
+          return Boolean(
+            current &&
+              previous &&
+              current !== 'invalid' &&
+              previous !== 'invalid' &&
+              current.start <= previous.end,
+          )
+        })
         const comparableToPrevious =
+          !incompleteRanks &&
+          !overlappingRanks &&
           !!i &&
           !!parts.length &&
           !failedWeeks.has(week) &&
@@ -1132,6 +1192,8 @@ const shareOfVoice = define({
           citationRate: citationRate === null ? null : round(citationRate, 3),
           searchClicks: clicksByWeek.get(week)?.get(g.name) ?? null,
           comparableToPrevious,
+          incompleteRanks,
+          overlappingRanks,
         }
       })
       const last = points.at(-1),
@@ -1167,6 +1229,14 @@ const shareOfVoice = define({
             'Compare the rank and AI components separately. Check sampling variation and overlapping date ranges before changing the page.',
         })
       }
+      if (points.some((p) => p.incompleteRanks))
+        reasons.push(
+          `Rank samples for ${g.name} include failed or incomplete observations. Affected changes are withheld.`,
+        )
+      if (points.some((p) => p.overlappingRanks))
+        reasons.push(
+          `Rank windows for ${g.name} overlap or run backwards. Compare separate date ranges before acting.`,
+        )
       if (points.some((p) => p.aiAnswers && p.citationRate === null))
         reasons.push(
           'Citation coverage is incomplete for ' +

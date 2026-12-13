@@ -61,7 +61,8 @@ export async function hreflangReport(
   ctx: RunContext,
 ) {
   const acquired = await acquire(input, ctx, {})
-  const { pages, reasons } = acquired
+  const { pages, notes } = acquired
+  const reasons = acquired.reasons.filter((reason) => !notes.includes(reason))
   const byUrl = aliases(pages)
   const findings: Finding[] = []
   const sitemapAlternates = new Map<string, Map<string, string>>()
@@ -93,7 +94,17 @@ export async function hreflangReport(
       sitemapAlternates.set(e.loc, alts)
     }
   }
-  const annotated = pages.filter((p) => p.hreflang.length)
+  const annotated = pages.filter((p) => p.status === 200 && p.hreflang.length)
+  const incompleteAnnotations = (p: (typeof pages)[number]) =>
+    p.truncated?.some((r) => r.includes('hreflang')) ?? false
+  const missingReturns = new Set<string>()
+  const missingSitemapReturns = new Set<string>()
+  if (pages.some(incompleteAnnotations))
+    reasons.push(
+      'Some page annotations were truncated. Inspect complete HTML and HTTP Link headers before ruling out a return link.',
+    )
+  if (pages.some((p) => p.status !== 200))
+    reasons.push('Only HTTP 200 responses supplied page annotations.')
   const targets = new Set<string>()
   for (const p of annotated) for (const h of p.hreflang) targets.add(h.url)
   for (const alts of sitemapAlternates.values())
@@ -148,7 +159,13 @@ export async function hreflangReport(
           'error',
         ),
       )
-    if (!crawled || outcome !== 'ok') return
+    if (
+      !crawled ||
+      outcome !== 'ok' ||
+      crawled.status !== 200 ||
+      crawled.url !== target
+    )
+      return
     if (isNoindex(crawled))
       findings.push(
         finding(
@@ -179,7 +196,7 @@ export async function hreflangReport(
     target: string,
     declared: string[],
     returned: string[],
-    channel: 'HTML' | 'Sitemap',
+    channel: 'HTML' | 'Sitemap' | 'HTTP Link' | 'HTML and HTTP Link',
   ) => {
     if (!declared.length || !returned.length) return
     if (returned.some((label) => declared.includes(label))) return
@@ -232,7 +249,10 @@ export async function hreflangReport(
       set.set(code, h.url)
     }
     const values = [...set.values()]
-    if (!values.some((u) => u === p.url || byUrl.get(u) === p))
+    if (
+      !incompleteAnnotations(p) &&
+      !values.some((u) => u === p.url || byUrl.get(u) === p)
+    )
       findings.push(
         finding(
           'hreflang-no-self',
@@ -241,7 +261,7 @@ export async function hreflangReport(
           'Add a self-referencing hreflang entry for the page language.',
         ),
       )
-    if (set.size >= 2 && !set.has('x-default'))
+    if (!incompleteAnnotations(p) && set.size >= 2 && !set.has('x-default'))
       findings.push(
         finding(
           'hreflang-no-x-default',
@@ -254,11 +274,30 @@ export async function hreflangReport(
     const declared = selfLabels(set, own)
     for (const [code, target] of set) {
       const crawled = checkTarget(p.url, code, target)
-      if (!crawled || own(target)) continue
+      if (own(target)) continue
+      if (!crawled || incompleteAnnotations(crawled)) {
+        missingReturns.add(target)
+        continue
+      }
       const back = crawled.hreflang
         .filter((h) => own(h.url))
         .map((h) => norm(h.language))
-      checkLabels(p.url, target, declared, back, 'HTML')
+      const sources = new Set(
+        crawled.hreflang
+          .filter((h) => own(h.url))
+          .map((h) => h.source ?? 'html'),
+      )
+      checkLabels(
+        p.url,
+        target,
+        declared,
+        back,
+        sources.size > 1
+          ? 'HTML and HTTP Link'
+          : sources.has('http')
+            ? 'HTTP Link'
+            : 'HTML',
+      )
       if (!back.length)
         findings.push(
           finding(
@@ -271,7 +310,7 @@ export async function hreflangReport(
         )
     }
     const fromSitemap = sitemapAlternates.get(p.url)
-    if (fromSitemap) {
+    if (fromSitemap && !incompleteAnnotations(p)) {
       const a = [...set].map(([k, v]) => `${k}=${v}`).sort()
       const b = [...fromSitemap].map(([k, v]) => `${k}=${v}`).sort()
       if (a.join('|') !== b.join('|'))
@@ -279,13 +318,16 @@ export async function hreflangReport(
           finding(
             'hreflang-source-mismatch',
             p.url,
-            'hreflang in the HTML and in the sitemap differ.',
+            'Page hreflang declarations and the sitemap differ.',
             'Declare alternates in one place, or keep both sources identical.',
           ),
         )
     }
     pageRows.push({
       url: p.url,
+      httpAlternates: p.hreflang
+        .filter((h) => h.source === 'http')
+        .map(({ url, language }) => ({ url, language })),
       alternates: [...set]
         .map(([language, url]) => ({ language, url }))
         .sort((x, y) => x.language.localeCompare(y.language)),
@@ -305,6 +347,7 @@ export async function hreflangReport(
     for (const [code, target] of alts) {
       checkTarget(loc, code, target)
       const reciprocal = sitemapAlternates.get(target)
+      if (!reciprocal && loc !== target) missingSitemapReturns.add(target)
       const back =
         reciprocal && loc !== target
           ? [...reciprocal]
@@ -335,6 +378,15 @@ export async function hreflangReport(
         )
     }
   }
+  reasons.push(...acquired.session.policyNotes)
+  if (missingSitemapReturns.size)
+    reasons.push(
+      `No annotated sitemap entry was available to verify a return link for ${missingSitemapReturns.size} targets.`,
+    )
+  if (missingReturns.size)
+    reasons.push(
+      `Return annotations were not observed on ${missingReturns.size} alternate targets. Include the exact target URLs in the page list to inspect both HTML and HTTP Link headers.`,
+    )
   if (unverified.size)
     reasons.push(
       `${unverified.size} alternate targets were blocked, outside the probe budget or otherwise unverified. Their status and return annotations remain unknown.`,
@@ -343,20 +395,28 @@ export async function hreflangReport(
     reasons.push(
       'No hreflang annotations were found on fetched pages or sitemaps.',
     )
-  reasons.push(
-    'HTML return links require a successful target fetch. Sitemap return links require both annotated entries. Additional probes check status only.',
-  )
+
   const unique = [
     ...new Map(
       findings.map((f) => [`${f.code}|${f.url}|${f.observation}`, f]),
     ).values(),
   ]
+  if (unique.length > 1000)
+    reasons.push(`Showing 1000 of ${unique.length} findings.`)
+  if (pageRows.length > 300)
+    reasons.push(`Showing 300 of ${pageRows.length} annotated pages.`)
   const result = report(
     'site.hreflang',
     {
       start: acquired.start,
       pagesFetched: pages.length,
       pagesAnnotated: annotated.length,
+      pagesWithHttpAlternates: annotated.filter((p) =>
+        p.hreflang.some((h) => h.source === 'http'),
+      ).length,
+      returnTargetsUnobserved: missingReturns.size,
+      sitemapReturnTargetsUnobserved: missingSitemapReturns.size,
+      returnTargetsSample: [...missingReturns].slice(0, 100),
       sitemapUrlsAnnotated: sitemapAlternates.size,
       targetsProbed: probes.size,
       targetsUnverified: unverified.size,
@@ -366,9 +426,11 @@ export async function hreflangReport(
     },
     reasons,
     sortFindings(unique).slice(0, 1000),
+    [
+      ...notes,
+      'Page return links require a fetched HTTP 200. HTML alternates and HTTP Link headers contribute to one page set. Sitemap return links require both annotated entries. Additional probes check status only.',
+    ],
   )
-  if (unique.length > 1000)
-    result.coverage.reasons.push(`Showing 1000 of ${unique.length} findings.`)
   if (!pages.length && !sitemapAlternates.size)
     result.coverage.status = 'unavailable'
   return result

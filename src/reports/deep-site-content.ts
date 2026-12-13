@@ -12,7 +12,7 @@ import {
   sortFindings,
   tokens,
 } from './deep-site-lib.js'
-import { validateJsonLd } from './deep-site-schema.js'
+import { FAQ_SOURCE, validateJsonLd } from './deep-site-schema.js'
 import { type RunContext, resolveWindow, round } from './shared.js'
 
 const DAY = 86_400_000
@@ -50,7 +50,9 @@ export async function schemaReport(input: AcquireInput, ctx: RunContext) {
     const v = validateJsonLd(blocks)
     for (const t of v.unknownTypes) unknown.add(t)
     if (v.capped)
-      reasons.push('Some pages had more entities than were checked.')
+      reasons.push(
+        'Some pages exceeded the JSON-LD traversal or type limits. The checks cover up to 200 entities, 3,000 visits, 64 nesting levels, 100 array entries and 50 unknown type labels per page.',
+      )
     if (v.missingContext)
       findings.push(
         finding(
@@ -129,6 +131,7 @@ export async function schemaReport(input: AcquireInput, ctx: RunContext) {
       start: acquired.start,
       pagesFetched: pages.length,
       pagesWithJsonLd: rows.length,
+      ...(typeCounts.FAQPage ? { faqEligibilitySource: FAQ_SOURCE } : {}),
       types: Object.fromEntries(
         Object.entries(typeCounts).sort((a, b) => a[0].localeCompare(b[0])),
       ),

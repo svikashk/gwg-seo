@@ -419,7 +419,7 @@ export async function searchConsole(
     if (page.length < requested) break
   }
   // Page offsets above must count every returned row, including duplicates.
-  const unique = repeated.size
+  const deduped = repeated.size
     ? rows.filter((r) => !repeated.has(JSON.stringify(r.keys)))
     : rows
   if (repeated.size) {
@@ -430,9 +430,14 @@ export async function searchConsole(
         : ''
     reasons.push(
       daily +
-        `Search Console returned repeated ${scope} keys. Excluded all ${rows.length - unique.length} affected rows. Retry with a shorter date range before combining counts.`,
+        `Search Console returned repeated ${scope} keys. Excluded all ${rows.length - deduped.length} affected rows. Retry with a shorter date range before combining counts.`,
     )
   }
+  const unique = deduped.filter((r) => r.keys.every((k) => k.trim()))
+  if (unique.length < deduped.length)
+    reasons.push(
+      `Excluded ${deduped.length - unique.length} Search Console rows with blank dimension keys. Check query and page coverage before comparing groups.`,
+    )
   if (!rows.length)
     reasons.push('No Search Console rows were returned for this request.')
   if (options.dataState === 'all')
@@ -450,6 +455,8 @@ export async function searchConsole(
       filters: options.filters ?? [],
       requests,
       rows: unique,
+      excludedRows: rows.length - unique.length,
+      atRowLimit: rows.length === maxRows,
     },
     reasons,
     [],

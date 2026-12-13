@@ -84,12 +84,22 @@ export function targetScope(r: Report) {
     const v = k === 'project' ? (asObject(d[k]).name ?? d[k]) : d[k]
     return typeof v === 'string' && v.trim() ? v : null
   })
+  const filter = asObject(d.audienceFilter)
   if (!targets.some(Boolean)) return undefined
   return JSON.stringify([
     ...targets,
     d.eventName ?? null,
     d.searchType ?? null,
-    d.audience ?? null,
+    filter.mode
+      ? [filter.mode, filter.basis ?? 'legacy-with-clicks']
+      : (d.audience ?? null),
+    r.id === 'search.branded-split' ? (d.method ?? null) : null,
+    r.id === 'search.agent-queries'
+      ? [
+          asObject(d.thresholds).agentThreshold ?? null,
+          asObject(d.thresholds).humanThreshold ?? null,
+        ]
+      : null,
   ])
 }
 function sampleKey(r: Report) {

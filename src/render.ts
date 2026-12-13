@@ -41,6 +41,39 @@ function mainTable(r: Report): {
     rows(d.byChannel)
   )
     return { key: 'byChannel', items: d.byChannel }
+  if (r.id === 'search.ai-referrals' && record(d.selectedEvent)) {
+    const event = d.selectedEvent
+    const items: Row[] = []
+    for (const period of ['current', 'previous']) {
+      const stats = event[period]
+      if (!record(stats)) continue
+      const window = period === 'current' ? d.window : d.previousWindow
+      const periodRows = rows(stats.byAssistant)
+        ? stats.byAssistant
+        : [{} as Row]
+      for (const row of periodRows) {
+        items.push({
+          eventName: d.eventName,
+          period,
+          assistant: row.assistant ?? null,
+          occurrences: row.count ?? null,
+          channelCount: row.channelCount ?? null,
+          referralCount: row.referralCount ?? null,
+          coverage:
+            stats.total == null
+              ? 'unavailable'
+              : Array.isArray(stats.gaps) && stats.gaps.length
+                ? 'partial'
+                : d.preliminary && period === 'current'
+                  ? 'preliminary'
+                  : 'observed',
+          startDate: record(window) ? window.startDate : null,
+          endDate: record(window) ? window.endDate : null,
+        })
+      }
+    }
+    if (items.length) return { key: 'selected event by assistant', items }
+  }
   if (r.id === 'search.ai-referrals' && rows(d.byAssistant))
     return { key: 'byAssistant', items: d.byAssistant }
   for (const key of [
@@ -219,10 +252,20 @@ function highlights(value: Report) {
     'countScope',
     'confidence',
     'nextStep',
+    'conversionQuestion',
   ]) {
     const v = d[key]
     if ((typeof v === 'string' && v.trim()) || typeof v === 'number')
       items.push(`${title(key)}: ${v}`)
+  }
+  if (value.id === 'search.ai-referrals' && record(d.selectedEvent)) {
+    const e = d.selectedEvent
+    if (record(e.current) && record(e.previous))
+      items.push(
+        `Selected event occurrences · current ${text(e.current.total)} / previous ${text(e.previous.total)} / change ${text(e.change)}`,
+      )
+    for (const line of [e.scope, e.triggerCheck])
+      if (typeof line === 'string') items.push(line)
   }
   if (typeof d.summary === 'string')
     for (const line of d.summary.split(/\n+/)) if (line) items.push(line)

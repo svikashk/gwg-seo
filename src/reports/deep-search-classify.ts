@@ -1,12 +1,7 @@
 /**
- * Human vs AI-agent query classifier for Search Console queries.
- *
- * LLM agents with web search send Google long, prompt-shaped queries: imperative
- * instructions, search operators, enumerations of entities, and years. They
- * almost never click. Humans send short keyword strings and do click. Each
- * signal below adds (agent) or subtracts (human) a documented weight; the sum is
- * compared with two thresholds. Deterministic and explainable: every result
- * lists the signals that fired. This is a heuristic, not ground truth.
+ * Estimate query patterns. The same wording can come from a person or
+ * an automated search. Optional metrics are useful for sensitivity analysis,
+ * but must not drive group assignment for click comparisons.
  */
 
 export type QueryMetrics = {

@@ -117,6 +117,14 @@ export class CrawlSession {
     this.nextRequestAt.set(origin, slot + delay)
     await pause(Math.max(0, slot - Date.now()))
   }
+  /** Apply the policy to each discovered sitemap and every redirect as for a page. */
+  async sitemap(url: string) {
+    await this.beforePage(url)
+    return this.network.get(url, 8_000_000, async (target) => {
+      await this.beforePage(target)
+      return true
+    })
+  }
   async page(
     url: string,
     origin: string,
@@ -359,7 +367,7 @@ export async function inspectSitemap(
     response.body,
     maxUrls,
   )
-  if (total > maxUrls)
+  if (total - invalidLocations > maxUrls)
     reasons.push(`Retained at most ${maxUrls} of ${total} entries.`)
   const notes = ['Listed URLs were not fetched or checked for indexing.']
   if (root === 'sitemapindex')
@@ -417,15 +425,15 @@ export function parseSitemap(body: string, maxUrls: number) {
       ['url', 'sitemap'].includes(stack[1] ?? '')
     ) {
       total++
-      if (entries.length < maxUrls) {
-        try {
+      try {
+        const url = webUrl(value.trim())
+        if (entries.length < maxUrls)
           entries.push({
-            url: webUrl(value.trim()),
+            url,
             kind: root === 'sitemapindex' ? 'sitemap' : 'page',
           })
-        } catch {
-          invalidLocations++
-        }
+      } catch {
+        invalidLocations++
       }
     }
     collecting = false
@@ -474,7 +482,9 @@ export async function seedFromSitemaps(
       .map((u) => ({ url: u, level: 0 })),
     fetched: string[] = [],
     urls = new Set<string>()
-  while (queue.length && fetched.length < 10 && urls.size < 2000) {
+  let considered = 0
+  while (queue.length && considered < 10 && urls.size < 2000) {
+    considered++
     const item = queue.shift()
     if (!item) break
     let target: string
@@ -485,7 +495,7 @@ export async function seedFromSitemaps(
       continue
     }
     try {
-      const response = await session.network.get(target, 8_000_000)
+      const response = await session.sitemap(target)
       fetched.push(target)
       if (response.status !== 200) {
         reasons.push(`Sitemap ${target} returned HTTP ${response.status}.`)
@@ -514,7 +524,7 @@ export async function seedFromSitemaps(
       )
     }
   }
-  if (queue.length && fetched.length >= 10)
+  if (queue.length && considered >= 10)
     reasons.push('Sitemap seeding stopped at 10 documents.')
   if (urls.size >= 2000) reasons.push('Sitemap seeding stopped at 2000 URLs.')
   return { sitemaps: fetched, urls: [...urls] }

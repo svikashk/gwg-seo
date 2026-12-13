@@ -13,7 +13,7 @@ import {
   sourceHost,
   summarizeQueryPages,
 } from './bing-analysis.js'
-import { keyword } from './keywords-saved.js'
+import { dedupe, keyword } from './keywords-saved.js'
 import { finding } from './search-lib.js'
 import {
   addDays,
@@ -117,9 +117,7 @@ const keywordsReport = define({
     const language = input.language ?? 'en-US'
     const withRelated = input.related ?? true
     const limit = input.limit ?? 20
-    const keywords = [
-      ...new Set(input.keywords.map((k) => k.trim().toLowerCase())),
-    ]
+    const keywords = dedupe(input.keywords).map((k) => k.toLowerCase())
     const today = isoDay(context.now ?? new Date())
     const relatedWindow = { startDate: addDays(today, -90), endDate: today }
     const results = await perItem(keywords, async (q) => {
@@ -184,6 +182,12 @@ const keywordsReport = define({
         `Related keywords cover ${relatedWindow.startDate} to ${relatedWindow.endDate}.`,
       )
     for (const s of summaries) {
+      if (s.trend12Weeks && s.last12Weeks.length % 2) {
+        const half = Math.floor(s.last12Weeks.length / 2)
+        reasons.push(
+          `The trend for "${s.keyword}" compares ${half} weeks on each side. The middle week ${s.last12Weeks[half]?.date} remains in history but is excluded from the change.`,
+        )
+      }
       if (s.weeks && !s.trend12Weeks)
         reasons.push(
           `No comparable trend for "${s.keyword}". Check for fewer than four weeks, missing exact counts, gaps or duplicate dates.`,
@@ -362,6 +366,7 @@ const indexCheck = define({
     }
     const reasons = [
       BING_ONLY,
+      'WCF timestamps use the UTC day of the reported instant. Offsets do not move it to a local date. The 90-day check counts UTC calendar days.',
       'Bing URL info reports crawl facts, not index inclusion; indexed is left null because no returned field proves it.',
     ]
     if (failures.length)
@@ -744,21 +749,32 @@ const backlinks = define({
 })
 
 async function topBingQueries(site: string, n: number, context: RunContext) {
-  const totals = new Map<string, number>()
+  const totals = new Map<string, { query: string; impressions: number }>()
   for (const row of bingRows(
     await bingValue('GetQueryStats', { siteUrl: site }, context),
     'GetQueryStats',
   )) {
     const q = row.Query
-    if (typeof q !== 'string' || !q)
+    if (typeof q !== 'string' || !q.trim())
       throw malformed('GetQueryStats', 'a row has no Query')
-    const imp = optionalNumber(row, 'Impressions', 'GetQueryStats') ?? 0
-    totals.set(q, (totals.get(q) ?? 0) + imp)
+    const query = q.trim().replace(/\s+/g, ' ')
+    const key = query.toLowerCase()
+    const imp = optionalNumber(row, 'Impressions', 'GetQueryStats')
+    if (imp === null || imp < 0 || !Number.isSafeInteger(imp))
+      throw malformed(
+        'GetQueryStats',
+        'expected a nonnegative impression count',
+      )
+    const current = totals.get(key) ?? { query, impressions: 0 }
+    current.impressions += imp
+    totals.set(key, current)
   }
-  return [...totals]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  return [...totals.values()]
+    .sort(
+      (a, b) => b.impressions - a.impressions || a.query.localeCompare(b.query),
+    )
     .slice(0, n)
-    .map(([q]) => q)
+    .map(({ query }) => query)
 }
 
 const queryPages = define({
@@ -789,7 +805,7 @@ const queryPages = define({
     const fromTop = !input.queries?.length
     const queries = fromTop
       ? await topBingQueries(site, input.topQueries ?? 10, context)
-      : [...new Set(input.queries)]
+      : dedupe(input.queries ?? [])
     const results = await perItem(queries, (query) =>
       readBingPart(async () =>
         summarizeQueryPages(
@@ -838,6 +854,7 @@ const queryPages = define({
     }
     const reasons = [
       BING_ONLY,
+      'Each distinct phrase gets one page lookup. The first spelling is kept after folding case and whitespace. Review punctuation variants separately.',
       'Bing query-page stats are weekly buckets over roughly the last six months, summed per page.',
       "A split is flagged when two or more pages each take at least 20% of a query's impressions.",
     ]

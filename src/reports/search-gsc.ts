@@ -193,6 +193,7 @@ async function brandedRun(
   )
   const matcher = brandTermsRegex(input.brandTerms ?? [])
   let truncated = false
+  let droppedKeys = false
   let analysisInput: Parameters<typeof analyzeBrandedSplit>[0]
   let method: 'google-classification' | 'brand-terms'
   if (native) {
@@ -241,7 +242,7 @@ async function brandedRun(
   } else if (matcher) {
     method = 'brand-terms'
     reasons.push(
-      'Google returned no branded classification rows, so queries were classified with your brandTerms instead. Anonymized queries carry no text and are left out, so totals are lower than Search Console shows.',
+      'Google returned no branded classification rows, so queries were classified with your brandTerms instead. Totals count returned query and page pairs. Anonymous queries are omitted and page-level counting can differ from property totals.',
     )
     const [now, before] = await Promise.all([
       q(w, ['query', 'page']),
@@ -250,7 +251,10 @@ async function brandedRun(
     requests += now.requests + (before?.requests ?? 0)
     truncated = now.truncated || !!before?.truncated
     const split = (rows: AnalyticsRow[]) => {
-      const observed = rows.filter((r) => r.keys[0]?.trim())
+      const observed = rows.filter(
+        (r) => r.keys[0]?.trim() && r.keys[1]?.trim(),
+      )
+      droppedKeys ||= observed.length !== rows.length
       const branded = observed.filter((r) => matcher.test(r.keys[0] ?? ''))
       const non = observed.filter((r) => !matcher.test(r.keys[0] ?? ''))
       return {
@@ -307,10 +311,29 @@ async function brandedRun(
         `Missing classification rows in the ${period} window. The absent group and its change and share remain unknown.`,
       )
   }
-  const { findings, ...result } = analyzeBrandedSplit(analysisInput)
+  if (droppedKeys)
+    reasons.push('Blank query or page keys were excluded from fallback counts.')
+  const sampleOnly = method === 'brand-terms' && (truncated || droppedKeys)
+  if (sampleOnly)
+    reasons.push(
+      'Incomplete query pairs can change the brand mix. I withheld changes and growth recommendations. Increase maxRows or narrow the period.',
+    )
+  const { findings, ...result } = analyzeBrandedSplit({
+    ...analysisInput,
+    incompletePairs: sampleOnly,
+  })
   const splitReport = report(
     'search.branded-split',
-    { site: input.site, method, ...windows, ...result, requests },
+    {
+      site: input.site,
+      method,
+      totalsBasis:
+        method === 'brand-terms' ? 'query-page-pairs' : 'native-classification',
+      sampleOnly,
+      ...windows,
+      ...result,
+      requests,
+    },
     reasons,
     findings,
   )

@@ -572,7 +572,9 @@ export async function linkRecovery(
     ...ctx.network,
     maxRequests: Math.min(5000, unknown.length * 2 + 20),
   })
+  const probeFailures = new Map<string, string>()
   for (const p of await prober.all(unknown)) {
+    if (p.reason) probeFailures.set(p.target, p.reason)
     const c = candidates.get(p.target)
     if (c) c.status = p.status
   }
@@ -608,6 +610,11 @@ export async function linkRecovery(
       return {
         url: u,
         status: c.status,
+        tiedTopSuggestion: Boolean(
+          suggestions[0] &&
+            suggestions[1] &&
+            suggestions[0].score === suggestions[1].score,
+        ),
         evidence: c.source.sort(),
         clicks: c.source.includes('search-console') ? c.clicks : null,
         impressions: c.source.includes('search-console') ? c.impressions : null,
@@ -628,7 +635,12 @@ export async function linkRecovery(
         !(c.status === 404 || c.status === 410) &&
         !(c.status >= 200 && c.status < 400),
     )
-    .map(([u, c]) => ({ url: u, status: c.status }))
+    .map(([u, c]) => ({
+      url: u,
+      status: c.status,
+      reason:
+        probeFailures.get(u) ?? (c.status ? `HTTP_${c.status}` : 'UNVERIFIED'),
+    }))
     .sort((a, b) => a.url.localeCompare(b.url))
   if (unresolved.length)
     reasons.push(
@@ -638,7 +650,7 @@ export async function linkRecovery(
     code: 'broken-url-recoverable',
     severity: 'error',
     url: b.url,
-    observation: `HTTP ${b.status}; ${b.referrerCount} internal referrers. ${b.impressions === null ? 'No matched Search Console observation.' : `${b.impressions} Search Console impressions.`}${b.suggestions[0] ? ` Closest live page: ${b.suggestions[0].url}.` : ''}`,
+    observation: `HTTP ${b.status}; ${b.referrerCount} internal referrers. ${b.impressions === null ? 'No matched Search Console observation.' : `${b.impressions} Search Console impressions.`}${b.tiedTopSuggestion ? ' Multiple suggestions tied for the highest overlap. Review their intent before choosing.' : b.suggestions[0] ? ` Closest live page: ${b.suggestions[0].url}.` : ''}`,
     verify:
       'Confirm a suggested page serves the same intent before adding a 301; otherwise fix or remove the internal links.',
   }))

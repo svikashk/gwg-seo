@@ -7,7 +7,7 @@ import {
 } from '../google.js'
 import { GwgError, report } from '../model.js'
 import { LocalStore } from '../store.js'
-import { assistant } from './ai-sources.js'
+import { AI_SOURCES, assistant, assistantEvidence } from './ai-sources.js'
 import {
   addDays,
   day,
@@ -117,6 +117,7 @@ async function read(
   ctx: RunContext,
   limit: number,
   eventName?: string,
+  assistantOnly = false,
 ) {
   const dimensions = (
     eventName
@@ -146,6 +147,49 @@ async function read(
       ...dimensions.map(({ name }) => ({ dimension: { dimensionName: name } })),
     ],
     limit,
+  }
+  if (assistantOnly && eventName) {
+    const exact = (fieldName: string, value: string) => ({
+      filter: {
+        fieldName,
+        stringFilter: { matchType: 'EXACT', value, caseSensitive: true },
+      },
+    })
+    // Filter on the provider too, so high-volume unrelated traffic cannot
+    // crowd assistant rows out of the bounded response. Recheck locally.
+    request.dimensionFilter = {
+      andGroup: {
+        expressions: [
+          request.dimensionFilter,
+          {
+            orGroup: {
+              expressions: [
+                exact('sessionDefaultChannelGroup', 'AI Assistant'),
+                {
+                  andGroup: {
+                    expressions: [
+                      exact('sessionDefaultChannelGroup', 'Referral'),
+                      {
+                        filter: {
+                          fieldName: 'sessionSource',
+                          stringFilter: {
+                            matchType: 'PARTIAL_REGEXP',
+                            caseSensitive: false,
+                            value: AI_SOURCES.map(([, re]) =>
+                              re.source.replace(/\$$/, '(/|$)'),
+                            ).join('|'),
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    }
   }
   const context = { store: ctx.store, ...ctx.google }
   try {
@@ -256,8 +300,7 @@ function performance(result: Result): Performance[] {
       const channel: Channel =
         sessionDefaultChannelGroup === 'Organic Search'
           ? 'organic'
-          : sessionDefaultChannelGroup === 'AI Assistant' ||
-              (name && sessionDefaultChannelGroup === 'Referral')
+          : assistantEvidence(sessionSource, sessionDefaultChannelGroup)
             ? 'assistant'
             : [redacted, '(not set)', '(other)', 'Unassigned'].includes(
                   sessionDefaultChannelGroup,
@@ -295,6 +338,84 @@ function sum(rows: Performance[]) {
       'Event totals exceeded the numeric reporting range. Use a shorter date range.',
     )
   return { count, keyEvents }
+}
+
+function assistantBreakdown(rows: Performance[]) {
+  const byAssistant = new Map<string, Performance[]>()
+  for (const r of rows) {
+    if (r.channel !== 'assistant') continue
+    const key = r.assistant ?? 'Unrecognized source'
+    const group = byAssistant.get(key) ?? []
+    group.push(r)
+    byAssistant.set(key, group)
+  }
+  return [...byAssistant]
+    .map(([assistant, items]) => ({
+      assistant,
+      ...sum(items),
+      channelCount: sum(
+        items.filter((r) => r.sessionDefaultChannelGroup === 'AI Assistant'),
+      ).count,
+      referralCount: sum(
+        items.filter((r) => r.sessionDefaultChannelGroup === 'Referral'),
+      ).count,
+    }))
+    .sort((a, b) => b.count - a.count || a.assistant.localeCompare(b.assistant))
+}
+
+export async function assistantEvents(
+  property: string,
+  dates: { startDate: string; endDate: string },
+  ctx: RunContext,
+  eventName: string,
+  limit: number,
+) {
+  const result = await read(
+    property,
+    dateRange(dates.startDate, dates.endDate),
+    ctx,
+    limit,
+    eventName,
+    true,
+  )
+  const rows = performance(result).filter((r) => r.channel === 'assistant')
+  const gaps = ga4Limitations(result)
+  if (!rows.length)
+    gaps.push(
+      'No qualifying occurrences returned. Verify event spelling, channel and date range before interpreting an absence.',
+    )
+  if (rows.length !== result.rows.length)
+    gaps.push(
+      'Excluded rows outside the assistant and recognized referral scope.',
+    )
+  const total = rows.length ? sum(rows).count : null
+  const byAssistant = assistantBreakdown(rows)
+  const pages = new Map<string, Performance[]>()
+  for (const row of rows) {
+    if (!row.landingPage.startsWith('/')) continue
+    const list = pages.get(row.landingPage) ?? []
+    list.push(row)
+    pages.set(row.landingPage, list)
+  }
+  const landingPages = [...pages]
+    .map(([landingPage, items]) => ({
+      landingPage,
+      count: sum(items).count,
+      byAssistant: assistantBreakdown(items),
+    }))
+    .sort(
+      (a, b) => b.count - a.count || a.landingPage.localeCompare(b.landingPage),
+    )
+  const unassignedCount = sum(
+    rows.filter((r) => !r.landingPage.startsWith('/')),
+  ).count
+  return {
+    total,
+    byAssistant,
+    landingPages,
+    unassignedCount: total === null ? null : unassignedCount,
+    gaps,
+  }
 }
 
 async function run(input: Input, ctx: RunContext) {
@@ -442,6 +563,9 @@ async function run(input: Input, ctx: RunContext) {
       observed,
       totals,
       byChannel,
+      ...(!summaryOnly && eventName
+        ? { byAssistant: assistantBreakdown(rows) }
+        : {}),
       summaryOnly,
       rows: summaryOnly ? [] : rows,
       totalRows: result.totalRows,

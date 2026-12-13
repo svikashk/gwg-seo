@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { type Finding, failure, GwgError, report } from '../model.js'
 import {
   AiFetcher,
+  editorialPage,
   FETCHED_HTML_ONLY,
   isHtml,
   parsePage,
@@ -33,19 +34,25 @@ async function pageText(fetcher: AiFetcher, url: string) {
     throw new GwgError('NOT_HTML', 'Response was not served as HTML.')
   if (!response.body.trim())
     throw new GwgError('NO_TEXT', 'No HTML to inspect.')
-  const p = parsePage(response)
-  const out: PageText & { faqSchema: boolean } = {
-    headings: Array.from(p.document.querySelectorAll('h2,h3'))
-      .slice(0, 300)
-      .map((el) => text((el as { textContent?: string }).textContent, 200))
-      .filter(Boolean),
-    paragraphs: Array.from(
-      p.document.querySelectorAll('p,li,dt,dd,summary,blockquote'),
-    )
-      .slice(0, 3000)
-      .map((el) => text((el as { textContent?: string }).textContent, 1000))
-      .filter(Boolean),
+  const p = editorialPage(parsePage(response))
+  let clipped = false
+  const blocks = (selector: string, count: number, length: number) => {
+    const elements = p.scope.querySelectorAll(selector)
+    if (elements.length > count) clipped = true
+    return Array.from(elements)
+      .slice(0, count)
+      .map((el) => {
+        const body = text(el.textContent, length + 1)
+        if (body.length > length) clipped = true
+        return body.slice(0, length)
+      })
+      .filter(Boolean)
+  }
+  const out: PageText & { faqSchema: boolean; clipped: boolean } = {
+    headings: blocks('h2,h3', 300, 200),
+    paragraphs: blocks('p,li,dt,dd,summary,blockquote', 3000, 1000),
     faqSchema: p.jsonLd.some((n) => n.types.includes('FAQPage')),
+    clipped,
   }
   if (!out.headings.length && !out.paragraphs.length)
     throw new GwgError('NO_TEXT', 'No readable headings or answer blocks.')
@@ -114,7 +121,7 @@ export const reports = [
     run: async (input, ctx) => {
       const w = resolveWindow(input, ctx)
       const high = input.highImpressions ?? 20
-      const { rows, reasons } = await fetchRows(ctx, {
+      const { rows, gaps, notes } = await fetchRows(ctx, {
         site: input.site,
         window: w,
         dimensions: ['query', 'page'],
@@ -136,8 +143,14 @@ export const reports = [
           overlap: input.overlap,
         },
       )
-      const out = [
-        ...reasons,
+      const sampleOnly = gaps.length > 0
+      const out = [...gaps]
+      if (sampleOnly && rows.length)
+        out.push(
+          'The query sample is incomplete. Low-click questions and variants can be missing. The brief shows sampled questions and withholds findings. Try a shorter window or a higher maxRows.',
+        )
+      const method = [
+        ...notes,
         'Questions come from queries that are question-shaped (3+ words and start with a question word or end in "?"), 7+ words long, or classified as AI-agent by the same heuristic as the agent query report. Search Console hides rare queries, so long questions are under-counted.',
         'Templates suggest wording without calling a model. Edit it to match how your readers ask.',
       ]
@@ -148,14 +161,26 @@ export const reports = [
       for (const p of brief.pages) {
         let check:
           | { checked: false }
-          | { checked: true; faqSchema: boolean }
+          | { checked: true; faqSchema: boolean; clipped?: boolean }
           | { checked: false; error: string } = { checked: false }
         let answers: (AnswerCheck | null)[] = p.questions.map(() => null)
         if (fetcher) {
           try {
             const t = await pageText(fetcher, p.page)
-            answers = p.questions.map((q) => checkAnswer(q.keyTokens, t))
-            check = { checked: true, faqSchema: t.faqSchema }
+            answers = p.questions.map((q) => {
+              if (!q.keyTokens.length) return null
+              const match = checkAnswer(q.keyTokens, t)
+              return !match.answered && t.clipped ? null : match
+            })
+            if (t.clipped)
+              out.push(
+                'At least one page exceeded a heading or text limit. Unmatched questions and the unanswered count are unknown for clipped pages.',
+              )
+            check = {
+              checked: true,
+              faqSchema: t.faqSchema,
+              ...(t.clipped ? { clipped: true } : {}),
+            }
           } catch (error) {
             const code = failure(error).code
             fetchFailures.push({ page: p.page, code })
@@ -172,7 +197,7 @@ export const reports = [
         const unanswered = questions.filter(
           (q) => q.answered === false && q.impressions >= high,
         )
-        if (unanswered.length >= 3)
+        if (!sampleOnly && unanswered.length >= 3)
           findings.push(
             finding(
               'faq-unanswered',
@@ -187,23 +212,26 @@ export const reports = [
         pages.push({
           ...p,
           check,
-          unanswered: check.checked
-            ? questions.filter((q) => q.answered === false).length
-            : null,
+          unanswered:
+            check.checked &&
+            !check.clipped &&
+            questions.every((q) => q.answered !== null)
+              ? questions.filter((q) => q.answered === false).length
+              : null,
           questions,
         })
       }
       if (input.checkPages) {
-        out.push(
+        method.push(
           FETCHED_HTML_ONLY,
-          'A match requires one H2/H3 or text block with all key words for one or two terms, otherwise at least three quarters. Checks sample up to 300 headings of 200 characters and 3000 text blocks of 1000 characters. Verify matches and misses manually. Wording alone cannot establish answer quality.',
+          'A match requires one H2/H3 or text block with all key words for one or two terms, otherwise at least three quarters. Checks use main content after excluding navigation, footers and explicit hiding attributes. Checks sample up to 300 headings of 200 characters and 3000 text blocks of 1000 characters. Verify matches and misses manually. Wording alone cannot establish answer quality.',
         )
         if (fetchFailures.length)
           out.push(
             `${fetchFailures.length} page(s) lacked a usable direct HTML response. Inspect fetchFailures and retry after resolving the issue. Answer checks and unanswered counts are unknown for these pages.`,
           )
       } else
-        out.push(
+        method.push(
           'Pages were not fetched, so answers were not checked. Set checkPages to true to check each page and get faq-unanswered findings.',
         )
       if (rows.length && !brief.pages.length)
@@ -216,6 +244,7 @@ export const reports = [
           site: input.site,
           startDate: w.startDate,
           endDate: w.endDate,
+          sampleOnly,
           queries: brief.queries,
           candidateQueries: brief.candidateQueries,
           pagesWithQuestions: brief.pagesWithQuestions,
@@ -224,6 +253,7 @@ export const reports = [
         },
         out,
         findings,
+        method,
       )
       if (!rows.length) {
         result.coverage.status = 'unavailable'

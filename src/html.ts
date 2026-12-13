@@ -1,4 +1,5 @@
 import { parseHTML } from 'linkedom'
+import { httpAlternates } from './hreflang-links.js'
 import { type Finding, webUrl } from './model.js'
 import type { ResponseData } from './network.js'
 import { googleNoindex } from './robots-directives.js'
@@ -13,7 +14,7 @@ export type Page = {
   canonicals: string[]
   robots: string[]
   links: { url: string; text: string; nofollow: boolean }[]
-  hreflang: { language: string; url: string }[]
+  hreflang: { language: string; url: string; source?: 'http' }[]
   images: { total: number; missingAlt: number }
   /** Absolute image URLs from img src (first 200). */
   imageSources: string[]
@@ -86,10 +87,21 @@ export function inspectHtml(
   const canonicals = collect('link[rel~="canonical" i]', 10)
     .map((a) => absolute(a.getAttribute('href')))
     .filter((x): x is string => !!x)
-  const hreflang = collect('link[hreflang][href]', 50).flatMap((a) => {
+  const hreflang: Page['hreflang'] = collect(
+    'link[rel~="alternate" i][hreflang][href]',
+    50,
+  ).flatMap((a) => {
     const url = absolute(a.getAttribute('href'))
     return url ? [{ language: text(a.getAttribute('hreflang'), 40), url }] : []
   })
+  if (response.headers.link) {
+    const http = httpAlternates(response.headers.link, response.url)
+    hreflang.push(...http.links)
+    if (http.omitted)
+      truncated.push(
+        'Invalid, anchored or excess HTTP hreflang links were omitted.',
+      )
+  }
   const directive = (value: string | null) => {
     const normalized = (value ?? '').replace(/\s+/g, ' ').trim()
     if (

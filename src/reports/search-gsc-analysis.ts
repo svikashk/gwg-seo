@@ -96,6 +96,7 @@ export function brandTermsRegex(terms: string[]) {
 
 type Classified = { branded: Metrics | null; nonBranded: Metrics | null }
 export type BrandedSplitInput = {
+  incompletePairs?: boolean
   site: string
   current: Classified
   previous: Classified | null
@@ -119,7 +120,10 @@ export function analyzeBrandedSplit(input: BrandedSplitInput) {
   const side = (k: 'branded' | 'nonBranded') => ({
     current: current[k],
     previous: previous?.[k] ?? null,
-    change: current[k] ? delta(previous?.[k] ?? null, current[k]) : null,
+    change:
+      !input.incompletePairs && current[k]
+        ? delta(previous?.[k] ?? null, current[k])
+        : null,
   })
   const totals = {
     branded: side('branded'),
@@ -138,9 +142,10 @@ export function analyzeBrandedSplit(input: BrandedSplitInput) {
       key,
       ...m,
       previousClicks: before?.get(key)?.clicks ?? null,
-      clicksChange: before?.has(key)
-        ? round(m.clicks - (before.get(key)?.clicks ?? 0), 2)
-        : null,
+      clicksChange:
+        !input.incompletePairs && before?.has(key)
+          ? round(m.clicks - (before.get(key)?.clicks ?? 0), 2)
+          : null,
     }))
   }
   const topNonBrandedQueries = ranked(input.nonBrandedQueries).map(
@@ -157,7 +162,11 @@ export function analyzeBrandedSplit(input: BrandedSplitInput) {
     nonBrandedClicksChange: number
     nonBrandedShareOfGrowth: number
   }[] = []
-  if (input.allPages.previous && input.nonBrandedPages.previous) {
+  if (
+    !input.incompletePairs &&
+    input.allPages.previous &&
+    input.nonBrandedPages.previous
+  ) {
     const allNow = byKey(input.allPages.current)
     const allBefore = byKey(input.allPages.previous)
     const nbNow = byKey(input.nonBrandedPages.current)
@@ -236,7 +245,7 @@ export function analyzeBrandedSplit(input: BrandedSplitInput) {
     topNonBrandedQueries,
     topNonBrandedPages,
     nonBrandedGrowthPages,
-    findings,
+    findings: input.incompletePairs ? [] : findings,
   }
 }
 

@@ -294,10 +294,7 @@ test('keyword reports are registered with categories and requirements', () => {
     assert.ok(ids[id], id)
   assert.equal(ids['bing.overview'].category, 'search')
   assert.deepEqual(ids['bing.overview'].requires, ['bing-webmaster'])
-  assert.deepEqual(ids['keywords.new-targets'].requires, [
-    'dataforseo',
-    'google-search-console',
-  ])
+  assert.deepEqual(ids['keywords.new-targets'].requires, ['dataforseo'])
 })
 
 test('paid reports refuse to run without allowPaid and before any request', async () => {

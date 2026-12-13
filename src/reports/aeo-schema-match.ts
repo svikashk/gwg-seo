@@ -1,5 +1,5 @@
 import type { Finding } from '../model.js'
-import { type ParsedPage, spaceBlocks } from './ai-html.js'
+import { type ParsedPage, removeHidden, spaceBlocks } from './ai-html.js'
 import { schemaDate as parseDate } from './deep-site-schema.js'
 import { finding } from './search-lib.js'
 
@@ -210,17 +210,7 @@ const nameOf = (v: unknown) => str(v) || str(obj(v)?.name)
 
 /** Compare one page's JSON-LD claims with its visible text. */
 export function matchSchema(p: ParsedPage, now: Date) {
-  for (const el of Array.from(
-    p.document.querySelectorAll('[hidden],[aria-hidden="true" i],[style]'),
-  ))
-    if (
-      el.hasAttribute('hidden') ||
-      el.getAttribute('aria-hidden')?.toLowerCase() === 'true' ||
-      /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(
-        el.getAttribute('style') ?? '',
-      )
-    )
-      el.remove()
+  removeHidden(p.document)
   const body = p.document.body
   spaceBlocks(p.document)
   const raw = (body?.textContent ?? '').replace(/\s+/g, ' ').slice(0, 400_000)
@@ -238,18 +228,30 @@ export function matchSchema(p: ParsedPage, now: Date) {
     return words.filter((w) => pool.has(w)).length / words.length >= share
   }
   const numbers = numbersIn(raw)
-  const prices = pricesIn(raw.toLowerCase())
+  const prices = pricesIn(
+    raw.toLowerCase().replace(/(\d) (?=\d{3}(?:\D|$))/g, '$1\u202f'),
+  )
   const dateText = raw
     .toLowerCase()
     .replace(/,/g, '')
     .replace(/(\d)(st|nd|rd|th)\b/g, '$1')
     .replace(/\bsept\b/g, 'sep')
-  const timeDays = new Set(
-    Array.from(p.document.querySelectorAll('time[datetime]'))
-      .map((t) => parseDate(t.getAttribute('datetime') ?? ''))
-      .filter(Number.isFinite)
-      .map((ms) => new Date(ms).toISOString().slice(0, 10)),
-  )
+  // Compare the calendar day written in the claim. Parsing an offset
+  // timestamp as UTC can shift it to a different day. A datetime attribute
+  // with no date in its text cannot establish that a reader saw the date.
+  const hasDay = (value: string) =>
+    dateForms(Date.parse(value.slice(0, 10))).some((form) => {
+      let i = dateText.indexOf(form)
+      while (i >= 0) {
+        if (
+          !/\d/.test(dateText[i - 1] ?? '') &&
+          !/\d/.test(dateText[i + form.length] ?? '')
+        )
+          return true
+        i = dateText.indexOf(form, i + 1)
+      }
+      return false
+    })
   const claims: SchemaClaim[] = []
   const seen = new Set<string>()
   const claim = (c: SchemaClaim) => {
@@ -320,9 +322,7 @@ export function matchSchema(p: ParsedPage, now: Date) {
           note: 'The date is in the future.',
         })
       else {
-        const ok =
-          timeDays.has(new Date(ms).toISOString().slice(0, 10)) ||
-          dateForms(ms).some((f) => dateText.includes(f))
+        const ok = hasDay(value)
         claim({
           type,
           property,

@@ -56,11 +56,20 @@ function scenario(t, own, back) {
         `<url><loc>${loc}</loc>${alternates.map(([language, href]) => `<xhtml:link rel="alternate" hreflang="${language}" href="${href}"/>`).join('')}</url>`,
     )
     .join('')
-  t.mock.method(Network.prototype, 'get', async (url) => ({
-    status: 200,
-    url,
-    body: `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${xml}</urlset>`,
-  }))
+  t.mock.method(Network.prototype, 'get', async (url) =>
+    url.endsWith('/robots.txt')
+      ? {
+          status: 200,
+          url,
+          headers: { 'content-type': 'text/plain' },
+          body: 'User-agent: *\nAllow: /',
+        }
+      : {
+          status: 200,
+          url,
+          body: `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${xml}</urlset>`,
+        },
+  )
   return runReport('site.hreflang', {
     urls: [one, two],
     maxTargets: 0,

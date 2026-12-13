@@ -169,3 +169,30 @@ gwg-seo reports run analytics.conversions --project example --params '{"eventNam
 Use the same parameters with the Node library or local MCP. This reads the breakdown locally. With an exact event, it returns an empty `rows` list while preserving `returnedRows`, `totals`, `byChannel` and `triggerCheck`. In the daily ranking fixture the guide had one event and pricing had ten. The preview showed eleven organic occurrences. A summary alone cannot weight individual pages. Request a full breakdown only with permission.
 
 Check `rowCountKnown` before comparing `totalRows` with `returnedRows`. When GA4 omitted the count, the returned length supplies a lower bound. With `countScope: "returned-rows"`, sampling, thresholds, grouping, truncation or missing totals may limit the count. Reserve whole-breakdown claims for `requested-breakdown`. Even then, test the trigger before equating occurrences with completed actions.
+
+## Which assistants referred sessions with my selected event?
+
+I used a fictional booking service to test this. Its booking page fired `form_start` on entry and `Booking_Done` after confirmation. I chose the latter after checking that an abandoned attempt could not trigger it. Confirm the equivalent action on your property before measuring it.
+
+1. Ask which completed action matters and whether retries count. Use `analytics.conversions` to list the exact event names with permission. A property can have many unrelated key events.
+2. Confirm one case-sensitive name and the measurement dates. To count assistant signals for that event, replace the fictional property ID, event and dates in the second command. Omit eventName to review traffic alone.
+3. Read selectedEvent.current and selectedEvent.previous separately. Check gaps and triggerCheck before comparing counts. A missing observation leaves the count unknown. An explicit zero can be measured.
+
+```sh
+gwg-seo reports run analytics.conversions --params '{"property":"123456789","discovery":true}' --format json
+gwg-seo reports run search.ai-referrals --params '{"property":"123456789","eventName":"Booking_Done","startDate":"2026-11-01","endDate":"2026-11-28"}' --format json
+```
+
+The selected event adds two filtered reads with a maximum of 500 rows each. The report combines an exact event name with a channel or referral condition using the [GA4 filter expression](https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/FilterExpression). A rejected metric combination can trigger an event-count-only retry. The same matching rules are available in the monthly report CSV picker. Supply both Session source and Session default channel group. Keep identifiers out of the export.
+
+| Fictional booking event evidence | Count | How I used it |
+| --- | ---: | --- |
+| ChatGPT in AI Assistant | 3 | Included in channelCount |
+| ChatGPT in Referral | 1 | Included in referralCount |
+| Claude in Referral | 2 | Included once |
+| Unknown source in AI Assistant | 1 | Included without naming a provider |
+| ChatGPT tag on Paid Search | 6 | Excluded from the assistant event subset |
+
+I counted seven eligible occurrences. The broad traffic table answers a different question and can include paid sessions. Dividing these occurrences by the broad session count would mix populations. I kept paths with no usable landing page in unassignedCount and the event total. I used summaryOnly on analytics.conversions when I needed to withhold page and source details. No change appears when event reads are incomplete or recent days could still be processing. Review preliminary before quoting any session difference.
+
+I verified the read on an authorized property with page_view as a control. The observed response established that the filter worked. A page view cannot confirm a qualified visitor or a sale.

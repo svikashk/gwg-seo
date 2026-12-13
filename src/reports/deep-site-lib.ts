@@ -87,7 +87,8 @@ export function parseSitemapDetailed(body: string, maxUrls: number) {
           if (children.length < 50) children.push(loc)
         } else if (entries.length < maxUrls) entries.push({ ...current, loc })
       } catch {
-        reasons.push('Invalid sitemap URL entries were omitted.')
+        if (!reasons.includes('Invalid sitemap URL entries were omitted.'))
+          reasons.push('Invalid sitemap URL entries were omitted.')
       }
       current = undefined
     }
@@ -104,6 +105,10 @@ export function parseSitemapDetailed(body: string, maxUrls: number) {
     throw new GwgError(
       'SITEMAP_FORMAT',
       'Expected a urlset or sitemapindex root element.',
+    )
+  if (root === 'sitemapindex' && total > 50)
+    reasons.push(
+      'Only the first 50 valid child sitemap locations were retained.',
     )
   if (root === 'urlset' && total > maxUrls)
     reasons.push(`Retained ${maxUrls} of ${total} sitemap entries.`)
@@ -135,12 +140,18 @@ export async function readSitemaps(
     .map((url) => ({ url, level: 0 }))
   const entries: SitemapEntry[] = [],
     fetched: string[] = []
-  while (queue.length && fetched.length < 10 && entries.length < maxUrls) {
+  if (declared.length > 10)
+    reasons.push(
+      `Only the first 10 of ${declared.length} declared sitemaps were queued.`,
+    )
+  let considered = 0
+  while (queue.length && considered < 10 && entries.length < maxUrls) {
+    considered++
     const item = queue.shift()
     if (!item) break
     try {
       const target = webUrl(item.url)
-      const response = await session.network.get(target, 8_000_000)
+      const response = await session.sitemap(target)
       fetched.push(target)
       if (response.status !== 200) {
         reasons.push(`Sitemap ${target} returned HTTP ${response.status}.`)
@@ -161,7 +172,12 @@ export async function readSitemaps(
       )
     }
   }
-  if (queue.length) reasons.push('Sitemap reading stopped at 10 documents.')
+  if (queue.length)
+    reasons.push(
+      considered >= 10
+        ? 'Sitemap reading stopped at 10 documents.'
+        : `Sitemap reading stopped at ${maxUrls} entries.`,
+    )
   if (!fetched.length && !explicit)
     reasons.push('No sitemap could be read for this site.')
   return { entries, fetched }
@@ -185,6 +201,7 @@ export async function acquire(
   keep: { keepText?: boolean; keepExtras?: boolean },
 ) {
   const reasons: string[] = []
+  const notes = ['Fetched HTML only; JavaScript was not executed.']
   const failures: { url: string; code: string; message: string }[] = []
   if (input.urls?.length) {
     const session = new CrawlSession({
@@ -203,12 +220,13 @@ export async function acquire(
     }
     if (failures.length)
       reasons.push('Some listed URLs could not be inspected; see failures.')
-    reasons.push('Fetched HTML only; JavaScript was not executed.')
+    reasons.push(...notes)
     return {
       start: input.urls[0] ?? '',
       pages,
       failures,
       reasons,
+      notes,
       remaining: 0,
       session,
       complete: false,
@@ -231,12 +249,13 @@ export async function acquire(
     failures: { url: string; code: string; message: string }[]
   }
   reasons.push(...crawl.result.coverage.reasons)
-  reasons.push('Fetched HTML only; JavaScript was not executed.')
+  reasons.push(...notes)
   return {
     start: data.start,
     pages: data.pages,
     failures: data.failures,
     reasons,
+    notes: [...notes, ...(crawl.result.coverage.notes ?? [])],
     remaining: data.remaining,
     session: crawl.session,
     complete: data.remaining === 0 && !data.failures.length,

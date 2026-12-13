@@ -44,7 +44,7 @@ export const reports = [
     category: 'site',
     requires: ['web'],
     description:
-      'Validate hreflang in HTML and sitemaps: language/region codes, self references, return links, x-default, conflicts, and targets that redirect, error, are noindex, or canonicalize elsewhere.',
+      'Validate hreflang in HTML, HTTP Link headers on HTML pages and sitemaps: language/region codes, self references, return links, x-default, conflicts, and targets that redirect, error, are noindex, or canonicalize elsewhere.',
     schema: z
       .strictObject({
         ...scope,

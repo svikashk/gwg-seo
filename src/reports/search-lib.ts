@@ -67,10 +67,6 @@ export async function fetchRows(
     })
     return row
   })
-  if (audience) {
-    rows = filterByAudience(rows, audience)
-    if (needsQuery) rows = regroup(rows, options.dimensions)
-  }
   const notes = result.coverage.notes ?? []
   const gaps = coverageGaps(result.coverage).map((reason) =>
     reason.startsWith('Row limit reached')
@@ -84,6 +80,23 @@ export async function fetchRows(
         '. Rows cut by the cap can bias CTR and low-click analyses.'
       : reason,
   )
+  if (audience) {
+    rows = filterByAudience(rows, audience, {
+      startDate: options.window.startDate,
+      endDate: options.window.endDate,
+      dimensions,
+      capped: gaps.some((g) => g.startsWith('Row limit reached')),
+      incomplete: gaps.length > 0,
+    })
+    if (needsQuery) {
+      if (gaps.length && rows.length) {
+        gaps.push(
+          'Incomplete query rows could distort grouped totals. The filtered aggregates for this read were withheld. Shorten the period or increase maxRows.',
+        )
+        rows = []
+      } else rows = regroup(rows, options.dimensions)
+    }
+  }
   if (!rows.length)
     gaps.push(
       'No ' +

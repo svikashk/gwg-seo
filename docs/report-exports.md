@@ -61,3 +61,5 @@ See [agent evidence](mcp-evidence.md) for the equivalent local MCP calls and [re
 ## Prompt to copy
 
 > Use @getwickedgrowth/seo locally. Ask which saved snapshot I want to inspect. Start with its brief, then check omitted details in the original JSON. Explain one observed number and one limitation with their exact paths. Show the check I should run before changing a page. Ask before writing a new evidence CSV. Leave the original file intact. Do not contact providers or send the report anywhere.
+
+For search.ai-referrals, the default CSV contains assistant sessions. With an explicit eventName the main table shows event occurrences, channel and referral counts, coverage and dates per assistant and window. Blank counts for an unavailable period remain unknown. Use evidence-csv or JSON for both traffic and selected-event details in one file.

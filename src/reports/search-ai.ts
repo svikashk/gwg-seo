@@ -173,10 +173,17 @@ export const reports = [
         capped: {
           ai: aiNow.truncated,
           previousAi: aiBefore?.truncated,
-          overall: overall?.data.rows.length === maxRows,
+          overall: overall?.data.atRowLimit === true,
         },
         minImpressions: input.minImpressions,
         limit: input.limit,
+      }
+      if (overall?.data.excludedRows) {
+        options.overall = null
+        failedSources.push('Overall Web pages')
+        reasons.push(
+          'Overall Web comparison omitted because blank or repeated keys made the supplied page rows ambiguous.',
+        )
       }
       // A malformed optional series must not erase a valid primary result.
       // Validate each in isolation before it can affect comparisons.
@@ -212,7 +219,7 @@ export const reports = [
         reasons.push(
           'Previous AI page row limit reached. Comparison coverage may differ between windows.',
         )
-      if (aiNow.truncated || overall?.data.rows.length === maxRows)
+      if (aiNow.truncated || overall?.data.atRowLimit === true)
         reasons.push('Row limit reached. Pages beyond it are not included.')
       if (a.medianIsZero)
         reasons.push(

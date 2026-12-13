@@ -41,6 +41,9 @@ const software: Rule = {
   recommended: ['applicationCategory', 'operatingSystem'],
 }
 
+// Source for the existing FAQ availability note, separate from field validity.
+export const FAQ_SOURCE =
+  'https://developers.google.com/search/updates#removing-faq-rich-result'
 export const RULES: Record<string, Rule> = {
   Article: article,
   NewsArticle: article,
@@ -211,20 +214,25 @@ export function validateJsonLd(blocks: unknown[], maxEntities = 200) {
   let missingContext = 0,
     visited = 0,
     truncated = false
-  const visit = (value: unknown, path: string, topLevel: boolean) => {
-    if (visited++ > 3000 || checks.length >= maxEntities) {
+  const visit = (
+    value: unknown,
+    path: string,
+    topLevel: boolean,
+    depth = 0,
+  ) => {
+    if (visited++ >= 3000 || depth > 64 || checks.length >= maxEntities) {
       truncated = true
       return
     }
     if (Array.isArray(value)) {
       if (value.length > 100) truncated = true
       for (const [i, v] of value.slice(0, 100).entries())
-        visit(v, `${path}[${i}]`, topLevel)
+        visit(v, `${path}[${i}]`, topLevel, depth + 1)
       return
     }
     if (!value || typeof value !== 'object') return
     const obj = value as Record<string, unknown>
-    if (obj['@graph']) visit(obj['@graph'], `${path}.@graph`, true)
+    if (obj['@graph']) visit(obj['@graph'], `${path}.@graph`, true, depth + 1)
     const types = typesOf(obj)
     for (const type of types) {
       if (checks.length >= maxEntities) {
@@ -301,9 +309,15 @@ export function validateJsonLd(blocks: unknown[], maxEntities = 200) {
       if (rule.restricted) check.restricted = rule.restricted
       checks.push(check)
     }
-    for (const [key, child] of Object.entries(obj))
-      if (!key.startsWith('@') && child && typeof child === 'object')
-        visit(child, `${path}.${key}`, false)
+    for (const [key, child] of Object.entries(obj)) {
+      if (!key.startsWith('@') && child && typeof child === 'object') {
+        if (visited >= 3000 || checks.length >= maxEntities) {
+          truncated = true
+          break
+        }
+        visit(child, `${path}.${key.slice(0, 100)}`, false, depth + 1)
+      }
+    }
   }
   blocks.forEach((block, i) => {
     const b = block as Record<string, unknown> | unknown[]
@@ -326,6 +340,6 @@ export function validateJsonLd(blocks: unknown[], maxEntities = 200) {
     checks,
     unknownTypes: [...unknownTypes].sort().slice(0, 50),
     missingContext,
-    capped: truncated,
+    capped: truncated || unknownTypes.size > 50,
   }
 }
