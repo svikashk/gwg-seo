@@ -660,30 +660,97 @@ export const reports = [
         ),
     }),
     run: async (input, ctx) => {
-      const reasons = [
-        'Google only groups by search appearance on its own, so pages are read separately for each leading appearance with a filter.',
+      const reasons: string[] = []
+      const notes = [
+        'Google groups by search appearance on its own. Page lists use separate filters for leading appearances in the current window.',
         'Missing appearance types stay unknown. Only matched types can show a measured decline.',
       ]
       const w = resolveWindow(input, ctx)
       const p = previousWindow(w)
-      const g = ctx.google
       const searchType = input.searchType ?? 'web'
-      const read = (win: { startDate: string; endDate: string }) =>
-        searchAnalytics(
-          {
-            site: input.site,
-            startDate: win.startDate,
-            endDate: win.endDate,
-            dimensions: ['searchAppearance'],
-            searchType,
-            maxRows: 1000,
-          },
-          g,
+      let requests = 0
+      let stopped = false
+      const failures: { read: string; code: string; recovery: string }[] = []
+      const skipped: string[] = []
+      // A 429 must prevent any subsequent calls. Keep each independent
+      // observation even if a later request or response fails.
+      const read = async (
+        win: typeof w | typeof p,
+        name: string,
+        appearance?: string,
+      ) => {
+        if (stopped) {
+          skipped.push(name)
+          return null
+        }
+        let result: Awaited<ReturnType<typeof searchAnalytics>>
+        try {
+          requests++
+          result = await searchAnalytics(
+            {
+              site: input.site,
+              startDate: win.startDate,
+              endDate: win.endDate,
+              dimensions: [appearance ? 'page' : 'searchAppearance'],
+              searchType,
+              filters: appearance
+                ? [
+                    {
+                      dimension: 'searchAppearance',
+                      operator: 'equals',
+                      expression: appearance,
+                    },
+                  ]
+                : undefined,
+              maxRows: appearance ? (input.pagesPerAppearance ?? 10) : 1000,
+            },
+            ctx.google,
+          )
+        } catch (error) {
+          const status = googleErrorStatus(error)
+          const auth = status === 401 || status === 403
+          // Preserve the standard actionable auth error on the initial read.
+          if (auth && requests === 1) throw error
+          const { code, recovery } =
+            auth || (status === 400 && appearance)
+              ? {
+                  code: `HTTP ${status}`,
+                  recovery: auth
+                    ? 'Check permissions and quota before retrying.'
+                    : 'Check the appearance filter before retrying.',
+                }
+              : surfaceFailure(
+                  error,
+                  searchType,
+                  appearance ? 'pages' : 'daily',
+                )
+          stopped = auth || status === 429
+          failures.push({ read: name, code, recovery })
+          reasons.push(`${name} unavailable (${code}). ${recovery}`)
+          return null
+        }
+        const seen = new Map<string, AnalyticsRow | null>()
+        for (const row of result.rows) {
+          const key = row.keys[0]
+          if (!key?.trim()) continue
+          seen.set(key, seen.has(key) ? null : row)
+        }
+        const rows = [...seen.values()].filter(
+          (r): r is AnalyticsRow => r !== null,
         )
-      const [now, before] = await Promise.all([read(w), read(p)])
-      let requests = now.requests + before.requests
-      const cur = byKey(keyed(now.rows))
-      const prev = byKey(keyed(before.rows))
+        if (rows.length !== result.rows.length)
+          reasons.push(
+            `${name}: blank or repeated keys were excluded, including all copies of a repeated key.`,
+          )
+        if (result.truncated)
+          reasons.push(`${name}: row limit reached. More results may exist.`)
+        if (!rows.length) reasons.push(`${name}: no usable rows returned.`)
+        return { rows, atLimit: result.truncated }
+      }
+      const now = await read(w, 'current')
+      const before = await read(p, 'previous')
+      const cur = byKey(keyed(now?.rows ?? []))
+      const prev = byKey(keyed(before?.rows ?? []))
       const appearances = [...new Set([...cur.keys(), ...prev.keys()])]
         .map((appearance) => {
           const c = cur.get(appearance) ?? null
@@ -705,32 +772,17 @@ export const reports = [
       const leading = appearances
         .filter((a) => (a.current?.impressions ?? 0) > 0)
         .slice(0, input.topAppearances ?? 5)
-      const pageLists = await Promise.all(
-        leading.map((a) =>
-          searchAnalytics(
-            {
-              site: input.site,
-              ...w,
-              dimensions: ['page'],
-              searchType,
-              filters: [
-                {
-                  dimension: 'searchAppearance',
-                  operator: 'equals',
-                  expression: a.appearance,
-                },
-              ],
-              maxRows: input.pagesPerAppearance ?? 10,
-            },
-            g,
-          ),
-        ),
-      )
-      const topPages = leading.map((a, i) => {
-        const list = pageLists[i]
-        requests += list?.requests ?? 0
-        return {
+      if (appearances.some((a) => !a.current || !a.previous))
+        reasons.push(
+          'One or more appearances lack a matched observation. Their changes are unknown.',
+        )
+      const topPages = []
+      for (const a of leading) {
+        const list = await read(w, `pages for ${a.appearance}`, a.appearance)
+        topPages.push({
           appearance: a.appearance,
+          available: list !== null,
+          atLimit: list?.atLimit ?? null,
           pages: (list?.rows ?? []).map((r) => ({
             page: r.keys[0] ?? '',
             clicks: r.clicks,
@@ -738,8 +790,12 @@ export const reports = [
             ctr: round(r.ctr, 4),
             position: r.position === null ? null : round(r.position, 2),
           })),
-        }
-      })
+        })
+      }
+      if (skipped.length)
+        reasons.push(
+          `${skipped.length} later reads were skipped after an access or quota error.`,
+        )
       const min = input.minImpressions ?? 100
       const lost = appearances.filter(
         (a) =>
@@ -770,16 +826,19 @@ export const reports = [
             .filter((a) => !a.current)
             .map((a) => a.appearance),
           requests,
+          readAvailable: { current: now !== null, previous: before !== null },
+          atLimit: {
+            current: now?.atLimit ?? null,
+            previous: before?.atLimit ?? null,
+          },
+          failures,
+          skipped,
         },
         reasons,
         findings,
+        notes,
       )
-      if (!appearances.length) {
-        rep.coverage.status = 'unavailable'
-        rep.coverage.reasons.push(
-          'Google returned no search appearance rows. Sites without rich results or special result features have none; that is not an error.',
-        )
-      }
+      if (!appearances.length) rep.coverage.status = 'unavailable'
       return rep
     },
   }),

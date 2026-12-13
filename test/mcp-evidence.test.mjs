@@ -17,8 +17,8 @@ const googleRows = (n, width = 1) =>
   Array.from({ length: n }, (_, i) => ({
     keys: [`https://example.com/${'p'.repeat(width)}${i}`],
     clicks: i,
-    impressions: 500,
-    ctr: i / 500,
+    impressions: Math.max(n, 500),
+    ctr: i / Math.max(n, 500),
     position: 3,
   }))
 const valueAt = (r, ref) => r.evidence.find((e) => e.ref === ref)?.value

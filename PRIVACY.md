@@ -80,7 +80,14 @@ excludes raw page bodies. A research cost preview skips provider calls,
 page checks and monitor updates.
 
 `site.indexnow` sends URLs to IndexNow (api.indexnow.org, which shares them with
-participating search engines) only when you set `submit: true`. With `verify`,
+participating search engines) only when you set `submit: true`. The preview
+can still read public sitemaps and the key file. The key file URL may include
+your key and can appear in the host's logs. Use INDEXNOW_KEY locally. The
+report hides the verification key and location. Review earlier snapshots or
+exports for values saved by older versions before sharing. See
+[inspection recovery](docs/inspection-recovery.md).
+
+With `verify`,
 `site.access-logs` and `site.ai-bot-fetches` download crawler IP-range files
 from Google, Bing, OpenAI, Perplexity, and Apple and run DNS lookups on IPs from
 your log. `site.render-compare` loads pages in a local headless browser when

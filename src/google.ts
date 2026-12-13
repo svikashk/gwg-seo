@@ -337,6 +337,8 @@ export async function searchConsole(
       'Choose unique query, page, date, country, or device dimensions.',
     )
   validateFilterBounds(options.filters)
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
   const rows: SearchRow[] = [],
     reasons: string[] = [],
     notes = [
@@ -394,12 +396,18 @@ export async function searchConsole(
         r.keys.some((k) => typeof k !== 'string' || k.length > 4096) ||
         ![r.clicks, r.impressions, r.ctr, r.position].every(
           (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0,
-        )
+        ) ||
+        r.ctr > 1
       )
         throw new GwgError(
           'GOOGLE_RESPONSE',
           'Search Console returned a malformed row.',
         )
+      // A shift in the provider's top rows between pages can repeat a
+      // dimension tuple. Do not silently count it twice or select one value.
+      const key = JSON.stringify(r.keys)
+      if (seen.has(key)) repeated.add(key)
+      seen.add(key)
       rows.push({
         keys: r.keys,
         clicks: r.clicks,
@@ -409,6 +417,21 @@ export async function searchConsole(
       })
     }
     if (page.length < requested) break
+  }
+  // Page offsets above must count every returned row, including duplicates.
+  const unique = repeated.size
+    ? rows.filter((r) => !repeated.has(JSON.stringify(r.keys)))
+    : rows
+  if (repeated.size) {
+    const scope = dimensions.join(' x ')
+    const daily =
+      scope === 'date'
+        ? 'Repeated, invalid or out-of-range dates can hide gaps in a comparison. '
+        : ''
+    reasons.push(
+      daily +
+        `Search Console returned repeated ${scope} keys. Excluded all ${rows.length - unique.length} affected rows. Retry with a shorter date range before combining counts.`,
+    )
   }
   if (!rows.length)
     reasons.push('No Search Console rows were returned for this request.')
@@ -426,7 +449,7 @@ export async function searchConsole(
       searchType: options.searchType ?? 'web',
       filters: options.filters ?? [],
       requests,
-      rows,
+      rows: unique,
     },
     reasons,
     [],
@@ -607,16 +630,14 @@ export async function analytics(
   if (!/^\d{1,20}$/.test(options.property))
     throw new GwgError('INVALID_PROPERTY', 'Use the numeric GA4 property ID.')
   const maxRows = integer(options.maxRows, 1000, 10000, 'maxRows')
+  const dimensions = ['landingPagePlusQueryString']
+  const metrics = ['sessions', 'engagedSessions', 'keyEvents']
   const data = await googleJson(
     `https://analyticsdata.googleapis.com/v1beta/properties/${options.property}:runReport`,
     {
       dateRanges: [dateRange(options.startDate, options.endDate)],
-      dimensions: [{ name: 'landingPagePlusQueryString' }],
-      metrics: [
-        { name: 'sessions' },
-        { name: 'engagedSessions' },
-        { name: 'keyEvents' },
-      ],
+      dimensions: dimensions.map((name) => ({ name })),
+      metrics: metrics.map((name) => ({ name })),
       dimensionFilter: {
         filter: {
           fieldName: 'sessionDefaultChannelGroup',
@@ -628,42 +649,20 @@ export async function analytics(
     },
     context,
   )
-  if (data.rows !== undefined && !Array.isArray(data.rows))
-    throw new GwgError('GOOGLE_RESPONSE', 'Analytics rows were not an array.')
-  const rows = Array.isArray(data.rows) ? data.rows : []
-  if (rows.length > maxRows)
-    throw new GwgError(
-      'GOOGLE_RESPONSE',
-      'Google returned more rows than requested.',
-    )
-  for (const row of rows) {
-    if (
-      !Array.isArray(row?.dimensionValues) ||
-      row.dimensionValues.length !== 1 ||
-      typeof row.dimensionValues[0]?.value !== 'string' ||
-      !Array.isArray(row.metricValues) ||
-      row.metricValues.length !== 3 ||
-      !row.metricValues.every(
-        (m: { value?: unknown } | null) =>
-          typeof m?.value === 'string' &&
-          m.value.trim() &&
-          Number.isFinite(Number(m.value)) &&
-          Number(m.value) >= 0,
-      )
-    )
+  const checked = validateAnalyticsRows(data, dimensions, metrics, maxRows)
+  for (const row of checked.rows) {
+    if (metrics.some((m) => Number(row[m]) < 0))
       throw new GwgError(
         'GOOGLE_RESPONSE',
-        'Analytics returned an incomplete landing page or invalid metric. Check the property and retry.',
+        'Analytics returned negative organic landing page metrics. Check the property and retry.',
       )
   }
+  // Preserve the v1 raw rows (including decimal key-event strings).
+  const rows = Array.isArray(data.rows) ? data.rows : []
   const reasons: string[] = []
   if (!rows.length)
     reasons.push('No organic landing page rows were returned for this request.')
-  if (
-    typeof data.rowCount !== 'number' ||
-    !Number.isSafeInteger(data.rowCount) ||
-    data.rowCount < rows.length
-  )
+  if (!checked.rowCountKnown)
     reasons.push('GA4 did not return a reliable total row count.')
   const notes = [
     'Organic Search landing pages only. Analytics attribution and Search Console clicks measure different events.',
@@ -673,7 +672,10 @@ export async function analytics(
   const metadata = data.metadata as Record<string, unknown> | undefined
   if (metadata?.subjectToThresholding)
     reasons.push('GA4 may withhold rows due to privacy thresholds.')
-  if (metadata?.dataLossFromOtherRow)
+  if (
+    metadata?.dataLossFromOtherRow ||
+    checked.rows.some((row) => row.landingPagePlusQueryString === '(other)')
+  )
     reasons.push('GA4 grouped high-cardinality values under (other).')
   if (
     Array.isArray(metadata?.samplingMetadatas) &&
@@ -748,10 +750,24 @@ export async function ga4Rows(
     { ...request, limit },
     context,
   )
+  return validateAnalyticsRows(
+    data,
+    request.dimensions.map((d) => d.name),
+    request.metrics.map((m) => m.name),
+    limit,
+  )
+}
+
+// Both the raw landing page export and derived reports need the same
+// protections against provider header changes, duplicates and malformed data.
+function validateAnalyticsRows(
+  data: Record<string, unknown>,
+  dims: string[],
+  mets: string[],
+  limit: number,
+) {
   if (data.rows !== undefined && !Array.isArray(data.rows))
     throw new GwgError('GOOGLE_RESPONSE', 'Analytics rows were not an array.')
-  const dims = request.dimensions.map((d) => d.name),
-    mets = request.metrics.map((m) => m.name)
   const input = (data.rows ?? []) as unknown[]
   if (input.length > limit)
     throw new GwgError(
@@ -842,7 +858,12 @@ export async function ga4Rows(
     seen.add(key)
     mets.forEach((m, i) => {
       const v = r.metricValues?.[i]?.value
-      if (typeof v !== 'string' || !v.trim() || !Number.isFinite(Number(v)))
+      if (
+        typeof v !== 'string' ||
+        v.length > 128 ||
+        !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(v) ||
+        !Number.isFinite(Number(v))
+      )
         throw new GwgError(
           'GOOGLE_RESPONSE',
           'Analytics returned an invalid metric value.',

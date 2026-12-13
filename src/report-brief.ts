@@ -4,7 +4,7 @@ import { pathOnly } from './reports/conversions.js'
 // Use a positive list. Never copy arbitrary provider payloads, answer bodies,
 // project profiles or input arguments just to fill the remaining space.
 const fields = `
-  dryRun estimateOnly pricesChecked estimatedUsdMax estimatedAhrefsUnitsMax
+  dryRun batchDigest previewOmitted rejectedCount estimateOnly pricesChecked estimatedUsdMax estimatedAhrefsUnitsMax
   estimatedCost cost costUsd providerCostUsd usage skippedCalls submission
   saved webhook savedAs savedSnapshot snapshot freshSnapshot previousSnapshot savedBaseline
   project site url start startDate endDate window previousWindow scope mode
@@ -148,6 +148,28 @@ export function briefReport(report: Report) {
     ) {
       if (hide) brief.redacted = true
       omitted.findings--
+    }
+  }
+  if (
+    report.id.startsWith('index.') &&
+    data.selection &&
+    typeof data.selection === 'object'
+  ) {
+    // Keep continuation state even when retryUrls is too large for an agent.
+    // The parent stays in the omitted count because this omits the raw URL list.
+    const selection = data.selection as Record<string, unknown>
+    for (const field of [
+      'listed',
+      'offset',
+      'selected',
+      'attempted',
+      'unattempted',
+      'retryCount',
+      'nextCursor',
+    ]) {
+      const value = selection[field]
+      if (value !== undefined)
+        append(brief.evidence, { ref: `/data/selection/${field}`, value }, 200)
     }
   }
   for (const key of fields) {

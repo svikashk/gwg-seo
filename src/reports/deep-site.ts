@@ -105,7 +105,7 @@ export const reports = [
     category: 'site',
     requires: ['web'],
     description:
-      "Prepare an IndexNow notification for changed URLs (a list, or sitemap URLs with lastmod since a date) and verify the key file. Dry run by default; only submit: true sends it. This is the package's only write action.",
+      'Prepare an IndexNow notification for changed URLs (a list, or sitemap URLs with lastmod since a date) and verify the key file. Dry run by default; only submit: true sends it. Use expectedBatch to detect changes to the approved URL list.',
     schema: z.strictObject({
       url: url.describe('Site URL; submitted URLs must share its host'),
       urls: z.array(url).min(1).max(10000).optional(),
@@ -119,6 +119,13 @@ export const reports = [
         .optional()
         .describe('IndexNow key; defaults to INDEXNOW_KEY'),
       keyLocation: url.optional(),
+      expectedBatch: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional()
+        .describe(
+          'Optional batchDigest from the reviewed dry run. A different ordered list stops before submission.',
+        ),
       submit: z
         .boolean()
         .optional()

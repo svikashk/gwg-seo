@@ -56,6 +56,13 @@ const crawlInput = z.strictObject(crawlOptions)
 type CrawlInput = z.infer<typeof crawlInput>
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const indexInput = z.strictObject({
+  cursor: z
+    .string()
+    .regex(/^[a-f0-9]{64}-[1-9][0-9]{0,4}$/)
+    .optional()
+    .describe(
+      'Use selection.nextCursor with the unchanged URL list or sitemap. Retry failed URLs separately.',
+    ),
   site: z.string().min(1).max(4096).describe('Search Console property'),
   urls: z.array(url).max(100).optional(),
   sitemap: url.optional().describe('Inspect page URLs listed in this sitemap'),
@@ -598,7 +605,7 @@ export const reports = [
     category: 'index',
     requires: ['google-search-console', 'snapshots'],
     description:
-      'Inspect URLs, save the results locally, and report verdict, coverage, and canonical changes since the previous run for the same property.',
+      'Compare verdicts, coverage and canonical URLs with the last usable observation per URL across up to 100 local property snapshots.',
     schema: indexInput,
     run: indexWatch,
   }),

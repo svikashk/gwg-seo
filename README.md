@@ -248,7 +248,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `site.freshness` | web | Compare visible dates, JSON-LD datePublished/dateModified, sitemap lastmod, and HTTP Last-Modified. Flags stale pages, conflicting or future dates, generated sitemap lastmod, outdated title years, and old pages with time-sensitive wording. |
 | `site.hreflang` | web | Validate hreflang in HTML and sitemaps: language/region codes, self references, return links, x-default, conflicts, and targets that redirect, error, are noindex, or canonicalize elsewhere. |
 | `site.http-headers` | web | Redirect chain, status and response headers for a URL: security headers, HSTS, caching, content type and charset, compression, X-Robots-Tag, canonical Link headers and Server-Timing. Optionally a status check for up to 50 URLs. |
-| `site.indexnow` | web | Prepare an IndexNow notification for changed URLs (a list, or sitemap URLs with lastmod since a date) and verify the key file. Dry run by default; only submit: true sends it. This is the package's only write action. |
+| `site.indexnow` | web | Prepare an IndexNow notification for changed URLs (a list, or sitemap URLs with lastmod since a date) and verify the key file. Dry run by default; only submit: true sends it. Use expectedBatch to detect changes to the approved URL list. |
 | `site.internal-links` | web | Map the internal link graph: inlinks per page, click depth, orphan sitemap URLs, dead ends, and anchor text summary. |
 | `site.link-check` | web | Verify every internal and external link and image target found in a crawl. Separates broken (404/410) from redirected, erroring, and blocked or unverifiable targets. |
 | `site.link-equity` | snapshots | Internal PageRank from a saved large crawl: the pages that collect the most internal link equity, high-equity pages with low value (noindex, errors, canonicalized, thin), and how your important URLs rank. |
@@ -276,7 +276,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | --- | --- | --- |
 | `bing.index-check` | bing-webmaster | What Bing knows about up to 50 URLs on a verified site: HTTP status, last crawl and discovery dates, document size, and anchor count, with stale-crawl and error-status flags. Uses Bing Webmaster Tools. |
 | `index.action-plan` | google-search-console | Inspect URLs and bucket them into concrete actions: blocked, noindex, fetch failures, canonical mismatch, crawled or discovered not indexed, unknown to Google. |
-| `index.changes` | google-search-console, snapshots | Inspect URLs, save the results locally, and report verdict, coverage, and canonical changes since the previous run for the same property. |
+| `index.changes` | google-search-console, snapshots | Compare verdicts, coverage and canonical URLs with the last usable observation per URL across up to 100 local property snapshots. |
 | `index.inspect` | google-search-console | Google URL Inspection for up to 100 URLs (listed or from a sitemap): verdict, coverage state, canonicals, last crawl. |
 | `search.sitemaps` | google-search-console | Every sitemap submitted in Search Console: when it was last submitted and downloaded, whether it is pending or an index, warnings, errors, and submitted URL counts by type. Optionally fetches each sitemap to count the URLs it lists today. Data from the Search Console Sitemaps API. |
 
@@ -564,13 +564,18 @@ analysis reports accept `"audience": "human"` or `"agent"` to analyze one side.
 The classifier is a heuristic; its signals are listed in every report and the
 library exports `classifyQuery` for your own use.
 
-## Optional outbound actions
+## Inspection batches and optional outbound actions
 
-`site.indexnow` is a dry run by default. It sends URLs to IndexNow only with
-`"submit": true`, after verifying the key file on your site. The only other
-outbound write is opt-in: `issues.sync` and `reporting.progress` POST a JSON
-summary to the profile's own `webhookUrl` when a run sets `"notify": true`. No
-other report changes anything outside your machine.
+Continue an approved inspection with `selection.nextCursor`. Keep failed
+pages in the separate retry list. For a rotating sample, `index.changes`
+checks the latest usable observation for each URL across 100 local runs.
+See [inspection recovery](docs/inspection-recovery.md) for a worked example.
+
+`site.indexnow` defaults to a preview. Key verification makes a public
+read. Only an explicit `submit: true` requests a notification after
+verification. Use `expectedBatch` to bind the selected URLs to an approved
+preview. Additional outbound actions include explicitly configured webhook
+notifications and scheduled delivery. Review [privacy](PRIVACY.md) first.
 
 ## CSV imports
 

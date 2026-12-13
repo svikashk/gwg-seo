@@ -88,8 +88,14 @@ export async function saveRecord(
   prefix: 'crawl' | 'index',
   scope: string,
   value: unknown,
+  previousId?: string,
 ) {
-  const id = `${prefix}-${scopeKey(scope)}-${Date.now()}-${randomUUID().slice(0, 6)}`
+  // Two local runs can finish in one millisecond. Keep the new observation
+  // ahead of the snapshot used for that run regardless of the UUID suffix.
+  const time = previousId
+    ? Math.max(Date.now(), stamp(previousId) + 1)
+    : Date.now()
+  const id = `${prefix}-${scopeKey(scope)}-${time}-${randomUUID().slice(0, 6)}`
   await storeOf(ctx).write(id, value)
   return id
 }

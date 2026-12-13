@@ -107,9 +107,13 @@ Fix first, then verify (saved project needed):
 6. `reporting.progress` for the weekly summary. `gwg-seo schedule` prints a
    job; install it only when the user asks (`--install`).
 
-`site.indexnow` is the only report that writes to an outside service, apart from
-`notify: true`, which posts to the webhook the user configured in the profile. Run it as a
-dry run and get the user's explicit approval before setting `submit: true`.
+For approved index inspections, read selection.nextCursor and retryUrls
+separately. Stay within the approved URL and quota scope. Pause after
+quota or access errors. Use comparisons for the per-URL prior observation.
+Confirm before saving index history. Preview site.indexnow separately with
+INDEXNOW_KEY in the local environment. Keep keys and locations private.
+Show all omitted and rejected counts. Require specific approval before
+submission and use the reviewed batchDigest as expectedBatch.
 Run `setup.status` first when access is unclear.
 
 Reports whose input has `allowPaid` call paid providers. Never set it to true

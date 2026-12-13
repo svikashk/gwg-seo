@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import { report } from '../model.js'
+import { report, webUrl } from '../model.js'
 import { bingMethod } from '../providers/bing.js'
-import { num, str } from '../providers/dataforseo.js'
+import { num } from '../providers/dataforseo.js'
 import { bingBucket, bingDay } from './bing-analysis.js'
-import { define, ratio, round } from './shared.js'
+import { define, isoDay, ratio, round } from './shared.js'
 
 export const bingOverview = define({
   id: 'bing.overview',
@@ -26,6 +26,7 @@ export const bingOverview = define({
       .describe('Top queries/pages/issues to keep (default 50)'),
   }),
   run: async ({ siteUrl, maxRows = 50 }, context) => {
+    webUrl(siteUrl)
     const p = { siteUrl }
     const methods = [
       'GetRankAndTrafficStats',
@@ -49,10 +50,52 @@ export const bingOverview = define({
       responses.map((r) => (r.status === 'fulfilled' ? r.value : []))
     const count = (v: unknown) => {
       const n = num(v)
-      return n !== null && n >= 0 ? n : null
+      return n !== null && Number.isSafeInteger(n) && n >= 0 ? n : null
     }
-    let skipped = 0
-    const daily = traffic
+    const address = (value: unknown) => {
+      if (typeof value !== 'string') return ''
+      try {
+        webUrl(value)
+        return value
+      } catch {
+        return ''
+      }
+    }
+    const today = isoDay(context.now ?? new Date())
+    let skipped = 0,
+      ambiguous = 0,
+      undated = 0
+    // Withhold both conflicting observations. Choosing a winner by order
+    // could double traffic or raise a crawl alert on an ambiguous date.
+    const buckets = (rows: Record<string, unknown>[], weekly = false) => {
+      const seen = new Map<string, number>()
+      const batches = rows.map((r) => {
+        const day = bingDay(r.Date)
+        if (!day || day > today) {
+          if (weekly && r.Date == null) {
+            undated++
+            return { r, key: null }
+          }
+          skipped++
+          return null
+        }
+        const key = JSON.stringify([
+          day,
+          weekly && typeof r.Query === 'string' ? r.Query.trim() : '',
+        ])
+        seen.set(key, (seen.get(key) ?? 0) + 1)
+        return { r, key }
+      })
+      return batches.flatMap((b) => {
+        if (!b) return []
+        if (b.key && seen.get(b.key) !== 1) {
+          ambiguous++
+          return []
+        }
+        return [b.r]
+      })
+    }
+    const daily = buckets(traffic)
       .flatMap((r) => {
         const date = bingDay(r.Date),
           clicks = count(r.Clicks),
@@ -72,18 +115,24 @@ export const bingOverview = define({
       { clicks: 0, impressions: 0 },
     )
     // Query/page stats are weekly buckets; aggregate per key across them.
-    const aggregate = (rows: Record<string, unknown>[]) => {
+    const aggregate = (rows: Record<string, unknown>[], pages = false) => {
       const map = new Map<string, Record<string, unknown>[]>()
-      for (const r of rows) {
-        const key = str(r.Query, 2048)
-        if (!key || count(r.Clicks) === null || count(r.Impressions) === null) {
+      for (const r of buckets(rows, true)) {
+        const key = typeof r.Query === 'string' ? r.Query.trim() : ''
+        if (
+          !key ||
+          key.length > 2048 ||
+          (pages && !address(key)) ||
+          count(r.Clicks) === null ||
+          count(r.Impressions) === null
+        ) {
           skipped++
           continue
         }
         const group = map.get(key) ?? []
         group.push({
           ...r,
-          AvgImpressionPosition: count(r.AvgImpressionPosition),
+          AvgImpressionPosition: num(r.AvgImpressionPosition),
         })
         map.set(key, group)
       }
@@ -105,8 +154,8 @@ export const bingOverview = define({
         )
     }
     const topQueries = aggregate(queries)
-    const topPages = aggregate(pages)
-    const crawlDaily = crawl
+    const topPages = aggregate(pages, true)
+    const crawlDaily = buckets(crawl)
       .map((r) => ({
         date: bingDay(r.Date) ?? '',
         crawledPages: count(r.CrawledPages),
@@ -123,18 +172,34 @@ export const bingOverview = define({
         connectionTimeout: count(r.ConnectionTimeout),
       }))
       .filter((r) => {
-        if (r.date) return true
+        if (
+          r.date &&
+          Object.entries(r).some(([key, v]) => key !== 'date' && v !== null)
+        )
+          return true
         skipped++
         return false
       })
       .sort((a, b) => a.date.localeCompare(b.date))
     const crawlIssues = issues
       .map((r) => ({
-        url: str(r.Url),
-        httpCode: num(r.HttpCode),
-        issues: num(r.Issues),
+        url: address(r.Url),
+        httpCode: count(r.HttpCode),
+        issues: count(r.Issues),
         inLinks: count(r.InLinks),
       }))
+      .filter((r) => {
+        if (
+          r.url &&
+          (r.httpCode === null ||
+            r.httpCode === 0 ||
+            (r.httpCode >= 100 && r.httpCode <= 599)) &&
+          (r.issues !== null || r.httpCode !== null)
+        )
+          return true
+        skipped++
+        return false
+      })
       .sort(
         (a, b) =>
           (b.inLinks ?? -1) - (a.inLinks ?? -1) || a.url.localeCompare(b.url),
@@ -147,6 +212,14 @@ export const bingOverview = define({
     if (failures.length)
       reasons.push(
         `Bing did not return usable responses for ${failures.join(', ')}. Retry before comparing those sections.`,
+      )
+    if (ambiguous)
+      reasons.push(
+        `Withheld ${ambiguous} rows with duplicate dates in the same series. Check the affected periods before comparing totals.`,
+      )
+    if (undated)
+      reasons.push(
+        `Included ${undated} undated query or page rows. Their reporting windows and overlap cannot be checked.`,
       )
     if (skipped)
       reasons.push(

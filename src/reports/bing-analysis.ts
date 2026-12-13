@@ -60,7 +60,12 @@ export function optionalNumber(
  */
 export function bingDay(value: unknown): string | null {
   const day = bingDate(value)
-  return /^\d{4}-\d{2}-\d{2}$/.test(day) && day >= '1995-01-01' ? day : null
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+    day >= '1995-01-01' &&
+    Number.isFinite(Date.parse(day)) &&
+    addDays(day, 0) === day
+    ? day
+    : null
 }
 
 export type BingKeywordWeek = {
@@ -144,12 +149,7 @@ export function keywordHistory(rows: unknown) {
   const weeks = bingRows(rows, 'GetKeywordStats')
     .map((row) => {
       const date = bingDay(row.Date)
-      if (
-        !date ||
-        !Number.isFinite(Date.parse(date)) ||
-        addDays(date, 0) !== date
-      )
-        throw malformed('GetKeywordStats', 'a row has no valid Date')
+      if (!date) throw malformed('GetKeywordStats', 'a row has no valid Date')
       return { date, ...keywordCounts(row, 'GetKeywordStats') }
     })
     .sort((a, b) => a.date.localeCompare(b.date))

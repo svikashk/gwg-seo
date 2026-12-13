@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { type Finding, GwgError, report } from '../model.js'
+import { type Finding, GwgError, report, webUrl } from '../model.js'
 import { bingValue } from '../providers/bing.js'
 import {
   BING_RESPONSE,
@@ -256,8 +256,18 @@ function urlInfo(url: string, value: unknown, today: string): UrlInfo {
   if (isPage !== undefined && isPage !== null && typeof isPage !== 'boolean')
     throw malformed(method, 'IsPage is not a boolean')
   const httpStatus = optionalNumber(d, 'HttpStatus', method)
+  if (
+    httpStatus &&
+    (!Number.isInteger(httpStatus) || httpStatus < 100 || httpStatus > 599)
+  )
+    throw malformed(method, 'invalid HttpStatus')
   const lastCrawled = bingDay(d.LastCrawledDate)
   const discovered = bingDay(d.DiscoveryDate)
+  if (
+    (lastCrawled && lastCrawled > today) ||
+    (discovered && discovered > today)
+  )
+    throw malformed(method, 'future crawl or discovery date')
   const daysSinceCrawl = lastCrawled
     ? Math.round(
         (Date.parse(`${today}T00:00:00Z`) -
@@ -281,7 +291,9 @@ function urlInfo(url: string, value: unknown, today: string): UrlInfo {
       ? 'Bing returned an empty record: no crawl or discovery date.'
       : lastCrawled
         ? `Bing crawled it on ${lastCrawled}${httpStatus ? ` and got HTTP ${httpStatus}` : ''}. Crawl data does not prove the page is in the index.`
-        : 'Bing has discovered the URL but reports no crawl date.',
+        : discovered
+          ? 'Bing has discovered the URL but reports no crawl date.'
+          : 'Bing returned a status without a crawl or discovery date.',
   }
 }
 
@@ -298,15 +310,35 @@ const indexCheck = define({
   run: async (input, context) => {
     const today = isoDay(context.now ?? new Date())
     const urls = [...new Set(input.urls)]
+    webUrl(input.siteUrl)
+    for (const url of urls) webUrl(url)
     const results = await perItem(urls, (url) =>
-      bingValue('GetUrlInfo', { siteUrl: input.siteUrl, url }, context),
+      readBingPart(async () =>
+        urlInfo(
+          url,
+          await bingValue(
+            'GetUrlInfo',
+            { siteUrl: input.siteUrl, url },
+            context,
+          ),
+          today,
+        ),
+      ),
     )
     const rows: UrlInfo[] = []
     const failures: { url: string; error: string }[] = []
+    let firstError: GwgError | undefined
     for (const r of results) {
-      if (r.error) failures.push({ url: r.item, error: r.error })
-      else rows.push(urlInfo(r.item, r.value, today))
+      const value = r.value
+      if (value instanceof GwgError || !value) {
+        if (value && value.code !== 'BING_WEBMASTER_API') firstError ??= value
+        failures.push({
+          url: r.item,
+          error: value?.message ?? r.error ?? 'No response.',
+        })
+      } else rows.push(value)
     }
+    if (!rows.length && firstError) throw firstError
     const findings: Finding[] = []
     for (const r of rows) {
       if (r.httpStatus && r.httpStatus >= 400)
@@ -334,7 +366,7 @@ const indexCheck = define({
     ]
     if (failures.length)
       reasons.push(
-        `${failures.length} URL(s) failed at Bing (often URLs outside the verified site).`,
+        `${failures.length} URL(s) had a provider error or invalid response. Check the verified site and the per-URL failures.`,
       )
     const known = rows.filter((r) => r.knownToBing)
     const result = report(
@@ -365,12 +397,73 @@ const indexCheck = define({
   },
 })
 
-function paged(value: unknown, method: string, listField: string) {
-  const d = bingObject(value, method)
-  if (!d) return { rows: [], totalPages: 0 }
-  const rows = bingRows(d[listField], method)
-  const totalPages = optionalNumber(d, 'TotalPages', method) ?? 1
-  return { rows, totalPages }
+// Keep earlier evidence when a subsequent page or a single record fails.
+// A provider-supplied page count is a bound, never a number of calls made.
+async function linkPagesFor(
+  site: string,
+  target: string | null,
+  limit: number,
+  context: RunContext,
+  accept: (row: Record<string, unknown>, url: string) => void,
+) {
+  const method = target ? 'GetUrlLinks' : 'GetLinkCounts'
+  let read = 0,
+    total = 0,
+    skipped = 0,
+    accepted = 0
+  let firstError: GwgError | undefined
+  for (let p = 0; p < limit; p++) {
+    const part = await readBingPart(async () => {
+      const params = {
+        siteUrl: site,
+        page: String(p),
+        ...(target ? { link: target } : {}),
+      }
+      const d = bingObject(await bingValue(method, params, context), method)
+      const rows = d?.[target ? 'Details' : 'Links'] ?? []
+      if (!Array.isArray(rows)) throw malformed(method, 'expected a list')
+      const pages = d ? (optionalNumber(d, 'TotalPages', method) ?? 1) : 0
+      if (!Number.isSafeInteger(pages) || pages < 0)
+        throw malformed(method, 'invalid TotalPages')
+      return { rows, pages }
+    })
+    if (part instanceof GwgError) {
+      if (!target && !accepted && firstError) throw firstError
+      if (!read && !target) throw part
+      return { read, total, skipped, error: part.message }
+    }
+    if (!part.rows.length && (p < total || part.pages > p + 1))
+      return {
+        read,
+        total,
+        skipped,
+        error: 'Bing returned an empty page before the reported end.',
+      }
+    read++
+    total = Math.max(total, part.pages)
+    for (const value of part.rows) {
+      try {
+        const row = bingObject(value, method)
+        if (!row || typeof row.Url !== 'string' || !row.Url)
+          throw malformed(method, 'a row has no Url')
+        try {
+          webUrl(row.Url)
+        } catch {
+          throw malformed(method, 'invalid URL')
+        }
+        accept(row, row.Url)
+        accepted++
+      } catch (error) {
+        if (!(error instanceof GwgError) || error.code !== BING_RESPONSE)
+          throw error
+        firstError ??= error
+        skipped++
+      }
+    }
+    if (!part.rows.length || read >= part.pages) break
+  }
+  if (!target && !accepted && firstError) throw firstError
+  return { read, total, skipped, error: firstError?.message }
 }
 
 const backlinks = define({
@@ -423,28 +516,26 @@ const backlinks = define({
     const maxRows = input.maxRows ?? 50
     const site = input.siteUrl
     const counts = new Map<string, number>()
-    let totalPages = 0
-    let page = 0
-    for (; page < maxPages; page++) {
-      const res = paged(
-        await bingValue(
-          'GetLinkCounts',
-          { siteUrl: site, page: String(page) },
-          context,
-        ),
-        'GetLinkCounts',
-        'Links',
-      )
-      totalPages = res.totalPages
-      for (const row of res.rows) {
-        const url = row.Url
-        if (typeof url !== 'string' || !url)
-          throw malformed('GetLinkCounts', 'a row has no Url')
-        const count = optionalNumber(row, 'Count', 'GetLinkCounts') ?? 0
+    webUrl(site)
+    const failures: { url: string; error: string; method: string }[] = []
+    const countPages = await linkPagesFor(
+      site,
+      null,
+      maxPages,
+      context,
+      (row, url) => {
+        const count = optionalNumber(row, 'Count', 'GetLinkCounts')
+        if (count === null || !Number.isSafeInteger(count) || count < 0)
+          throw malformed('GetLinkCounts', 'expected a nonnegative whole Count')
         counts.set(url, (counts.get(url) ?? 0) + count)
-      }
-      if (!res.rows.length || page + 1 >= res.totalPages) break
-    }
+      },
+    )
+    if (countPages.error)
+      failures.push({
+        url: site,
+        method: 'GetLinkCounts',
+        error: countPages.error,
+      })
     const linkedPages = [...counts]
       .map(([url, inboundLinks]) => ({ url, inboundLinks }))
       .sort(
@@ -453,45 +544,33 @@ const backlinks = define({
     const targets = linkedPages.slice(0, topN)
     const details = await perItem(targets, async (t) => {
       const links: { source: string; anchor: string }[] = []
-      let pages = 0
-      for (let p = 0; p < linkPages; p++) {
-        const res = paged(
-          await bingValue(
-            'GetUrlLinks',
-            { siteUrl: site, link: t.url, page: String(p) },
-            context,
-          ),
-          'GetUrlLinks',
-          'Details',
-        )
-        pages = res.totalPages
-        for (const row of res.rows) {
-          const source = row.Url
-          if (typeof source !== 'string' || !source)
-            throw malformed('GetUrlLinks', 'a row has no Url')
+      const pageInfo = await linkPagesFor(
+        site,
+        t.url,
+        linkPages,
+        context,
+        (row, source) => {
           const anchor = row.AnchorText
-          if (
-            anchor !== undefined &&
-            anchor !== null &&
-            typeof anchor !== 'string'
-          )
+          if (anchor != null && typeof anchor !== 'string')
             throw malformed('GetUrlLinks', 'AnchorText is not text')
           links.push({
             source: source.slice(0, 2048),
             anchor: (anchor ?? '').trim().slice(0, 200),
           })
-        }
-        if (!res.rows.length || p + 1 >= res.totalPages) break
-      }
-      return { links, truncated: pages > linkPages }
+        },
+      )
+      return { links, ...pageInfo }
     })
-    const failures: { url: string; error: string }[] = []
     const domains = new Map<string, { links: number; targets: Set<string> }>()
     const anchors = new Map<string, number>()
     let sampled = 0
     const targetLinks = details.map((d) => {
       if (d.error || !d.value) {
-        failures.push({ url: d.item.url, error: d.error ?? 'No response.' })
+        failures.push({
+          url: d.item.url,
+          method: 'GetUrlLinks',
+          error: d.error ?? 'No response.',
+        })
         return {
           url: d.item.url,
           inboundLinks: d.item.inboundLinks,
@@ -499,6 +578,12 @@ const backlinks = define({
           sources: [],
         }
       }
+      if (d.value.error)
+        failures.push({
+          url: d.item.url,
+          method: 'GetUrlLinks',
+          error: d.value.error,
+        })
       for (const l of d.value.links) {
         sampled++
         const host = sourceHost(l.source) || '(unparseable)'
@@ -535,14 +620,29 @@ const backlinks = define({
     if (input.checkTargets) {
       const today = isoDay(context.now ?? new Date())
       const infos = await perItem(targets, (t) =>
-        bingValue('GetUrlInfo', { siteUrl: site, url: t.url }, context),
+        readBingPart(async () =>
+          urlInfo(
+            t.url,
+            await bingValue(
+              'GetUrlInfo',
+              { siteUrl: site, url: t.url },
+              context,
+            ),
+            today,
+          ),
+        ),
       )
-      checked = infos.map((r) => ({
-        url: r.item.url,
-        httpStatus: r.error
-          ? null
-          : urlInfo(r.item.url, r.value, today).httpStatus,
-      }))
+      checked = infos.map((r) => {
+        if (!r.value || r.value instanceof GwgError) {
+          failures.push({
+            url: r.item.url,
+            method: 'GetUrlInfo',
+            error: r.value?.message ?? r.error ?? 'No response.',
+          })
+          return { url: r.item.url, httpStatus: null }
+        }
+        return { url: r.item.url, httpStatus: r.value.httpStatus }
+      })
       for (const c of checked)
         if (c.httpStatus === 404 || c.httpStatus === 410) {
           const t = targets.find((x) => x.url === c.url)
@@ -551,7 +651,7 @@ const backlinks = define({
               'bing-links-to-missing-page',
               c.url,
               `Bing counts ${t?.inboundLinks ?? 0} inbound links to this URL and its last crawl got HTTP ${c.httpStatus}.`,
-              'Request the URL to confirm it is gone, then 301 it to the closest live page so the links count again.',
+              'Confirm the current response and check whether a suitable replacement exists before proposing a redirect.',
             ),
           )
         }
@@ -561,16 +661,53 @@ const backlinks = define({
       "Bing's link data is a sample of the links Bing has found, not a full backlink index.",
       `Referring domains and anchor text are built from ${sampled} sampled links across the top ${targets.length} linked pages.`,
     ]
-    if (totalPages > page + 1)
-      reasons.push(`Read ${page + 1} of ${totalPages} pages of linked URLs.`)
-    if (details.some((d) => d.value?.truncated))
+    if (countPages.total > countPages.read)
+      reasons.push(
+        `Read ${countPages.read} of ${countPages.total} pages of linked URLs.`,
+      )
+    const skipped =
+      countPages.skipped +
+      details.reduce((sum, d) => sum + (d.value?.skipped ?? 0), 0)
+    if (skipped)
+      reasons.push(
+        `Skipped ${skipped} invalid link records. Counts include only observed rows.`,
+      )
+    if (checked.some((c) => c.httpStatus === null))
+      reasons.push(
+        'Some targets have no usable Bing HTTP status. Verify them separately.',
+      )
+    if (
+      details.some(
+        (d) =>
+          d.value && d.value.total > d.value.read && d.value.read < linkPages,
+      )
+    )
+      reasons.push(
+        'One or more link detail lists ended early. Earlier observed records were retained.',
+      )
+    if (
+      details.some(
+        (d) =>
+          d.value && d.value.total > linkPages && d.value.read === linkPages,
+      )
+    )
       reasons.push(
         `Link details were capped at ${linkPages} result page(s) per target.`,
       )
     if (linkedPages.length > maxRows)
       reasons.push(`Kept ${maxRows} of ${linkedPages.length} linked pages.`)
+    if (
+      topDomains.length > maxRows ||
+      anchorText.length > maxRows ||
+      targetLinks.some((t) => t.sampledLinks > maxRows)
+    )
+      reasons.push(
+        `At least one source, anchor or domain list was limited to ${maxRows} rows. Shares use the full detail sample.`,
+      )
     if (failures.length)
-      reasons.push(`${failures.length} target(s) failed at Bing; see failures.`)
+      reasons.push(
+        `${failures.length} Bing operation(s) failed or returned incomplete link data. Check failures and retry before comparing samples.`,
+      )
     const result = report(
       'bing.backlinks',
       {
@@ -580,6 +717,11 @@ const backlinks = define({
           inboundLinks: linkedPages.reduce((t, p) => t + p.inboundLinks, 0),
           sampledLinks: sampled,
           referringDomains: topDomains.length,
+        },
+        pagination: {
+          pagesRead: countPages.read,
+          reportedPages: countPages.total,
+          skippedRows: skipped,
         },
         topLinkedPages: linkedPages.slice(0, maxRows),
         topReferringDomains: topDomains.slice(0, maxRows),
