@@ -1,5 +1,27 @@
 # Which pages brought in qualified pipeline?
 
+## Which contacts met both conditions?
+
+The first question I ask is which industry values the team actually stores on a contact. The second is how far that same contact must have progressed. For a local example project, approve the following rule only if Software and sales qualification match the business definition.
+
+```sh
+gwg-seo reports run project.profile --project example --params '{"action":"set","customerFit":{"industries":["Software"],"qualifiedStage":"sql"}}'
+```
+
+Use `customerFitProject` with that project name on either CRM report. Keep `qualifiedStage` and `icpIndustries` out of that request. For a one-off analysis you can instead pass the latter two together. A stored rule accepts up to 50 exact values, trimming whitespace and ignoring case. The minimum reached stage can be `lead`, `mql`, `sql`, `opportunity` or `customer`. Set `customerFit` to `null` to clear the rule. Confirm it again if the project origin changes.
+
+| Fictional contact | Minimum stage SQL and industry Software | What to check |
+| --- | --- | --- |
+| Software, opportunity | One in qualifiedIcp | Verify that the stage mapping puts opportunity after SQL. |
+| Retail, missing stage | Zero | The known industry rules this contact out. |
+| Missing industry, SQL | One in qualifiedIcpUnknown | Check the contact property before comparing this page. |
+
+Inspect `qualifiedIcp` and `qualifiedIcpUnknown` together. The latter counts rows where missing evidence could change the answer. A CRM with only company-level industry data may have little usable coverage. A matching industry cannot prove budget, intent or buying authority. [See the daily ranking example](commercial-priority.md#match-industry-and-stage).
+
+When comparing saved reports, keep the provider, scope, attribution, currency, stage, industry rule, period length and host inventory consistent. Incomplete cohorts can prevent comparison. A descriptive comparison of unbound inputs cannot pass a project regression gate. For that gate bind both reports to the same project and origin. Verify the CRM account yourself, since matching settings cannot prove account identity.
+
+## How should I interpret pipeline?
+
 Three measures answer different questions. A deal association tells you a contact was linked to a deal. An attribution model chooses which contact gets the credit. A comparison of search performance and credited deal value helps you decide which page to inspect first. None of those observations establishes how much revenue a change generated.
 
 Use `crm.organic-pipeline` for a landing page and channel breakdown. It retains **all CRM sources by default** so you can compare them. Set `organicOnly: true` for organic search alone. Use `crm.ai-referral-pipeline` for assistant signals. The reports use the same contact cohort and assign credit before filtering by channel.

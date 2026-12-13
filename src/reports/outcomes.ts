@@ -92,6 +92,13 @@ import { technicalChecks, technicalSnapshot } from './technical-checkpoints.js'
 
 /* ------------------------------ inputs ----------------------------- */
 
+import {
+  type CustomerFit,
+  confirmedFit,
+  customerFitSchema,
+  normalizeFit,
+} from './customer-fit.js'
+
 const projectName = z
   .string()
   .regex(/^[a-z0-9][a-z0-9_-]{0,50}$/i)
@@ -677,6 +684,7 @@ async function profileReport(
     action?: 'view' | 'set'
     goals?: string[]
     idealCustomers?: string[]
+    customerFit?: CustomerFit | null
     offerings?: { name: string; priority?: number; pages?: string[] }[]
     competitors?: string[]
     conversionPages?: { match: string; value?: number; label?: string }[]
@@ -734,6 +742,13 @@ async function profileReport(
         )
     }
     profile = { ...profile, ...fields, updatedAt: nowOf(ctx) }
+    if (fields.customerFit) {
+      profile.customerFit = normalizeFit(fields.customerFit)
+      profile.customerFitOrigin = new URL(project.url).origin
+    } else if (fields.customerFit === null) {
+      delete profile.customerFit
+      delete profile.customerFitOrigin
+    }
     if (
       webhookUrl !== undefined &&
       webhookUrl !== profile.webhookUrl &&
@@ -759,6 +774,10 @@ async function profileReport(
     }
     await store.write(`profile-${input.project}`, profile)
   }
+  if (profile.customerFit && !confirmedFit(profile, project))
+    reasons.push(
+      'The customer fit rule is invalid or belongs to an earlier project origin. Confirm the industries and stage again before using it.',
+    )
   const values =
     [...profile.conversionPages, ...profile.highValuePages].some(
       (r) => r.value !== undefined,
@@ -775,7 +794,7 @@ async function profileReport(
     ...profile.conversionPages.map((r) => ({ kind: 'conversion', ...r })),
     ...profile.highValuePages.map((r) => ({ kind: 'high-value', ...r })),
   ]
-  const summary = `Profile ${input.project}: ${profile.goals.length} goals, ${profile.offerings.length} offerings, ${profile.competitors.length} competitors, ${profile.conversionPages.length} conversion pages, ${profile.highValuePages.length} high-value pages, baseline ${profile.baseline ? profile.baseline.capturedAt.slice(0, 10) : 'not captured'}, webhook ${profile.webhookUrl ? 'set' : 'not set'}.`
+  const summary = `Profile ${input.project}: ${profile.goals.length} goals, ${profile.offerings.length} offerings, ${profile.competitors.length} competitors, ${profile.conversionPages.length} conversion pages, ${profile.highValuePages.length} high-value pages, baseline ${profile.baseline ? profile.baseline.capturedAt.slice(0, 10) : 'not captured'}, webhook ${profile.webhookUrl ? 'set' : 'not set'}.${confirmedFit(profile, project) ? ` Customer fit uses ${profile.customerFit?.industries.length} industry values and stage ${profile.customerFit?.qualifiedStage}.` : ''}`
   return report(
     'project.profile',
     render(
@@ -1689,6 +1708,7 @@ async function nextReport(
         input.commercial,
         todayOf(ctx),
         scope.excluded > 0,
+        confirmedFit(profile, project),
       )
     : undefined
   const ranked: PriorityRow[] = comparison?.ranked ?? base
@@ -1722,6 +1742,14 @@ async function nextReport(
     .filter(Boolean)
     .join('\n\n')
   if (commercial) {
+    if (commercial.customerFit)
+      notes.push(
+        'The same contact must meet both the industry and minimum stage rules. This is one industry-based screen for fit. Verify the broader buyer profile separately.',
+      )
+    if (commercial.excluded?.fit)
+      reasons.push(
+        `Held ${commercial.excluded.fit} issues in their original positions because the page had unresolved industry or stage evidence. Inspect qualifiedIcpUnknown in the saved cohort.`,
+      )
     if (commercial.applied) notes.push(commercial.reason)
     else reasons.push(commercial.reason)
     if (commercial.applied && commercial.matched < ranked.length)
@@ -1761,6 +1789,9 @@ async function nextReport(
         weight: r.commercialEvidence?.weight,
         weightedScore: r.commercialEvidence?.weightedScore,
         commercialRule: commercial?.reason,
+        qualifiedStage: commercial?.customerFit?.qualifiedStage,
+        industryCount: commercial?.customerFit?.industryCount,
+        fitFingerprint: commercial?.customerFit?.fingerprint,
       })),
       commercial
         ? [
@@ -1778,6 +1809,9 @@ async function nextReport(
             'weight',
             'weightedScore',
             'commercialRule',
+            ...(commercial.customerFit
+              ? ['qualifiedStage', 'industryCount', 'fitFingerprint']
+              : []),
           ]
         : RANK_COLUMNS,
       summary,
@@ -2789,7 +2823,7 @@ export const reports = [
     category: 'reporting',
     requires: ['snapshots'],
     description:
-      'View or set what a saved project is for: goals, ideal customers, what it sells, competitors, conversion and high-value pages with your own values, brand terms, known update dates and an optional alert webhook. Stored locally.',
+      'Save project goals, ideal customers, offerings, competitors, page values, brand terms, update dates and an optional alert webhook locally. Define target CRM industries and a minimum lifecycle stage separately.',
     schema: z.strictObject({
       project: projectName,
       action: z
@@ -2798,6 +2832,12 @@ export const reports = [
         .describe('Default view; set merges the fields you pass'),
       goals: z.array(text).max(20).optional(),
       idealCustomers: z.array(text).max(20).optional(),
+      customerFit: customerFitSchema
+        .nullable()
+        .optional()
+        .describe(
+          'Explicit minimum stage and target industries for qualified-icp. Use action set to save locally. Pass null to clear. No provider requests.',
+        ),
       offerings: z
         .array(
           z.strictObject({
@@ -2977,7 +3017,7 @@ export const reports = [
     category: 'reporting',
     requires: ['snapshots'],
     description:
-      'Rank today’s fixes with a change, verification step, evidence, confidence, effort and an illustrative click range. Optionally weight tasks with one saved GA4 event or organic CRM measure. Count each landing page once and exclude overlapping deployments from learning.',
+      'Rank today’s fixes with a change, verification step, evidence, confidence, effort and an illustrative click range. Use one saved GA4 event or organic CRM measure, including qualified contacts in approved industries. Count each landing page once and exclude overlapping deployments from learning.',
     schema: z.strictObject({
       project: projectName,
       commercial: commercialInput.optional(),

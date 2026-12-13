@@ -1,5 +1,7 @@
 # What should I fix today?
 
+If the goal is qualified leads from a specific market, [set the exact industry values and stage](commercial-priority.md#match-industry-and-stage) before comparing priorities. I tested a page with an unresolved industry and kept its position unchanged. That comparison helps choose a task. It does not measure the effect of shipping it.
+
 I ran a local store, a four-page HTTP site and a simulated Search Console property through the same reporting functions the scheduler calls. I gave the pricing page a higher value than the guide. The pricing page had 100 clicks and 2,000 impressions in its 28-day window. The simulated index inspection reported an issue. The recommendation named that page, explained the score and showed which observation to recheck.
 
 I also removed the guide from a follow-up crawl by reducing the sample to one page. The earlier description issue stayed pending. When I restored the larger sample, the tracker saw the fixed guide and verified the check.

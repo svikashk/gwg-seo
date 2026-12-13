@@ -24,6 +24,25 @@ gwg-seo project today example --format markdown
 
 Choose one measure per comparison. A contact can have more than one associated opportunity. Never add the counts or amounts across funnel stages. The CRM window selects contacts by creation date. Stage and deal state reflect the observation time. Check the snapshot timestamp and sales lag before prioritizing newer cohorts.
 
+## Match industry and stage
+
+Say you sell to software companies and only want leads that sales accepted. Check which field actually contains the industry. Is the contact field populated, or does that value exist only on a company record? Confirm the exact stored value and the minimum stage with the sales team. The text under `idealCustomers` describes your audience and never creates a filter.
+
+1. Choose 6 in `gwg-seo project today example`. Supply one or more industry values and a minimum stage. Review the list and site before saving. Press Enter at the snapshot prompt to stop here. Saving the rule persists even if you skip the comparison.
+2. Use an approved local export or an authorized HubSpot read. For the example below replace the dates with the dates the menu printed. Use 28 days ending three to seven days ago and match the traffic window exactly. Only run a live read after approval. The CLI writes an aggregate snapshot locally.
+3. Choose 6 again and paste the saved snapshot ID. Confirm its scope. To skip, press Enter. Inspect the change in rank and the count of excluded tasks under `commercial.excluded.fit`.
+
+```sh
+gwg-seo reports run crm.organic-pipeline --params '{"provider":"hubspot","customerFitProject":"example","organicOnly":true,"startDate":"2026-11-13","endDate":"2026-12-10"}' --save
+gwg-seo reports run issues.next --project example --params '{"commercial":{"metric":"qualified-icp","snapshot":"snapshot-1797123456789-abcd1234"}}'
+```
+
+Replace the sample ID in the second command. This reads a saved comparison directly without a menu. If the rule changed, capture a fresh cohort before comparing. Leave assistant referrals in their own report. They cannot stand in for organic search.
+
+I tested five fictional contacts with Software and a minimum stage of SQL. Pricing had one opportunity and one customer in Software, so it counted two. The guide had a Software lead and a Retail SQL, so it counted zero. The demo page had an SQL with a missing industry, so it kept its original position. Pricing moved ahead of the guide. Reordering requires at least two measured pages and one positive observation. A missing deal amount alone cannot establish or disprove contact fit.
+
+Reproduce after building with `node --test test/fit-setup.test.mjs test/fit-priority.test.mjs test/crm-fit-counts.test.mjs test/crm-compare-scope.test.mjs`. These tests use synthetic records and simulated responses.
+
 ## Reuse an aggregate from CLI, Node or local MCP
 
 The optional `commercial` object on `issues.next` reads a single local snapshot. The report itself never contacts a provider. Replace the sample ID, project and origin. An authorized GA4 preview can be saved with `gwg-seo reports run analytics.conversions --project example --save` after event selection.
@@ -45,7 +64,7 @@ const report = await runReport('issues.next', {
 console.log(report.data.summary)
 ```
 
-In local MCP, call `seo_describe` for `issues.next` and pass the same inputs to `seo_run`. Use the local server with access to the right project store. Hosted public tools cannot see your machine's private issue ledger. The other two metric values are `qualified-contacts` and `won-revenue`. The latter uses closed-won value for all attributed contacts in scope. Select the desired qualification stage for the other two CRM measures.
+In local MCP, call `seo_describe` for `issues.next` and pass the same inputs to `seo_run`. Use the local server with access to the right project store. Hosted public tools cannot see your machine's private issue ledger. Other metric values include `qualified-contacts`, `qualified-icp` and `won-revenue`. The latter uses closed-won value for all attributed contacts in scope. Select the minimum qualification stage for contact or open pipeline measures.
 
 ## Check the result
 

@@ -12,7 +12,12 @@ import {
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { encoded, GwgError, type Report, webUrl } from './model.js'
-import { compareSample, targetScope } from './sample.js'
+import {
+  compareSample,
+  crmComparisonScope,
+  crmReport,
+  targetScope,
+} from './sample.js'
 
 export type Project = {
   name: string
@@ -215,7 +220,21 @@ export function compareReports(before: Report, after: Report) {
       'REPORT_MISMATCH',
       'Compare snapshots of the same report type.',
     )
-  if (targetScope(before) !== targetScope(after))
+  let crmNote = ''
+  if (crmReport(before.id)) {
+    const first = crmComparisonScope(before),
+      last = crmComparisonScope(after)
+    if (!first || first.key !== last?.key)
+      throw new GwgError(
+        'SCOPE_MISMATCH',
+        'Save complete CRM cohorts with matching project, hosts, window length, provider, audience, stage, customer fit, attribution and currency.',
+      )
+    crmNote =
+      (first.bound
+        ? 'Matched the saved project and origin. '
+        : 'Matched landing hosts only. No saved project was verified. ') +
+      'CRM account identity is unverified. Review capture coverage and cohort maturity separately. Equal window length does not establish identical contacts or business impact. '
+  } else if (targetScope(before) !== targetScope(after))
     throw new GwgError(
       'SCOPE_MISMATCH',
       'Compare the same target, project, property, event and audience.',
@@ -231,6 +250,8 @@ export function compareReports(before: Report, after: Report) {
     added: after.findings.filter((f) => !old.has(key(f))),
     absent: before.findings.filter((f) => !next.has(key(f))),
     coverage: { before: before.coverage, after: after.coverage },
-    note: 'Absent findings are not proof of a fix. Compare acquired pages and coverage before drawing conclusions.',
+    note:
+      crmNote +
+      'Absent findings are not proof of a fix. Compare acquired pages and coverage before drawing conclusions.',
   }
 }

@@ -5,6 +5,7 @@ import {
   salesforceCohort,
   salesforceFieldsSchema,
 } from '../providers/salesforce.js'
+import { LocalStore } from '../store.js'
 import {
   analyzeCrmPipeline,
   CRM_CONTACT_PROPERTIES,
@@ -13,6 +14,12 @@ import {
   type CrmPipelineInput,
   type PageEvidence,
 } from './crm-analysis.js'
+import {
+  confirmedFit,
+  fitSignature,
+  industryList,
+  stage,
+} from './customer-fit.js'
 import { fetchRows, type Window } from './search-lib.js'
 import {
   addDays,
@@ -25,7 +32,6 @@ import {
   url,
 } from './shared.js'
 
-const stage = z.enum(['lead', 'mql', 'sql', 'opportunity', 'customer'])
 const opaque = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
 const currency = z.string().regex(/^[A-Z]{3}$/)
 const industry = z.string().trim().min(1).max(100)
@@ -210,10 +216,14 @@ const schema = z.strictObject({
     .describe(
       'Optional cohort costs by page to compare with credited closed-won value in the same currency.',
     ),
-  icpIndustries: z
-    .array(industry)
-    .min(1)
-    .max(50)
+  customerFitProject: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9_-]{0,50}$/i)
+    .optional()
+    .describe(
+      'Use the exact customerFit rule saved in this local project. Replaces icpIndustries and qualifiedStage. Opts into requesting industry on a live HubSpot read.',
+    ),
+  icpIndustries: industryList
     .optional()
     .describe(
       'Exact case-insensitive industry values for your ideal customer profile. Opts into requesting contact industry.',
@@ -349,6 +359,31 @@ async function run(
   input: Input,
   ctx: RunContext,
 ) {
+  let binding: { project: string; origin: string } | undefined
+  if (input.customerFitProject) {
+    if (input.icpIndustries || input.qualifiedStage)
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Choose customerFitProject alone or provide industries and stage directly.',
+      )
+    const store = ctx.store ?? new LocalStore()
+    const project = await store.project(input.customerFitProject)
+    binding = { project: project.name, origin: new URL(project.url).origin }
+    const rule = confirmedFit(
+      await store.read(`profile-${project.name}`),
+      project,
+    )
+    if (!rule)
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Set customerFit on the current project using project.profile before reading a cohort.',
+      )
+    input = {
+      ...input,
+      icpIndustries: rule.industries,
+      qualifiedStage: rule.qualifiedStage,
+    }
+  }
   const today = isoDay(ctx.now ?? new Date())
   const endDate = input.endDate ?? addDays(today, -1)
   const startDate = input.startDate ?? addDays(endDate, -89)
@@ -528,6 +563,15 @@ async function run(
           ? 'organic-search'
           : 'all-sources',
       ...result.data,
+      ...binding,
+      ...(input.icpIndustries
+        ? {
+            customerFit: fitSignature({
+              industries: input.icpIndustries,
+              qualifiedStage: result.data.qualifiedStage,
+            }),
+          }
+        : {}),
     },
     [...reasons, ...result.reasons],
     result.findings,
@@ -547,7 +591,7 @@ export const reports = [
     category: 'reporting',
     requires: ['hubspot', 'salesforce', 'google-search-console'],
     description:
-      'Compare CRM source and landing page cohorts from HubSpot, Salesforce or an offline export. Filter to organic search, define qualification and ICP, and review pipeline alongside optional Search Console ranking losses.',
+      'Compare CRM source and landing page cohorts from HubSpot, Salesforce or an offline export. Filter to organic search, count contacts meeting both industry and stage criteria, and review pipeline alongside optional Search Console ranking losses.',
     schema,
     run: (input, ctx) => run('crm.organic-pipeline', input, ctx),
   }),
@@ -556,7 +600,7 @@ export const reports = [
     category: 'reporting',
     requires: ['hubspot', 'salesforce', 'google-search-console'],
     description:
-      'Compare qualified contacts and attributed deal value by assistant and landing page using first-touch signals from HubSpot, Salesforce or an offline export. Search Console context is optional.',
+      'Compare qualified contacts and attributed deal value by assistant and landing page using first-touch signals from HubSpot, Salesforce or an offline export. Check industry and lifecycle stage together. Search Console context is optional.',
     schema,
     run: (input, ctx) => run('crm.ai-referral-pipeline', input, ctx),
   }),

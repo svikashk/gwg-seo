@@ -147,7 +147,7 @@ affected pages' recent clicks and impressions, scaled by the kind of fix, your
 page values and severity, and a multiplier learned from your own past outcomes
 (bounded to 0.75 to 1.25). Use [the interactive daily review](docs/commercial-priority.md)
 to compare this base ranking with one confirmed GA4 event or one organic
-CRM measure. Use `commercial.uniqueObserved` for all matched pages and sum
+CRM measure. Choose 6 for [qualified contacts in target industries](docs/commercial-priority.md#match-industry-and-stage). Confirm the exact values and minimum stage first. Use `commercial.uniqueObserved` for all matched pages and sum
 `countOnce` for the displayed rows. Several fixes can share a page and its
 business evidence. The ranking excludes overlapping shipments on the same
 page from learning. Missing evidence leaves the affected positions unchanged. `issues.outcomes` reports a checkpoint only once
@@ -343,15 +343,15 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 
 | ID | Needs | What it does |
 | --- | --- | --- |
-| `crm.ai-referral-pipeline` | hubspot, salesforce, google-search-console | Compare qualified contacts and attributed deal value by assistant and landing page using first-touch signals from HubSpot, Salesforce or an offline export. Search Console context is optional. |
-| `crm.organic-pipeline` | hubspot, salesforce, google-search-console | Compare CRM source and landing page cohorts from HubSpot, Salesforce or an offline export. Filter to organic search, define qualification and ICP, and review pipeline alongside optional Search Console ranking losses. |
+| `crm.ai-referral-pipeline` | hubspot, salesforce, google-search-console | Compare qualified contacts and attributed deal value by assistant and landing page using first-touch signals from HubSpot, Salesforce or an offline export. Check industry and lifecycle stage together. Search Console context is optional. |
+| `crm.organic-pipeline` | hubspot, salesforce, google-search-console | Compare CRM source and landing page cohorts from HubSpot, Salesforce or an offline export. Filter to organic search, count contacts meeting both industry and stage criteria, and review pipeline alongside optional Search Console ranking losses. |
 | `issues.list` | snapshots | List issues in a project ledger, optionally filtered by status, with their evidence, change and history. |
-| `issues.next` | snapshots | Rank today’s fixes with a change, verification step, evidence, confidence, effort and an illustrative click range. Optionally weight tasks with one saved GA4 event or organic CRM measure. Count each landing page once and exclude overlapping deployments from learning. |
+| `issues.next` | snapshots | Rank today’s fixes with a change, verification step, evidence, confidence, effort and an illustrative click range. Use one saved GA4 event or organic CRM measure, including qualified contacts in approved industries. Count each landing page once and exclude overlapping deployments from learning. |
 | `issues.outcomes` | snapshots, google-search-console, web | Check shipped fixes after 7, 28, 56 and 90 days. Verify saved canonical paths and exact language pairs against a fresh completed crawl. Compare available Search Console windows with noise and year-over-year checks, optional controls and a selected organic GA4 event. |
 | `issues.sync` | web, snapshots | Maintain a local issue ledger with web, search and index checks. Import saved report batches with snapshots and sources set to an empty list. Imports open new issues only. Explicit rechecks can close or reopen them. |
 | `issues.update` | snapshots | Accept, dismiss (with a reason), reopen or mark an issue shipped (with date, note, optional commit URL and unchanged comparison pages). Dismissed issues stay dismissed across syncs. |
 | `project.baseline` | snapshots, google-search-console, web | Capture a dated baseline for a saved project: Search Console totals and conversion page clicks when a property is configured, otherwise the scored web audit. Later progress reports compare against it. |
-| `project.profile` | snapshots | View or set what a saved project is for: goals, ideal customers, what it sells, competitors, conversion and high-value pages with your own values, brand terms, known update dates and an optional alert webhook. Stored locally. |
+| `project.profile` | snapshots | Save project goals, ideal customers, offerings, competitors, page values, brand terms, update dates and an optional alert webhook locally. Define target CRM industries and a minimum lifecycle stage separately. |
 | `reporting.action-list` | google-search-console | One ranked action list combining quick wins, CTR gaps, decaying pages, and cannibalization, with optional conversion weighting from supplied organic session counts, evidence and a verification step. Optional audience filter uses query wording alone. |
 | `reporting.investment` | none | Compare SEO investment plans on modeled contribution, payback, break-even traffic and downside under 25% fewer visits. Uses supplied assumptions only. |
 | `reporting.month-plan` | google-search-console | Lays the top fixes out as four weekly batches for a month, with a measurement step for each batch. Optional audience filter uses query wording alone. |

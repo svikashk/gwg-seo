@@ -6,6 +6,8 @@ Conversion setup reads aggregate GA4 event names and counts. A preview requests 
 
 CRM reports read HubSpot or Salesforce only through the selected connector. A supplied offline cohort does not contact either CRM. Account tokens belong in the local environment. The Salesforce connector restricts requests to the configured Salesforce My Domain, reads Contacts, contact roles and Opportunities and checks field availability. Omit personal data from custom mappings. CRM reports return aggregates. Small cohorts and uncommon URLs can still identify individuals. Inspect outputs before sharing.
 
+An approved `customerFit` list and minimum stage are visible in the local project profile. Avoid sensitive values. HubSpot reads request the contact industry field only when you select industry matching. The CRM and priority reports use aggregate counts, stage and a fingerprint of the rule. Someone can guess common lists and compare hashes. The fingerprint checks consistency and offers no secrecy or proof of account identity. Clearing a rule leaves prior snapshots in place.
+
 ## Anonymous usage counts
 
 When you run a report with the `gwg-seo` command (including `gwg-seo mcp serve`),

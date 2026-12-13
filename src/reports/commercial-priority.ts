@@ -1,6 +1,11 @@
 import { z } from 'zod'
 import type { LocalStore, Project } from '../store.js'
 import { eventSchema, pathOnly } from './conversions.js'
+import {
+  type CustomerFit,
+  fitSignature,
+  signatureSchema,
+} from './customer-fit.js'
 import { addDays, type Issue, type Ranked } from './outcomes-analysis.js'
 import { comparePagePriorities } from './page-priorities.js'
 import { property } from './shared.js'
@@ -15,6 +20,7 @@ export const commercialInput = z.strictObject({
   metric: z.enum([
     'organic-events',
     'qualified-contacts',
+    'qualified-icp',
     'qualified-open-pipeline',
     'won-revenue',
   ]),
@@ -65,6 +71,10 @@ const amount = z.number().nullable()
 const cohort = z.object({
   contacts: count,
   qualified: count,
+  icpMatches: count.optional(),
+  icpUnknown: count.optional(),
+  qualifiedIcp: count.optional(),
+  qualifiedIcpUnknown: count.optional(),
   stages: z.object({
     lead: count,
     mql: count,
@@ -83,6 +93,9 @@ const cohort = z.object({
 })
 const crm = z.object({
   window: period,
+  customerFit: z.unknown().optional(),
+  project: z.string().optional(),
+  origin: z.string().optional(),
   scope: z.literal('organic-search'),
   provider: z.enum(['offline', 'hubspot', 'salesforce']),
   attribution: z.enum(['first-contact', 'last-contact']),
@@ -165,6 +178,55 @@ function eventGap(d: z.infer<typeof ga>) {
     return 'GA4 event totals do not reconcile with the landing and channel rows. Save a fresh report.'
 }
 
+// The two margins can belong to different contacts. Check that a joint
+// count and the number of undecided records are feasible for both margins.
+function fitGap(d: z.infer<typeof crm>) {
+  const fields = [
+    'icpMatches',
+    'icpUnknown',
+    'qualifiedIcp',
+    'qualifiedIcpUnknown',
+  ] as const
+  const source = d.bySource[0]
+  if (!source) return 'Missing organic source.'
+  for (const row of [source, d.totals, ...d.landingPages]) {
+    const {
+      contacts: n,
+      qualified: q,
+      qualificationUnknown: x,
+      icpMatches: m,
+      icpUnknown: y,
+      qualifiedIcp: k,
+      qualifiedIcpUnknown: u,
+    } = row
+    if (
+      m === undefined ||
+      y === undefined ||
+      k === undefined ||
+      u === undefined
+    )
+      return 'Save a new CRM snapshot including confirmed and unknown joint industry and stage counts.'
+    if (
+      q + x > n ||
+      m + y > n ||
+      k < q + m - n ||
+      k > Math.min(q, m) ||
+      u < q + x + m + y - n - k ||
+      u > Math.min(q + x - k, m + y - k, x + y)
+    )
+      return 'The industry and stage counts cannot describe the same contacts. Rebuild the organic cohort.'
+  }
+  for (const field of fields) {
+    const sum = d.landingPages.reduce((n, r) => n + (r[field] ?? 0), 0)
+    if (
+      !Number.isSafeInteger(sum) ||
+      sum !== d.totals[field] ||
+      sum !== source[field]
+    )
+      return 'The industry and stage counts do not reconcile across pages, source and cohort.'
+  }
+}
+
 function cohortGap(d: z.infer<typeof crm>, metric: CommercialInput['metric']) {
   const source = d.bySource[0]
   const rows = d.landingPages
@@ -193,7 +255,7 @@ function cohortGap(d: z.infer<typeof crm>, metric: CommercialInput['metric']) {
       return 'CRM landing rows repeat or contain inconsistent qualification counts. Check the aggregate.'
     seen.add(key)
   }
-  const money = metric !== 'qualified-contacts'
+  const money = metric === 'qualified-open-pipeline' || metric === 'won-revenue'
   const fields: (
     | 'contacts'
     | 'qualified'
@@ -211,6 +273,7 @@ function cohortGap(d: z.infer<typeof crm>, metric: CommercialInput['metric']) {
     )
       return 'CRM landing counts do not reconcile with the organic source and cohort totals. Save a new report.'
   }
+  if (metric === 'qualified-icp') return fitGap(d)
   if (!money) return
   if (
     !d.currency ||
@@ -283,6 +346,7 @@ type Comparison = {
     startDate?: string
     endDate?: string
     unit?: string
+    customerFit?: ReturnType<typeof fitSignature>
     maximum?: number
     origin?: string
     excluded?: Record<string, number>
@@ -299,6 +363,7 @@ export async function prioritize(
   input: CommercialInput,
   today: string,
   requireTraffic = false,
+  rule?: CustomerFit,
 ): Promise<Comparison> {
   const { snapshot, metric } = input
   const fail = (reason: string): Comparison => ({
@@ -325,6 +390,9 @@ export async function prioritize(
   const values = new Map<string, number>()
   let dates: z.infer<typeof period>, source: string, unit: string
   const analytics = metric === 'organic-events'
+  const fit = metric === 'qualified-icp'
+  const uncertain = new Set<string>()
+  let signature: ReturnType<typeof fitSignature> | undefined
   if (analytics) {
     const parsed = ga.safeParse(report.data.data)
     if (report.data.id !== 'analytics.conversions' || !parsed.success)
@@ -367,12 +435,38 @@ export async function prioritize(
         'Save crm.organic-pipeline with organicOnly enabled, complete contacts, known first landings and all landing rows.',
       )
     const d = parsed.data
+    if (
+      (d.origin !== undefined || d.project !== undefined) &&
+      (d.origin !== origin || d.project !== project.name)
+    )
+      return fail(
+        'The CRM snapshot belongs to a different project or origin. Save a cohort for the current project.',
+      )
+    if (fit) {
+      if (!rule)
+        return fail(
+          'Set customerFit on this project with exact industries and a minimum reached stage using project.profile. Free-text customer descriptions cannot establish a match.',
+        )
+      signature = fitSignature(rule)
+      const saved = signatureSchema.safeParse(d.customerFit)
+      if (
+        !saved.success ||
+        saved.data.fingerprint !== signature.fingerprint ||
+        saved.data.qualifiedStage !== signature.qualifiedStage ||
+        d.qualifiedStage !== signature.qualifiedStage ||
+        saved.data.industryCount !== signature.industryCount
+      )
+        return fail(
+          'The saved customer fit definition is missing or differs from the project. Save crm.organic-pipeline with customerFitProject and organicOnly enabled for this project.',
+        )
+    }
     const gap = cohortGap(d, metric)
     if (gap) return fail(gap)
     dates = d.window
-    source = `${d.provider} organic first landings on ${host}, contact creation dates${metric === 'qualified-contacts' ? '' : `, ${d.attribution} deal credit`}`
-    unit =
-      metric === 'qualified-contacts'
+    source = `${d.provider} organic first landings on ${host}, contact creation dates${metric === 'qualified-contacts' || fit ? '' : `, ${d.attribution} deal credit`}`
+    unit = signature
+      ? `contacts reaching ${signature.qualifiedStage} across ${signature.industryCount} selected ${signature.industryCount === 1 ? 'industry' : 'industries'}`
+      : metric === 'qualified-contacts'
         ? `${d.qualifiedStage} qualified contacts`
         : d.currency +
           (metric === 'won-revenue'
@@ -380,6 +474,12 @@ export async function prioritize(
             : ` ${d.qualifiedStage} qualified open pipeline`)
     for (const row of d.landingPages) {
       if (row.host !== host || !row.contacts) continue
+      if (fit) {
+        if (row.qualifiedIcpUnknown || row.qualifiedIcp === undefined)
+          uncertain.add(row.path)
+        else values.set(row.path, row.qualifiedIcp)
+        continue
+      }
       if (metric !== 'won-revenue' && row.qualificationUnknown)
         return fail(
           'Check unknown lifecycle stages before using qualified totals.',
@@ -465,6 +565,14 @@ export async function prioritize(
       continue
     }
     const path = analytics ? u.pathname : u.pathname.replace(/\/+$/, '') || '/'
+    if (uncertain.has(path)) {
+      skip(
+        r.id,
+        'fit',
+        'Missing industry or stage information leaves the joint contact count uncertain on this page.',
+      )
+      continue
+    }
     const value = values.get(path)
     if (value === undefined) {
       skip(
@@ -507,6 +615,7 @@ export async function prioritize(
     source,
     origin,
     excluded,
+    ...(signature ? { customerFit: signature } : {}),
     startDate,
     endDate,
     unit,

@@ -282,6 +282,13 @@ function mainTable(r: Report): {
               snapshot: scope.snapshot,
               metric: scope.metric,
               commercialRule: scope.reason,
+              ...(record(scope.customerFit)
+                ? {
+                    qualifiedStage: scope.customerFit.qualifiedStage,
+                    industryCount: scope.customerFit.industryCount,
+                    fitFingerprint: scope.customerFit.fingerprint,
+                  }
+                : {}),
               weight: e.weight,
               weightedScore: e.weightedScore,
               startDate: e.startDate,
@@ -303,6 +310,30 @@ function mainTable(r: Report): {
     rows(d.byChannel)
   )
     return { key: 'byChannel', items: d.byChannel }
+  if (
+    (r.id === 'crm.organic-pipeline' || r.id === 'crm.ai-referral-pipeline') &&
+    record(d.customerFit)
+  ) {
+    const rule = d.customerFit
+    const key = r.id === 'crm.organic-pipeline' ? 'landingPages' : 'byAssistant'
+    const groups = d[key]
+    if (rows(groups) && groups.length)
+      return {
+        key,
+        items: groups.map((row) => ({
+          ...(key === 'landingPages'
+            ? { host: row.host, path: row.path }
+            : { assistant: row.assistant }),
+          contacts: row.contacts,
+          qualifiedIcp: row.qualifiedIcp,
+          qualifiedIcpUnknown: row.qualifiedIcpUnknown,
+          qualifiedStage: rule.qualifiedStage,
+          industryCount: rule.industryCount,
+          ...row,
+          fitFingerprint: rule.fingerprint,
+        })),
+      }
+  }
   if (r.id === 'search.ai-referrals' && record(d.selectedEvent)) {
     const event = d.selectedEvent
     const items: Row[] = []

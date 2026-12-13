@@ -14,7 +14,7 @@ const fields = `
   basis currency attribution qualifiedStage confidence sample limits
   status score points allowed actionable counts evidenceCoverage previousCoverage controlSummary
   oldCount newCount samples samplingStats providers models trafficScope
-  contactsRead contactsAnalyzed evidence totals conversionGoal learning commercial today next
+  contactsRead contactsAnalyzed evidence totals customerFit conversionGoal learning commercial today next
   summary triggerCheck nextCheck nextStep interpretation criteria requests attempted
   discovered remaining bytes total count clicks impressions ctr position wordCount
   months conversion highestPositiveContribution notes dailyAverages matchedQueries hiddenQueries

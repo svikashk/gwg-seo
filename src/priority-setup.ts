@@ -6,6 +6,13 @@ import {
   commercialInput,
 } from './reports/commercial-priority.js'
 import { eventSchema } from './reports/conversions.js'
+import {
+  type CustomerFit,
+  confirmedFit,
+  customerFitSchema,
+  fitSignature,
+  normalizeFit,
+} from './reports/customer-fit.js'
 import { addDays } from './reports/outcomes-analysis.js'
 import { isoDay, property, type RunContext } from './reports/shared.js'
 import type { LocalStore } from './store.js'
@@ -15,6 +22,7 @@ const metrics = [
   'qualified-contacts',
   'qualified-open-pipeline',
   'won-revenue',
+  'qualified-icp',
 ] as const
 
 /** No implicit network reads. Without a terminal or a deliberate selection,
@@ -57,12 +65,23 @@ export async function today(
         '3  Qualified contacts from a saved organic CRM report',
         '4  Qualified open pipeline from a saved organic CRM report',
         '5  Closed-won value from a saved organic CRM report',
+        '6  Qualified contacts in your target industries from a saved organic CRM report',
         'Choose a number [1] ',
       ].join('\n'),
     )
   ).trim()
   if (!choice || choice === '1') return baseline
   let commercial: CommercialInput
+  let approvedRule: CustomerFit | undefined
+  const currentRule = async () =>
+    confirmedFit(
+      await ctx.store.read(`profile-${project}`),
+      await ctx.store.project(project),
+    )
+  const criteriaChanged = () =>
+    keep(
+      'The project or customer fit rule changed during review. Restart the selection.',
+    )
   if (
     choice === '2' &&
     !event &&
@@ -144,11 +163,66 @@ export async function today(
       )
     }
     commercial = { metric: 'organic-events', snapshot, singleOrigin: origin }
-  } else if (/^[345]$/.test(choice)) {
+  } else if (/^[3456]$/.test(choice)) {
     const metric = metrics[Number(choice) - 3]
+    if (metric === 'qualified-icp') {
+      approvedRule = await currentRule()
+      if (!approvedRule) {
+        const industries = (
+          await ask(
+            'Which exact CRM industry values count? Enter comma-separated codes or press Enter to skip. Use only non-personal values. ',
+          )
+        ).trim()
+        if (!industries) return baseline
+        const qualifiedStage = (
+          await ask(
+            'Minimum stage reached (lead, mql, sql, opportunity or customer)? Press Enter to skip. ',
+          )
+        )
+          .trim()
+          .toLowerCase()
+        if (!qualifiedStage) return baseline
+        const parsed = customerFitSchema.safeParse({
+          industries: industries.split(','),
+          qualifiedStage,
+        })
+        if (!parsed.success)
+          return keep(
+            'Check industry values and the minimum stage. Use project.profile for codes containing commas. No rule was saved.',
+          )
+        const candidate = normalizeFit(parsed.data)
+        const save = await ask(
+          `Save ${JSON.stringify(candidate.industries)} and stage ${candidate.qualifiedStage} locally for ${origin}? This changes the project rule even if you skip ranking. No CRM read. [y/N] `,
+        )
+        if (!/^y(es)?$/i.test(save?.trim() ?? '')) return baseline
+        if (
+          new URL((await ctx.store.project(project)).url).origin !== origin ||
+          (await currentRule())
+        )
+          return criteriaChanged()
+        await runReport(
+          'project.profile',
+          { project, action: 'set', customerFit: candidate },
+          ctx,
+        )
+        approvedRule = candidate
+      }
+    }
+    const window = (
+      baseline.data as {
+        trafficScope?: { startDate: string | null; endDate: string | null }
+      }
+    ).trafficScope
+    const dates =
+      window?.startDate && window.endDate
+        ? `${window.startDate} through ${window.endDate}`
+        : `${startDate} through ${endDate}`
     const snapshot = (
       await ask(
-        `Enter a local organic-only crm.organic-pipeline snapshot ID for ${origin}. Match the ledger’s 28-day traffic dates. Press Enter to skip. `,
+        (approvedRule
+          ? `Choose a cohort using customerFitProject ${project}, stage ${approvedRule.qualifiedStage} and industries ${JSON.stringify(approvedRule.industries)}. `
+          : '') +
+          `Enter a local organic-only crm.organic-pipeline snapshot ID for ${origin}. Use the 28 days from ${dates}. Press Enter to skip. `,
       )
     ).trim()
     if (!snapshot) return baseline
@@ -170,6 +244,7 @@ export async function today(
       result.data as {
         commercial?: {
           matched: number
+          customerFit?: { fingerprint: string }
           origin?: string
           source?: string
           unit?: string
@@ -181,10 +256,25 @@ export async function today(
     if (scope?.matched) {
       if (scope.origin !== origin)
         return keep('The project origin changed. Restart the selection.')
+      if (
+        approvedRule &&
+        scope.customerFit?.fingerprint !==
+          fitSignature(approvedRule).fingerprint
+      )
+        return criteriaChanged()
       const answer = await ask(
         `Use ${scope.unit} from ${scope.source}, ${scope.startDate} through ${scope.endDate}? Confirm the cohort, including that query strings and trailing slashes do not distinguish products. [y/N] `,
       )
       if (!/^y(es)?$/i.test(answer?.trim() ?? '')) return baseline
+      if (approvedRule) {
+        const latest = await currentRule()
+        if (
+          !latest ||
+          new URL((await ctx.store.project(project)).url).origin !== origin ||
+          fitSignature(latest).fingerprint !== scope.customerFit?.fingerprint
+        )
+          return criteriaChanged()
+      }
     }
   }
   return result

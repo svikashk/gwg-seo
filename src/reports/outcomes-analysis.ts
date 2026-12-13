@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { type Finding, GwgError, type Report } from '../model.js'
 import { NOISE_GUARD } from './control-math.js'
 import type { ConversionCheck, OutcomeGoal } from './conversion-checkpoints.js'
+import type { CustomerFit } from './customer-fit.js'
 
 export { NOISE_GUARD, verdict } from './control-math.js'
 
@@ -40,6 +41,8 @@ export type Profile = {
   project: string
   goals: string[]
   idealCustomers: string[]
+  customerFit?: CustomerFit | null
+  customerFitOrigin?: string
   offerings: Offering[]
   competitors: string[]
   conversionPages: PageRule[]

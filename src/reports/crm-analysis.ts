@@ -1,5 +1,6 @@
 import { type Finding, GwgError } from '../model.js'
 import { assistant } from './ai-sources.js'
+import { fitIndustry, normalizeFitIndustries } from './fit-industries.js'
 import { cmp, finding } from './search-lib.js'
 import { ratio, round } from './shared.js'
 
@@ -89,6 +90,7 @@ type Group = {
   icpMatches: number
   icpUnknown: number
   qualifiedIcp: number
+  qualifiedIcpUnknown: number
   associated: Set<string>
   deals: number
   openDeals: number
@@ -111,6 +113,7 @@ const emptyGroup = (): Group => ({
   icpMatches: 0,
   icpUnknown: 0,
   qualifiedIcp: 0,
+  qualifiedIcpUnknown: 0,
   associated: new Set(),
   deals: 0,
   openDeals: 0,
@@ -201,12 +204,28 @@ export function aiAssistantOf(p: Props): string | undefined {
   return aiSignal(p)?.name
 }
 
-function reached(p: Props): Set<StageKey> {
+// Date.parse accepts placeholders such as "0" and rolls invalid calendar
+// dates into the following month. Neither establishes a reached stage.
+function stageDate(value?: string | null) {
+  const raw = value?.trim()
+  if (!raw) return false
+  if (/^[1-9]\d{12}$/.test(raw)) return true
+  if (
+    !/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))?$/.test(
+      raw,
+    ) ||
+    !Number.isFinite(Date.parse(raw))
+  )
+    return false
+  const date = raw.slice(0, 10)
+  return new Date(date).toISOString().slice(0, 10) === date
+}
+
+function reached(p: Props, rank: number): Set<StageKey> {
   const out = new Set<StageKey>()
-  const rank = RANK[(p.lifecyclestage ?? '').toLowerCase()] ?? -1
   for (const [key, value] of CRM_STAGES)
     if (
-      Number.isFinite(Date.parse(p[`hs_lifecyclestage_${value}_date`] ?? '')) ||
+      stageDate(p[`hs_lifecyclestage_${value}_date`]) ||
       rank >= (RANK[value] ?? 99)
     )
       out.add(key)
@@ -284,7 +303,9 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
   const attribution = input.attribution ?? 'first-contact'
   const qualifiedStage = input.qualifiedStage ?? 'sql'
   const industries = new Set(
-    input.icpIndustries?.map((v) => v.trim().toLowerCase()),
+    input.icpIndustries?.length
+      ? normalizeFitIndustries(input.icpIndustries)
+      : [],
   )
   const all = [...records(input.contacts).values()].map((c) => ({
     c,
@@ -385,18 +406,27 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
       signals[ai.via as keyof typeof signals]++
       if (!isAiSourceValue(p.hs_analytics_source ?? '')) aiSourceMismatch++
     }
-    const stages = reached(p)
+    const current = p.lifecyclestage?.trim().toLowerCase() ?? ''
+    const rank = Object.hasOwn(RANK, current) ? (RANK[current] ?? -1) : -1
+    const stages = reached(p, rank)
     const qualified = stages.has(qualifiedStage)
-    const unknownStage =
-      !qualified && !Object.hasOwn(RANK, p.lifecyclestage?.toLowerCase() ?? '')
-    const industry = p.industry?.trim().toLowerCase()
+    const unknownStage = !qualified && rank < 0
+    const industry = industries.size ? fitIndustry(p.industry) : undefined
+    const unknownIndustry = industry === undefined
+    const match = !unknownIndustry && industries.has(industry)
+    // If one criterion fails, the other cannot turn this into a fit.
+    // A contact missing both labels belongs in the uncertainty count once.
+    const possibleFit = unknownIndustry
+      ? qualified || unknownStage
+      : match && unknownStage
     for (const g of groups) {
       g.contacts++
       for (const stage of stages) g.stages[stage]++
       if (qualified) g.qualified++
       if (unknownStage) g.qualificationUnknown++
-      if (!industry) g.icpUnknown++
-      else if (industries.has(industry)) {
+      if (industries.size && unknownIndustry) g.icpUnknown++
+      if (possibleFit && industries.size) g.qualifiedIcpUnknown++
+      if (match) {
         g.icpMatches++
         if (qualified) g.qualifiedIcp++
       }
@@ -438,14 +468,23 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
   }
 
   function shape(g: Group) {
-    const { associated, icpMatches, icpUnknown, qualifiedIcp, ...fields } = g
+    const {
+      associated,
+      icpMatches,
+      icpUnknown,
+      qualifiedIcp,
+      qualifiedIcpUnknown,
+      ...fields
+    } = g
     const unknown =
       incompleteDeals || !contacts.length || g.unknownStatusDeals > 0
     const openUnknown = unknown || g.unpricedOpen > 0
     const wonUnknown = unknown || g.unpricedWon > 0
     return {
       ...fields,
-      ...(industries.size ? { icpMatches, icpUnknown, qualifiedIcp } : {}),
+      ...(industries.size
+        ? { icpMatches, icpUnknown, qualifiedIcp, qualifiedIcpUnknown }
+        : {}),
       associatedDeals: associated.size,
       openPipeline: openUnknown ? null : round(g.openPipeline),
       closedWonRevenue: wonUnknown ? null : round(g.closedWonRevenue),
@@ -656,6 +695,14 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
             organic: {
               contacts: organic.contacts,
               qualified: organic.qualified,
+              ...(industries.size
+                ? {
+                    icpMatches: organic.icpMatches,
+                    icpUnknown: organic.icpUnknown,
+                    qualifiedIcp: organic.qualifiedIcp,
+                    qualifiedIcpUnknown: organic.qualifiedIcpUnknown,
+                  }
+                : {}),
               qualifiedOpenPipeline: atRisk,
               closedWonRevenue: shape(organic).closedWonRevenue,
             },
@@ -727,6 +774,10 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
     reasons.push(
       'Incomplete CRM evidence. Counts and observedAmounts describe the returned records only. Unknown totals are null. Check deal statuses, currencies, missing amounts and batch coverage.',
     )
+  if (total.qualifiedIcpUnknown)
+    reasons.push(
+      `Withheld ${total.qualifiedIcpUnknown} possible ${total.qualifiedIcpUnknown === 1 ? 'match' : 'matches'} from qualifiedIcp. Check the missing or unrecognized industry and stage values before interpreting the affected totals.`,
+    )
   if (total.qualificationUnknown)
     reasons.push(
       'Some contacts lack a recognized qualification stage. Review custom lifecycle mappings.',
@@ -787,6 +838,12 @@ export function analyzeCrmPipeline(input: CrmPipelineInput) {
       attribution,
       qualifiedStage,
       evidence: {
+        ...(industries.size
+          ? {
+              customerFitNote:
+                'qualifiedIcp counts contacts with both a matching industry and a reached qualification stage. qualifiedIcpUnknown counts unresolved combinations among returned contacts. Industry alone cannot establish buyer fit.',
+            }
+          : {}),
         incompleteContacts,
         incompleteDeals,
         incompleteSearch,
