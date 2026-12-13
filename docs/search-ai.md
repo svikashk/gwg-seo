@@ -5,11 +5,10 @@ Google’s generative Web Search results, which earned clicks and where a
 drop warrants a closer look. Start with a verified Search Console property.
 
 ```sh
-gwg-seo auth login
 gwg-seo reports run search.ai-features --params '{"site":"sc-domain:shop.example","startDate":"2026-11-07","endDate":"2026-12-04","limit":25}'
 ```
 
-Replace the property and dates. For a URL-prefix property, use the exact
+Use read-only property access. An existing service account is sufficient. For interactive setup see [Google data](../README.md#google-data). Replace the property and dates. For a URL-prefix property, use the exact
 registered URL including the protocol and trailing slash. The report makes
 read-only Search Console requests. It uses Google API quota and requires no
 paid AI or keyword provider. Keep access tokens and sensitive URLs out of
@@ -176,4 +175,10 @@ different observations. Rates such as `0.25` represent 25%. Change fields
 ending in `Pct` already use percentage units.
 
 After a local build, run `node --test test/search-ai*.mjs` to reproduce
-the fixture checks. Live property verification requires authorized access.
+the fixture checks. With an authorized service account, set GSC_SITE and GOOGLE_APPLICATION_CREDENTIALS and run `node scripts/verify-ai-pages.mjs`. It spends Search Console quota, keeps page rows in memory and prints counts and status only. A cap, missing daily coverage, ambiguous response or failed secondary input prevents a verified comparison.
+
+## Compare the same URLs
+
+On December 13, 2026 I checked a live authorized property for November 11 to December 8 and the preceding 28 days. Search Console returned 106 current AI page rows, 104 prior AI page rows and 270 current Web page rows. No row limit was reached. All current days were present. Of the returned URLs, 63 appeared in both AI lists. I independently summed clicks and impressions from the in-memory responses for those URLs and verified that the report agreed. The remaining 43 current-only and 41 previous-only URLs cannot establish gains or losses on their own. The whole-list percentage change stayed unavailable.
+
+Use `matchedPages.pages`, `previous`, `current`, `clicksChangePct` and `impressionsChangePct` to inspect the intersection. The two impression shares show how much of each period’s observed AI exposure these pages represent. The comparison includes all matching pages before the display limit. Selecting only URLs seen twice can bias the result toward established pages. The scope combines Google AI features. It cannot verify individual citations, identify search prompts or show revenue.

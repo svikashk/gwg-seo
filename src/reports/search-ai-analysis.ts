@@ -242,6 +242,49 @@ export function analyzeAiFeatures(input: AiFeaturesInput) {
   const aiPrevious = before.size ? total(before) : null
   const overallTotal = all.size ? total(all) : null
 
+  // Keep a like-for-like subset separate from whole-list trends. Match
+  // before limiting the displayed tables and never create rows for absences.
+  const commonNow = { clicks: 0, impressions: 0 }
+  const commonBefore = { clicks: 0, impressions: 0 }
+  let commonPages = 0
+  if (
+    compare &&
+    !missingDays &&
+    !capped.ai &&
+    !capped.previousAi &&
+    input.daily !== null
+  ) {
+    for (const [url, current] of now) {
+      const previous = before.get(url)
+      if (!previous) continue
+      add(commonNow, current)
+      add(commonBefore, previous)
+      commonPages++
+    }
+  }
+  const matchedPages =
+    commonPages && aiPrevious
+      ? {
+          pages: commonPages,
+          previous: metrics(commonBefore),
+          current: metrics(commonNow),
+          clicksChangePct: pctChange(commonBefore.clicks, commonNow.clicks),
+          impressionsChangePct: pctChange(
+            commonBefore.impressions,
+            commonNow.impressions,
+          ),
+          previousImpressionShare: share(
+            commonBefore.impressions,
+            aiPrevious.impressions,
+          ),
+          currentImpressionShare: share(
+            commonNow.impressions,
+            aiTotal.impressions,
+          ),
+          scope:
+            'Exact URLs observed in both supplied AI page lists. Omits pages seen in only one window. This selection can bias the result.',
+        }
+      : null
   const pages = [...now.entries()].map(([page, v]) => {
     const ai = metrics(v)
     const web = denominator ? all.get(page) : undefined
@@ -350,6 +393,7 @@ export function analyzeAiFeatures(input: AiFeaturesInput) {
       },
     },
     unmatched: { previousOnly, currentOnly },
+    matchedPages,
     totals: {
       ai: now.size ? aiTotal : { clicks: null, impressions: null, ctr: null },
       previousAi: aiPrevious,

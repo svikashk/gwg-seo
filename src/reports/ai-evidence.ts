@@ -586,7 +586,12 @@ function factKeywords(fact: Fact, brand: Entity) {
     : fact.claim
         .toLowerCase()
         .split(/[^\p{L}]+/u)
-        .filter((w) => w.length >= 4 && !STOP.has(w) && !brandWords.has(w))
+        .filter(
+          (w) =>
+            (w.length >= 4 || /^(?:ceo|cto|cfo|coo|cmo|ipo)$/.test(w)) &&
+            !STOP.has(w) &&
+            !brandWords.has(w),
+        )
   return [...new Set(words.filter(Boolean))].slice(0, 10)
 }
 function relevant(sentence: string, keywords: string[]) {
@@ -596,6 +601,86 @@ function relevant(sentence: string, keywords: string[]) {
     const stem = k.length > 5 ? k.slice(0, Math.max(4, k.length - 3)) : k
     return new RegExp(`(^|[^\\p{L}])${escapeRegex(stem)}`, 'u').test(s)
   })
+}
+
+// Common English signals that even an exact match is unsafe to score.
+// Apply to prices and years too, so "didn't cost $29" cannot contradict $30.
+function ambiguousAssertion(sentence: string) {
+  return (
+    /[?？]|n['’]t\b|\b(?:not|never|no|neither|nor|without|cannot|formerly|previously|used to|once was|no longer|instead of|rather than)\b/i.test(
+      sentence,
+    ) ||
+    /\b(?:deny|denies|denied|denying|rejects?|rejected|disputed?|disputes|refutes?|refuted|debunk(?:s|ed)?|myths?|lies?|misleading|fabricated|rumou?rs?|false(?:ly)?|inaccurate(?:ly)?|incorrect(?:ly)?|untrue|unconfirmed|unverified|wrong(?:ly)?|unclear|unknown|unsure|uncertain|whether|doubts?)\b/i.test(
+      sentence,
+    ) ||
+    /\b(?:if|unless|suppose|assuming|might|may(?!,?\s+\d)|could|would|should|will|plans? to|expects? to|possibly|potentially|reportedly|allegedly|perhaps|probably|apparently|likely|seems?|appears?)\b/i.test(
+      sentence,
+    ) ||
+    /\b(?:unlike|whereas|while|but|or|versus|vs|except|according to|compared (?:to|with))\b/i.test(
+      sentence,
+    )
+  )
+}
+
+// Require a direct relation between two distinct spans. Mere co-occurrence
+// accepts "Acme's partner is based in London" and "Acme is based in Paris
+// and sells in London". Keep unfamiliar phrasing available for review.
+function directTextMatch(
+  sentence: string,
+  brand: Entity,
+  phrase: string,
+  keywords: string[],
+) {
+  const text = sentence.normalize('NFC').replace(/\s+/g, ' ')
+  const names = [brand.name, brand.domain]
+    .filter(Boolean)
+    .map((name) => escapeRegex(name.normalize('NFC')))
+    .sort((a, b) => b.length - a.length)
+  if (!names.length) return false
+  const span = (pattern: string) =>
+    new RegExp(
+      `(?<![\\p{L}\\p{N}\\p{M}_-])(?:${pattern})(?![\\p{L}\\p{N}\\p{M}_-])`,
+      'iu',
+    )
+  const entity = span(names.join('|')).exec(text)
+  const value = span(escapeRegex(phrase.normalize('NFC'))).exec(text)
+  if (!entity || !value) return false
+  const [first, last] =
+    entity.index < value.index ? [entity, value] : [value, entity]
+  const end = first.index + first[0].length
+  if (end > last.index) return false
+  let bridge = text.slice(end, last.index)
+  if (keywords.length) {
+    const topic = span(
+      keywords
+        .map((word) => `${escapeRegex(word.normalize('NFC'))}(?:s|es|ed|ing)?`)
+        .join('|'),
+    )
+    // "Acme is Alice's employer and its CEO is Bob" contains all three
+    // terms. A remote role label cannot establish who holds the role.
+    const prefix = text
+      .slice(0, first.index)
+      .trim()
+      .replace(/\s+of$/i, '')
+    const label = topic.exec(prefix)
+    if (
+      !topic.test(bridge) &&
+      !topic.test(value[0]) &&
+      !(label && label.index + label[0].length === prefix.length)
+    )
+      return false
+    bridge = bridge.replace(topic, ' ')
+  }
+  // Quoted names and punctuation around a label are common in generated text.
+  return (
+    bridge
+      .replace(/['’]s\b/gi, ' ')
+      .replace(
+        /\b(?:a|an|the|is|are|was|were|has|have|been|in|of|at|by|as|on|for|with|from|based|located|called|named|its|offers|provides)\b/gi,
+        ' ',
+      )
+      .replace(/[\s:,*“”"'‘’()]/g, '').length === 0
+  )
 }
 
 export type SentenceCheck = {
@@ -624,9 +709,8 @@ export function checkFact(
   for (const sentence of sentences) {
     if (!relevant(sentence, keywords)) continue
     if (
-      /\b(not|isn’t|isn't|never|no|without|formerly|previously|doesn't|doesn’t|cannot|can't|can’t)\b/i.test(
-        sentence,
-      ) ||
+      mentionIndex(sentence, brand) < 0 ||
+      ambiguousAssertion(sentence) ||
       incomparable(sentence, fact, kind)
     ) {
       checks.push({ sentence, verdict: 'unclear', found: [] })
@@ -635,13 +719,9 @@ export function checkFact(
     if (kind === 'text') {
       checks.push({
         sentence,
-        verdict:
-          mentionIndex(sentence.replace(/\s+/g, ' '), {
-            name: phrase,
-            domain: '',
-          }) >= 0
-            ? 'supports'
-            : 'unclear',
+        verdict: directTextMatch(sentence, brand, phrase, keywords)
+          ? 'supports'
+          : 'unclear',
         found: [],
       })
       continue

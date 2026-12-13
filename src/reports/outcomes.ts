@@ -24,6 +24,13 @@ import {
   type PriorityRow,
   prioritize,
 } from './commercial-priority.js'
+import {
+  conversionCheckpoints,
+  matchesProject,
+  type OutcomeGoal,
+  outcomeGoalSchema,
+  wrongGoal,
+} from './conversion-checkpoints.js'
 import { conversions } from './conversions.js'
 import {
   addDays,
@@ -533,6 +540,7 @@ async function profileReport(
     updateDates?: { date: string; name?: string }[]
     webhookUrl?: string | null
     scheduledNotifications?: boolean
+    outcomeGoal?: OutcomeGoal | null
     format?: 'json' | 'markdown' | 'csv'
   },
   ctx: RunContext,
@@ -544,6 +552,8 @@ async function profileReport(
   const reasons: string[] = []
   if (action === 'set') {
     const { project: _p, action: _a, format: _f, webhookUrl, ...fields } = input
+    if (fields.outcomeGoal && !matchesProject(fields.outcomeGoal, project))
+      throw new GwgError('INVALID_INPUT', wrongGoal)
     if (fields.competitors)
       fields.competitors = fields.competitors.map((c) => {
         const d = c
@@ -614,7 +624,7 @@ async function profileReport(
     )
   if (!project.searchConsoleSite)
     reasons.push(
-      'The project has no Search Console property, so baselines and outcome checks use the web audit only.',
+      'The project has no Search Console property. Search clicks and impressions will be unavailable.',
     )
   const pages = [
     ...profile.conversionPages.map((r) => ({ kind: 'conversion', ...r })),
@@ -1210,13 +1220,44 @@ async function nextReport(
   return r
 }
 
+function checkpointRow(issue: Issue, cp: Checkpoint, conversionOnly: boolean) {
+  const c = cp.conversion
+  return {
+    id: issue.id,
+    code: issue.code,
+    urls: issue.urls.join(' '),
+    shippedAt: issue.shippedAt,
+    day: cp.day,
+    deployment: cp.deployment.status,
+    verdict: cp.search?.verdict ?? '',
+    metric: cp.search?.metric ?? '',
+    changePct: cp.search?.changePct ?? '',
+    yoyAdjustedPts: cp.search?.yearOverYear.adjustedChangePts ?? '',
+    yoyNote: cp.search?.yearOverYear.note ?? cp.searchNote ?? '',
+
+    conversionOnly,
+    eventName: c?.eventName ?? '',
+    channel: c?.channel ?? '',
+    beforeStart: c?.before.startDate ?? '',
+    beforeEnd: c?.before.endDate ?? '',
+    afterStart: c?.after.startDate ?? '',
+    afterEnd: c?.after.endDate ?? '',
+    eventsBefore: c?.before.count ?? '',
+    eventsAfter: c?.after.count ?? '',
+    eventDelta: c?.delta ?? '',
+    eventChangePct: c?.changePct ?? '',
+    eventNote: [c?.before.reason, c?.after.reason].filter(Boolean).join(' '),
+  }
+}
 async function outcomesReport(
   input: {
     project: string
     ids?: string[]
     minImpressions?: number
     minClicks?: number
+    recheckMissingEvents?: boolean
     thresholdPct?: number
+    outcomeGoal?: OutcomeGoal | null
     maxPages?: number
     record?: boolean
     format?: 'json' | 'markdown' | 'csv'
@@ -1242,6 +1283,23 @@ async function outcomesReport(
   if (!profile.updateDates.length)
     reasons.push(
       'GWG SEO does not ship a list of Google updates. Add the update dates you know to the profile (updateDates) to have them flagged on overlapping windows.',
+    )
+  const goal =
+    input.outcomeGoal === undefined ? profile.outcomeGoal : input.outcomeGoal
+  const tracker =
+    goal && matchesProject(goal, project)
+      ? conversionCheckpoints(
+          goal,
+          ctx,
+          at,
+          reasons,
+          input.recheckMissingEvents,
+        )
+      : undefined
+  if (goal && !tracker) reasons.push(wrongGoal)
+  if (tracker)
+    reasons.push(
+      'GA4 uses exact event occurrences in Organic Search sessions on the affected landing paths. Repeats count. The GA4 reporting time zone can differ from Search Console. No lead, revenue or causal lift is inferred.',
     )
   const want = input.ids ? new Set(input.ids) : undefined
   const all = await loadIssues(store, input.project)
@@ -1307,7 +1365,23 @@ async function outcomesReport(
     const next = [7, 28, 56, 90].find(
       (n) => addDays(shippedAt, n) > addDays(today, -3),
     )
+    // Backfill or retry Analytics independently. Do not change the original
+    // Search Console computation time or re-run a completed deployment check.
+    const backfills: Checkpoint[] = []
+    if (tracker) {
+      const eligible = dueCheckpoints(shippedAt, today)
+      for (const cp of issue.checkpoints) {
+        if (
+          !cp.retry &&
+          eligible.includes(cp.day) &&
+          (await tracker.enrich(issue, cp))
+        )
+          backfills.push(cp)
+      }
+    }
     if (!due.length) {
+      if (record && backfills.length) await saveIssue(store, issue)
+      for (const cp of backfills) rows.push(checkpointRow(issue, cp, true))
       results.push({
         id: issue.id,
         status: issue.status,
@@ -1384,6 +1458,8 @@ async function outcomesReport(
         deployment,
         thresholds: guard,
       }
+      if (prior?.conversion) cp.conversion = prior.conversion
+      if (tracker) await tracker.enrich(issue, cp)
       if (prior?.search) {
         cp.search = prior.search
         cp.thresholds = prior.thresholds
@@ -1484,20 +1560,9 @@ async function outcomesReport(
         mv('verified', 'deployment re-check no longer reproduces the finding')
       await saveIssue(store, issue)
     }
+    for (const cp of backfills) rows.push(checkpointRow(issue, cp, true))
     for (const cp of fresh) {
-      rows.push({
-        id: issue.id,
-        code: issue.code,
-        urls: issue.urls.join(' '),
-        shippedAt,
-        day: cp.day,
-        deployment: cp.deployment.status,
-        verdict: cp.search?.verdict ?? '',
-        metric: cp.search?.metric ?? '',
-        changePct: cp.search?.changePct ?? '',
-        yoyAdjustedPts: cp.search?.yearOverYear.adjustedChangePts ?? '',
-        yoyNote: cp.search?.yearOverYear.note ?? cp.searchNote ?? '',
-      })
+      rows.push(checkpointRow(issue, cp, false))
       if (cp.search?.verdict === 'worse')
         findings.push(
           finding(
@@ -1536,8 +1601,17 @@ async function outcomesReport(
           : null,
     })
   }
+  const searchRows = rows.filter((r) => !r.conversionOnly)
+  const converted =
+    tracker?.updates.filter((r) => r.conversion.delta !== null).length ?? 0
+  const goalSummary = tracker
+    ? ` ${converted} of ${tracker.updates.length} organic event checks have both windows. Repeat events count. Timing alone cannot establish cause.`
+    : goal
+      ? ` ${wrongGoal}`
+      : ''
   const summary = shipped.length
-    ? `${shipped.length} shipped issues checked; ${rows.length} new checkpoints. ${rows.filter((r) => r.verdict === 'improved').length} improved, ${rows.filter((r) => r.verdict === 'worse').length} worse, ${rows.filter((r) => r.verdict === 'no clear change').length} no clear change, ${findings.filter((f) => f.code === 'fix-not-deployed').length} not deployed.`
+    ? `${shipped.length} shipped issues checked; ${searchRows.length} new checkpoints. ${searchRows.filter((r) => r.verdict === 'improved').length} improved, ${searchRows.filter((r) => r.verdict === 'worse').length} worse, ${searchRows.filter((r) => r.verdict === 'no clear change').length} no clear change, ${findings.filter((f) => f.code === 'fix-not-deployed').length} not deployed.` +
+      goalSummary
     : 'No shipped issues to check. Mark a fix with issues.update action ship.'
   const r = report(
     'issues.outcomes',
@@ -1548,6 +1622,12 @@ async function outcomesReport(
         guard,
         recorded: record,
         issues: results,
+        ...(tracker
+          ? {
+              conversionUpdates: tracker.updates,
+              conversionWindows: tracker.windows(),
+            }
+          : {}),
         summary,
       },
       input.format,
@@ -1564,6 +1644,22 @@ async function outcomesReport(
         'changePct',
         'yoyAdjustedPts',
         'yoyNote',
+        ...(tracker
+          ? [
+              'conversionOnly',
+              'eventName',
+              'channel',
+              'beforeStart',
+              'beforeEnd',
+              'afterStart',
+              'afterEnd',
+              'eventsBefore',
+              'eventsAfter',
+              'eventDelta',
+              'eventChangePct',
+              'eventNote',
+            ]
+          : []),
       ],
       summary,
     ),
@@ -1628,6 +1724,14 @@ async function progressReport(
         verdict: c.search?.verdict ?? null,
         deployment: c.deployment.status,
       })),
+  )
+  const eventChecks = issues.flatMap((issue) =>
+    issue.checkpoints.flatMap((cp) => {
+      const c = cp.conversion
+      return c && c.computedAt >= since && c.computedAt <= now.toISOString()
+        ? [{ id: issue.id, day: cp.day, conversion: c }]
+        : []
+    }),
   )
   const top = rankIssues(
     issues,
@@ -1757,6 +1861,11 @@ async function progressReport(
   const summary = [
     `Last ${days} days for ${input.project}: ${activity.opened} opened, ${activity.shipped} shipped, ${activity.verified} verified, ${activity.regressed} regressed, ${activity.resolvedObserved} no longer reported. ${outcomes.length} outcome checkpoints reached. ${open} actionable issues; ${cmpText}.`,
     ...(goalText ? [goalText] : []),
+    ...(eventChecks.length
+      ? [
+          `${eventChecks.filter((r) => r.conversion.delta !== null).length} of ${eventChecks.length} recent organic event checks include both windows. Overlapping pages or periods can count the same action more than once. Review each fix separately.`,
+        ]
+      : []),
     ...top.map(
       (t) =>
         `${t.rank}. ${t.code} on ${t.urls[0] ?? ''} (score ${t.score}): ${t.change}`,
@@ -1802,6 +1911,7 @@ async function progressReport(
         open,
         next: top,
         ...(goal ? { conversionGoal: goal } : {}),
+        ...(eventChecks.length ? { conversionChecks: eventChecks } : {}),
         baseline: compare,
         webhook: webhook ?? null,
         summary,
@@ -1874,6 +1984,7 @@ export const reports = [
         .describe(
           'Search update dates you know about; flagged on overlapping outcome windows',
         ),
+      outcomeGoal: outcomeGoalSchema,
       scheduledNotifications: z
         .boolean()
         .optional()
@@ -2010,7 +2121,7 @@ export const reports = [
     category: 'reporting',
     requires: ['snapshots', 'google-search-console', 'web'],
     description:
-      'For shipped fixes at 7, 28, 56 and 90 days: confirms the fix is live by re-running the check that raised it, and compares equal Search Console windows before and after with a noise guard and a year-over-year adjustment.',
+      'For shipped fixes at 7, 28, 56 and 90 days: confirms the fix is live by re-running the check that raised it, and compares equal Search Console windows before and after with a noise guard and a year-over-year adjustment. Optionally compare the confirmed GA4 event for organic landings.',
     schema: z.strictObject({
       project: projectName,
       ids: z
@@ -2018,6 +2129,13 @@ export const reports = [
         .min(1)
         .max(200)
         .optional(),
+      outcomeGoal: outcomeGoalSchema,
+      recheckMissingEvents: z
+        .boolean()
+        .optional()
+        .describe(
+          'Recheck unavailable organic event counts for an unchanged goal. Keeps completed windows.',
+        ),
       minImpressions: z
         .number()
         .int()

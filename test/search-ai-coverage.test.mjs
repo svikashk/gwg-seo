@@ -323,3 +323,80 @@ test('very long URLs preserve full totals and pre-display list sizes within outp
   assert.ok(r.data.topPages.length > 0 && r.data.topPages.length < 500)
   assert.match(r.coverage.reasons.join(' '), /output limit/)
 })
+
+test('matched cohorts compare only the URL intersection before display limits and flag selection bias', () => {
+  const a = analyze({
+    ai: [
+      page(3, 90),
+      page(2, 10),
+      page(10, 200, 'pricing'),
+      page(100, 700, 'new'),
+    ],
+    previousAi: [page(10, 200), page(20, 300, 'pricing'), page(3, 500, 'old')],
+    limit: 1,
+  })
+  assert.equal(a.topPages.length, 1)
+  assert.equal(a.totals.aiClicksChangePct, null)
+  const m = a.matchedPages
+  assert.equal(m.pages, 2)
+  assert.equal(m.current.clicks, 15)
+  assert.equal(m.previous.clicks, 30)
+  assert.equal(m.clicksChangePct, -50)
+  assert.equal(m.impressionsChangePct, -40)
+  assert.equal(m.previousImpressionShare, 0.5)
+  assert.equal(m.currentImpressionShare, 0.3)
+  assert.match(m.scope, /bias/)
+  assert.equal(
+    analyze({ previousAi: [page(0, 0)] }).matchedPages.clicksChangePct,
+    null,
+  )
+  for (const options of [
+    { previousAi: [page(3, 15, 'other')] },
+    { daily: [] },
+    { daily: null },
+    { capped: { previousAi: true } },
+    { capped: { ai: true } },
+    { periods: { current } },
+  ]) {
+    assert.equal(analyze(options).matchedPages, null)
+  }
+})
+
+test('the live verifier reproduces matched sums without retaining page names', async () => {
+  const { verifyAiPages } = await import('../scripts/verify-ai-pages.mjs')
+  const r = await verifyAiPages(site, {
+    now: new Date('2026-12-13T00:00:00Z'),
+    google: {
+      accessToken: 'fixture',
+      fetch: async (_url, init) => {
+        const q = JSON.parse(init.body)
+        const earlier = q.startDate === '2026-10-14'
+        const ai = q.scope === 'generativeAi'
+        let values
+        if (q.dimensions[0] === 'date')
+          values = Array.from({ length: 28 }, (_, i) =>
+            raw(
+              new Date(Date.parse(q.startDate) + i * 86400000)
+                .toISOString()
+                .slice(0, 10),
+            ),
+          )
+        else
+          values = [
+            raw('https://example.org/hidden', earlier ? 1 : 2, 10),
+            raw(
+              `https://example.org/${earlier ? 'yesterday' : 'today'}`,
+              3,
+              10,
+            ),
+          ]
+        if (ai) for (const row of values) delete row.position
+        return Response.json({ rows: values })
+      },
+    },
+  })
+  assert.equal(r.status, 'ok')
+  assert.equal(r.matched, 1)
+  assert.equal(r.aggregateChange, false)
+  assert.doesNotMatch(JSON.stringify(r), /hidden|fixture|example.org/)
+})

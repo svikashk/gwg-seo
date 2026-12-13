@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { Finding, Report } from '../model.js'
+import type { ConversionCheck, OutcomeGoal } from './conversion-checkpoints.js'
 
 /* ------------------------------ types ------------------------------ */
 
@@ -33,6 +34,7 @@ export type Profile = {
   updateDates: { date: string; name?: string }[]
   webhookUrl?: string
   scheduledNotifications?: boolean
+  outcomeGoal?: OutcomeGoal | null
   baseline?: Baseline
   baselines?: Baseline[]
   lastAudit?: { at: string; score: number }
@@ -97,6 +99,7 @@ export type Checkpoint = {
     caveats: string[]
   }
   searchNote?: string
+  conversion?: ConversionCheck
 }
 export type HistoryEntry = {
   at: string

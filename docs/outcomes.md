@@ -125,3 +125,7 @@ Alerts can disclose page paths and issue codes. Weekly JSON also includes activi
 ## Reproduce the fixture checks
 
 From the repository root, run `npm run build`, then `node --test test/outcomes.test.mjs`. The tests use temporary storage, a loopback HTTP server, a local webhook receiver, injected dates and simulated Google responses. The scheduler runs in-process. No live Google account, external endpoint or installed system job is required.
+
+## Organic event comparisons
+
+Use [the checkpoint guide](organic-checkpoints.md) to compare a confirmed GA4 event before and after a shipment. This is optional and independent of the search verdict.

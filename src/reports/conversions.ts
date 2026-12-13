@@ -14,7 +14,7 @@ import {
 
 const eventPattern = /^[\p{L}][\p{L}\p{N}_]{0,39}$/u
 const maxRows = 500
-const eventSchema = z
+export const eventSchema = z
   .string()
   .regex(
     eventPattern,
@@ -192,7 +192,7 @@ export async function conversionEvents(
 const redacted = '[redacted]'
 // Paths are useful for editing. Omit account routes, personal identifiers
 // and query parameters before even constructing the output rows.
-function pathOnly(raw: string) {
+export function pathOnly(raw: string) {
   const path = raw.split(/[?#]/, 1)[0] ?? ''
   if (!path || path === '(not set)' || path === '(other)')
     return path || '(not set)'

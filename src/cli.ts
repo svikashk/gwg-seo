@@ -3,6 +3,7 @@ import { appendFile, open, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
+import { configureCheckpoints } from './checkpoint-setup.js'
 import { configureConversions } from './conversion-setup.js'
 import { loginGoogle } from './google.js'
 import { importSearchCsv } from './import.js'
@@ -32,6 +33,7 @@ const help = `GWG SEO: local website audits and search reports
   gwg-seo reports run <id> --params '{}' Run a report
   gwg-seo project add <name> --url <url> Save a local project
   gwg-seo project list|show|remove [name]
+  gwg-seo project checkpoints <name> [--clear]   Set up organic GA4 outcome checks
   gwg-seo project today <name>               Choose the outcome for today's priorities
   gwg-seo project conversions <name>         Choose a GA4 event with a preview
     [--property ID] [--event NAME] [--label TEXT] [--confirm] or --clear --confirm
@@ -309,13 +311,24 @@ async function main() {
     }
   }
   if (command === 'project') {
-    if (action === 'today') {
+    if (action === 'today' || action === 'checkpoints') {
       exact(3)
       const prompt =
         process.stdin.isTTY && process.stderr.isTTY
           ? createInterface({ input: process.stdin, output: process.stderr })
           : undefined
       try {
+        if (action === 'checkpoints') {
+          await emit(
+            await configureCheckpoints(
+              store,
+              requireValue(name, 'project name'),
+              !!flags.clear,
+              prompt ? (q) => prompt.question(q) : undefined,
+            ),
+          )
+          return
+        }
         const result = await today(
           requireValue(name, 'project name'),
           { store, google: { store } },

@@ -281,7 +281,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `crm.organic-pipeline` | hubspot, salesforce, google-search-console | Compare CRM source and landing page cohorts from HubSpot, Salesforce or an offline export. Filter to organic search, define qualification and ICP, and review pipeline alongside optional Search Console ranking losses. |
 | `issues.list` | snapshots | List issues in a project ledger, optionally filtered by status, with their evidence, change and history. |
 | `issues.next` | snapshots | What to work on today for the most organic growth: the top issue and two alternates, each with evidence, affected URLs, the exact change, an expected click range, confidence, effort and a why that cites the data and past outcomes. Optionally prioritize comparable pages using a saved organic GA4 event or CRM cohort. |
-| `issues.outcomes` | snapshots, google-search-console, web | For shipped fixes at 7, 28, 56 and 90 days: confirms the fix is live by re-running the check that raised it, and compares equal Search Console windows before and after with a noise guard and a year-over-year adjustment. |
+| `issues.outcomes` | snapshots, google-search-console, web | For shipped fixes at 7, 28, 56 and 90 days: confirms the fix is live by re-running the check that raised it, and compares equal Search Console windows before and after with a noise guard and a year-over-year adjustment. Optionally compare the confirmed GA4 event for organic landings. |
 | `issues.sync` | web, snapshots | Run the web audit (plus the search action list and conversion page index checks when Search Console is configured) and keep a local issue ledger: new findings open, repeated ones update, only explicitly rechecked findings close, and fixed ones that come back are flagged as regressions. |
 | `issues.update` | snapshots | Accept, dismiss (with a reason), reopen or mark an issue shipped (with date, note and optional commit URL). Dismissed issues stay dismissed across syncs. |
 | `project.baseline` | snapshots, google-search-console, web | Capture a dated baseline for a saved project: Search Console totals and conversion page clicks when a property is configured, otherwise the scored web audit. Later progress reports compare against it. |
@@ -351,7 +351,11 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 Use `reports describe <id>` for the exact input schema. `reports run <id>
 --params '<json>'` supports every declared input. Unknown properties are rejected.
 
+For answer analysis, see the [AI fact review guide](docs/ai-fact-evidence.md) for currency, statement attribution, negation and language limits.
+
 ## Google data
+
+With a confirmed event, run `gwg-seo project checkpoints example` to opt into [organic event comparisons](docs/organic-checkpoints.md) for affected landing pages. Deployment verification and Search Console outcomes stay independent. The [read-only verification guide](docs/google-verification.md) separates live results from fixtures.
 
 A live read-only check on December 13, 2026 used a GWG service account. Search Console and GA4 both returned landing pages. The overview returned page changes. The decay and AI referral reports had no qualifying rows for that week. URL Inspection returned one indexed-record response for a URL in that sample. Interactive OAuth remains fixture-tested.
 

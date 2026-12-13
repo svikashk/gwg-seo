@@ -18,6 +18,7 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 - [x] Test HubSpot contact and association reads live with a limited authorized cohort. Distinguish a recorded conversion URL from first touch. Test positive multi-contact deals, ICP, assistant attribution, costs, risk and mixed currencies with synthetic HubSpot and offline exports. See docs/crm.md.
 - [x] Add explicit GA4 event selection, local confirmation, weekly progress, an aggregate browser import and a read-only Salesforce option. Live GA4 discovery and page_view reconciliation passed. Salesforce mappings and role-based attribution passed with fixtures.
 - [x] Add a guided daily decision using the confirmed GA4 event or a saved CRM measure. Compare only matched pages, with explicit consent for a new GA4 read and local save. See docs/commercial-priority.md.
+- [x] Add optional GA4 organic event checks at all four deadlines with independent retries. Test the scheduled flow using fixtures. Reconcile the live page_view control in two seven-day windows across 18 and 23 organic paths. See docs/google-verification.md.
 - [ ] Verify Salesforce with authorized access. Validate positive deal attribution on authorized complete real cohorts. Verify deployment effects and observe the actual 7, 28, 56 and 90 day windows when changes have shipped. No scheduled service or external webhook has been activated by the test suite.
 
 ## 03 / Search, competitive and AI intelligence
@@ -25,6 +26,7 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 - [x] Exercise segments, decay, CTR, overlap, anomalies, update windows, surfaces, seasonality, weighted decisions and forecasts. See docs/search-analysis.md.
 - [x] Implement and test provider adapters, estimate previews, competitor history and monitoring, gaps, clusters, briefs, questions, mentions, link opportunities and local comparisons with fixtures. See docs/competitive-research.md.
 - [x] Separate generated text, observed retrieval, queries, citations, URL verification and referral conversions. Test repeated observations, fact review, answer changes, outreach and commercial priority. See docs/ai-commercial.md.
+- [x] Verify Search Console AI feature traffic using an authorized 28-day live read. Reconcile 63 matched URLs page by page across the two periods. Withhold a change for the full page lists because membership differed. This does not test an answer engine or verify citations.
 - [ ] Live search-backed provider measurements require approved spend and keys. Compare observed answers, citations, resolved destinations and incomplete samples. Copilot coverage uses exported Bing evidence. Direct Copilot answer sampling is unavailable here.
 
 ## 04 / Distribution and proof
