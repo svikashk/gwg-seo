@@ -404,7 +404,18 @@ async function attachTraffic(
     const w = resolveWindow({}, ctx)
     const f = await pageFetcher(ctx, site)(w)
     reasons.push(...f.reasons)
-    const byPage = new Map(f.rows.map((r) => [r.page ?? '', r]))
+    const byPage = new Map<string, Row>()
+    const duplicates = new Set<string>()
+    for (const row of f.rows) {
+      if (!row.page) continue
+      if (byPage.has(row.page)) duplicates.add(row.page)
+      byPage.set(row.page, row)
+    }
+    for (const url of duplicates) byPage.delete(url)
+    if (duplicates.size)
+      reasons.push(
+        'Search Console returned duplicate page rows. Traffic for those pages stays unknown.',
+      )
     for (const o of observed) {
       if (!o.urls.length || o.urls.some((u) => !byPage.has(u))) {
         reasons.push(
@@ -414,7 +425,7 @@ async function attachTraffic(
       }
       let clicks = 0,
         impressions = 0
-      for (const u of o.urls) {
+      for (const u of new Set(o.urls)) {
         const r = byPage.get(u)
         if (r) {
           clicks += r.clicks
@@ -1272,6 +1283,64 @@ async function updateReport(
   })
 }
 
+// Use one recent, complete 28-day window across the actionable ledger. Keep
+// older observations intact on disk for history, but never mix periods today.
+function rankingScope(issues: Issue[], today: string) {
+  const open = issues.filter((i) =>
+    ['open', 'accepted', 'regressed'].includes(i.status),
+  )
+  const candidates = open.filter((i) => i.traffic)
+  const comparable = candidates.filter(
+    ({ traffic: t }) =>
+      t &&
+      calendarDay.safeParse(t.endDate).success &&
+      t.endDate >= addDays(today, -7) &&
+      t.endDate <= addDays(today, -3) &&
+      t.startDate === addDays(t.endDate, -27) &&
+      Number.isFinite(t.clicks) &&
+      t.clicks >= 0 &&
+      Number.isFinite(t.impressions) &&
+      t.impressions >= 0,
+  )
+  const endDate = comparable
+    .flatMap((i) => (i.traffic ? [i.traffic.endDate] : []))
+    .sort()
+    .at(-1)
+  const matched = new Set(
+    comparable.filter((i) => i.traffic?.endDate === endDate),
+  )
+  const excluded = new Set(candidates.filter((i) => !matched.has(i)))
+  return {
+    scoped: issues.map((i) =>
+      excluded.has(i) ? { ...i, traffic: undefined } : i,
+    ),
+    scope: {
+      startDate: endDate ? addDays(endDate, -27) : null,
+      endDate: endDate ?? null,
+      matched: matched.size,
+      excluded: excluded.size,
+      missing: open.length - candidates.length,
+    },
+  }
+}
+
+function rankingCoverage(scope: ReturnType<typeof rankingScope>['scope']) {
+  const reasons: string[] = []
+  const notes = [
+    RANK_FORMULA,
+    'Click ranges illustrate a scenario using the finding family and affected pages. They cannot predict results.',
+  ]
+  if (scope.excluded)
+    reasons.push(
+      `Excluded traffic from ${scope.excluded} issues with old, mismatched or invalid observations. Run issues.sync to refresh the ledger.`,
+    )
+  if (scope.missing)
+    reasons.push(
+      `Traffic is unknown on ${scope.missing} actionable issues. Ranking uses the available issue evidence.`,
+    )
+  return { reasons, notes }
+}
+
 async function nextReport(
   input: {
     project: string
@@ -1287,24 +1356,23 @@ async function nextReport(
   const issues = await loadIssues(store, input.project)
   const past = pastOutcomes(issues)
   const cal = calibrate(past)
-  const base = rankIssues(issues, profile, cal)
+  const { scoped, scope } = rankingScope(issues, todayOf(ctx))
+  const { reasons, notes } = rankingCoverage(scope)
+  const base = rankIssues(scoped, profile, cal)
   const comparison = input.commercial
     ? await prioritize(
         store,
         project,
-        issues,
+        scoped,
         base,
         input.commercial,
         todayOf(ctx),
+        scope.excluded > 0,
       )
     : undefined
   const ranked: PriorityRow[] = comparison?.ranked ?? base
   const commercial = comparison?.commercial
   const picks = ranked.slice(0, 1 + (input.alternates ?? 2))
-  const reasons = [
-    RANK_FORMULA,
-    'Expected clicks are a heuristic range from the finding family and the affected pages, not a forecast.',
-  ]
   if (!issues.length)
     reasons.push('The ledger is empty. Run issues.sync first.')
   const [top, ...alts] = picks
@@ -1330,7 +1398,14 @@ async function nextReport(
       ' issues. ' +
       commercial.reason
     : baseSummary
-  if (commercial) reasons.push(commercial.reason)
+  if (commercial) {
+    if (commercial.applied) notes.push(commercial.reason)
+    else reasons.push(commercial.reason)
+    if (commercial.applied && commercial.matched < ranked.length)
+      reasons.push(
+        'Some issues lacked comparable commercial evidence. Their original positions are unchanged.',
+      )
+  }
   const r = report(
     'issues.next',
     render(
@@ -1339,6 +1414,7 @@ async function nextReport(
         today: top ?? null,
         alternates: alts,
         actionable: ranked.length,
+        trafficScope: scope,
         pastOutcomes: past.length,
         calibration: cal,
         formula: RANK_FORMULA,
@@ -1373,6 +1449,8 @@ async function nextReport(
       summary,
     ),
     reasons,
+    [],
+    notes,
   )
   if (!issues.length) r.coverage.status = 'unavailable'
   return r
@@ -1843,7 +1921,8 @@ async function progressReport(
   const days = input.days ?? 7
   const now = ctx.now ?? new Date()
   const since = new Date(now.getTime() - days * 86_400_000).toISOString()
-  const reasons: string[] = []
+  const { scoped, scope } = rankingScope(issues, todayOf(ctx))
+  const { reasons, notes } = rankingCoverage(scope)
   const moved = (to: IssueStatus) =>
     issues.filter((i) =>
       i.history.some(
@@ -1891,7 +1970,7 @@ async function progressReport(
     }),
   )
   const top = rankIssues(
-    issues,
+    scoped,
     profile,
     calibrate(pastOutcomes(issues)),
   ).slice(0, 3)
@@ -1990,6 +2069,7 @@ async function progressReport(
         {
           property: project.analyticsProperty,
           eventName: name,
+          summaryOnly: true,
           startDate,
           endDate,
         },
@@ -1999,18 +2079,24 @@ async function progressReport(
         observed: boolean
         totals: { count: number | null; keyEvents: number | null }
         thresholded: boolean
+        rowCountKnown: boolean
         sampled: boolean
         truncated: boolean
         groupedOther: boolean
       }
       const limited =
-        d.thresholded || d.sampled || d.truncated || d.groupedOther
+        !d.rowCountKnown ||
+        d.thresholded ||
+        d.sampled ||
+        d.truncated ||
+        d.groupedOther
       goal = {
         ...goal,
         observed: d.observed,
         count: d.totals.count,
         keyEvents: d.totals.keyEvents,
         limited,
+        rowCountKnown: d.rowCountKnown,
       }
       goalText = `GA4 ${label} (${startDate} to ${endDate}): ${d.totals.count ?? 'unknown'} occurrences across all channels${limited ? ' in limited rows' : ''}. Repeat actions can count more than once.`
       reasons.push(...observed.coverage.reasons)
@@ -2087,6 +2173,7 @@ async function progressReport(
         outcomes,
         open,
         next: top,
+        trafficScope: scope,
         ...(goal ? { conversionGoal: goal } : {}),
         ...(eventChecks.length ? { conversionChecks: eventChecks } : {}),
         baseline: compare,
@@ -2099,6 +2186,8 @@ async function progressReport(
       summary,
     ),
     reasons,
+    [],
+    notes,
   )
   if (!issues.length) {
     r.coverage.status = 'unavailable'

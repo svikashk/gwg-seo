@@ -194,6 +194,9 @@ I also tested the HubSpot reader on an authorized small cohort. The contact sear
 
 ## Worked examples and verification
 
+- [How to check search coverage and missing comparisons](docs/search-coverage.md)
+- [When commercial evidence changes today's ranking](docs/priority-scope.md)
+- [Citations, missing samples and GA4 referrals](docs/citation-ledger.md)
 - [Commercial priorities for AI answers and citation gaps](docs/ai-commercial.md)
 - [Domain registration and favicon discovery](docs/site-identifiers.md)
 - [Reproducible comparison with the 0.5.0 candidate](docs/benchmark.md)

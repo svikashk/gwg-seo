@@ -63,3 +63,7 @@ distinct leads, revenue or correct tag timing.
 **Copy this prompt**
 
 > Use @getwickedgrowth/seo from a local source checkout. Run the offline Google verifier fixtures. For a live read, wait for authorization and my chosen GA4 event. Return the status of each check, distinguish empty, skipped and incomplete evidence, and tell me whether a positive key-event count reconciled. Keep identifiers private. Do not save a goal or change Google settings.
+
+## December 13, 2026 read-only check
+
+I used authorized service-account access. Search Console returned 100 rows at the configured cap, one URL inspection and 20 overview rows with coverage limits. The decay sample returned no candidates. GA4 returned 25 analytics rows and eight event names. I filtered on `page_view` as a technical control and reconciled 136 breakdown rows and two distinct seven-day Organic Search windows with 18 and 23 paths respectively. I saved no goal. The sample had no positive key-event count for this control and no assistant referrals. Positive examples for those branches still rely on fixtures. This check did not exercise desktop OAuth.

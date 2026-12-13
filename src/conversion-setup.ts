@@ -1,5 +1,5 @@
 import { GwgError } from './model.js'
-import { conversions } from './reports/conversions.js'
+import { conversions, triggerGuidance } from './reports/conversions.js'
 import type { RunContext } from './reports/shared.js'
 import { LocalStore } from './store.js'
 
@@ -19,6 +19,9 @@ type Preview = {
   totals: { count: number | null; keyEvents: number | null }
   startDate: string
   endDate: string
+  byChannel: { channel: string; count: number }[]
+  countScope: 'requested-breakdown' | 'returned-rows'
+  rowCountKnown: boolean
   truncated: boolean
   thresholded: boolean
   sampled: boolean
@@ -89,7 +92,7 @@ export async function configureConversions(
   const read = async (eventName?: string) => {
     const input = conversions.schema.safeParse({
       property,
-      ...(eventName ? { eventName } : { discovery: true }),
+      ...(eventName ? { eventName, summaryOnly: true } : { discovery: true }),
     })
     if (!input.success)
       throw new GwgError(
@@ -97,7 +100,7 @@ export async function configureConversions(
         'Check property and exact event name.',
       )
     const result = await conversions.run(input.data, { ...ctx, store })
-    return result.data as Preview
+    return { ...(result.data as Preview), coverage: result.coverage }
   }
   let eventName = options.eventName
   if (!eventName) {
@@ -113,6 +116,8 @@ export async function configureConversions(
         startDate,
         endDate,
         truncated: discovery.truncated,
+        rowCountKnown: discovery.rowCountKnown,
+        coverage: discovery.coverage,
         nextStep: events.length
           ? `${question} Preview it with --event NAME.`
           : 'No recent events found. Check tracking, access and the reporting window. Your saved choice is unchanged.',
@@ -132,7 +137,8 @@ export async function configureConversions(
             `GA4 property ${property}   ${startDate} to ${endDate}`,
             `Current local choice for ${current.name} is ${current.conversionEvent ?? 'unset'}.`,
             ...lines,
-            ...(discovery.truncated ||
+            ...(!discovery.rowCountKnown ||
+            discovery.truncated ||
             discovery.groupedOther ||
             discovery.thresholded ||
             discovery.sampled
@@ -174,8 +180,16 @@ export async function configureConversions(
     sampled,
     groupedOther,
   } = preview
+  const organic =
+    preview.byChannel.find((group) => group.channel === 'organic')?.count ??
+    null
   const result = {
     ...unchanged,
+    countScope: preview.countScope,
+    coverage: preview.coverage,
+    rowCountKnown: preview.rowCountKnown,
+    organicOccurrences: organic,
+    triggerCheck: triggerGuidance(eventName),
     property,
     eventName,
     startDate,
@@ -193,17 +207,15 @@ export async function configureConversions(
       nextStep:
         'No positive occurrences observed. Check the trigger and event name. Your previous choice is unchanged.',
     }
-  const partial = thresholded || truncated || sampled || groupedOther
-  const warning = partial
-    ? 'GA4 coverage is limited. The counts cover only returned rows.'
-    : 'Counts can include repeated actions by the same person.'
-  const common =
-    /^(page_view|session_start|user_engagement|first_visit|scroll|form_start|click)$/.test(
-      eventName,
-    )
-  const triggerCheck = common
-    ? ' This often records browsing or an attempt. Check whether it really marks success.'
-    : ''
+  const coverageNote =
+    preview.countScope === 'returned-rows'
+      ? 'GA4 coverage is limited. Counts cover only returned rows. '
+      : ''
+  const organicNote =
+    organic === null
+      ? 'No Organic Search row was returned. Its count is unknown.'
+      : `Organic Search accounted for ${organic} of these occurrences.`
+  const warning = `${coverageNote}${organicNote} Repeat actions can count more than once. ${triggerGuidance(eventName)}`
   let label =
     options.label?.trim() ||
     (property === current.analyticsProperty &&
@@ -214,7 +226,7 @@ export async function configureConversions(
     label =
       (
         await ask(
-          `${eventName} recorded ${totals.count} occurrences and ${totals.keyEvents ?? 'unknown'} key events. ${warning}${triggerCheck}\nWhat does a successful ${eventName} mean? Use a business label without personal data, or press Enter for ${label ?? eventName}. `,
+          `${eventName} recorded ${totals.count} occurrences across returned channels and ${totals.keyEvents ?? 'unknown'} key events. ${warning}\nWhat does a successful ${eventName} mean? Use a business label without personal data, or press Enter for ${label ?? eventName}. `,
         )
       ).trim() || label
   }

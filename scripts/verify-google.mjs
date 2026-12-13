@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ga4Rows } from '../dist/google.js'
-import { LocalStore, runReport } from '../dist/index.js'
+import { coverageGaps, LocalStore, runReport } from '../dist/index.js'
 
 const amount = (value) => Number.isFinite(value) && value >= 0
 const occurrences = (value) => amount(value) && Number.isSafeInteger(value)
@@ -18,6 +18,7 @@ const limited = (metadata) =>
   )
 const incomplete = (data, rows) =>
   !data.observed ||
+  !data.rowCountKnown ||
   data.truncated ||
   data.thresholded ||
   data.sampled ||
@@ -72,6 +73,7 @@ async function exactEvent(property, eventName, dates, google, includeKeys) {
     google,
   )
   if (
+    !result.rowCountKnown ||
     limited(result.metadata) ||
     result.rows.some((r) => r.eventName === '(other)')
   )
@@ -121,7 +123,8 @@ export async function verifyGoogle({ site, property, eventName }, ctx) {
     status,
     rows: rows.length,
     coverage: r.coverage.status,
-    notes: r.coverage.reasons.length,
+    notes: r.coverage.notes?.length ?? 0,
+    limits: coverageGaps(r.coverage).length,
   })
   const maxRows = 100
   let url
@@ -197,9 +200,7 @@ export async function verifyGoogle({ site, property, eventName }, ctx) {
     return summary(
       r,
       rows,
-      !rows.length ||
-        limited(metadata) ||
-        (totalRows == null ? rows.length >= maxRows : totalRows !== rows.length)
+      !rows.length || limited(metadata) || totalRows !== rows.length
         ? 'incomplete'
         : 'ok',
     )
@@ -207,11 +208,14 @@ export async function verifyGoogle({ site, property, eventName }, ctx) {
   await check('search.ai-referrals', async () => {
     const r = await read('search.ai-referrals', { property, ...dates, maxRows })
     const { byAssistant } = r.data
+    if (byAssistant.some((x) => x.sessions === null))
+      return summary(r, byAssistant, 'incomplete')
     assert.ok(byAssistant.every((x) => amount(x.sessions)))
     return summary(
       r,
       byAssistant,
-      r.coverage.status === 'unavailable'
+      r.coverage.status === 'unavailable' ||
+        (byAssistant.length && coverageGaps(r.coverage).length)
         ? 'incomplete'
         : byAssistant.length
           ? 'ok'

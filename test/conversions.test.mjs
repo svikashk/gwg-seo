@@ -52,6 +52,7 @@ async function local(t) {
   return store
 }
 const discover = {
+  rowCount: 3,
   rows: [
     row(['demo_submit'], 12, 10),
     row(['page_view'], 845, 0),
@@ -64,6 +65,7 @@ const events = [
   { name: 'demo_submit', count: 12, keyEvents: 10 },
 ]
 const preview = {
+  rowCount: 4,
   rows: [
     row(['/pricing', 'google', 'Organic Search'], 6, 5),
     row(['/demo', 'chatgpt.com', 'Referral'], 3, 3),
@@ -431,4 +433,95 @@ test('weekly progress uses the saved goal, reports all returned channels, and pr
   assert.equal(missing.data.conversionGoal.observed, false)
   assert.equal(missing.data.conversionGoal.count, null)
   assert.equal((await store.project(project)).conversionEvent, eventName)
+})
+
+test('a missing provider total preserves observed counts but marks weekly summaries and saved evidence limited', async (t) => {
+  const store = await local(t)
+  const reply = { rows: preview.rows }
+  const ctx = { ...fixture(reply, reply), store }
+  const r = await runReport(id, { project }, ctx)
+  assert.equal(r.data.countScope, 'returned-rows')
+  assert.equal(r.data.rowCountKnown, false)
+  assert.equal(r.data.returnedRows, 4)
+  assert.equal(r.coverage.status, 'partial')
+  assert.match(r.coverage.reasons.join(' '), /omitted its row count/)
+  assert.equal(r.data.totals.count, 12)
+  const weekly = await runReport('reporting.progress', { project }, ctx)
+  assert.equal(weekly.data.conversionGoal.limited, true)
+  assert.equal(weekly.data.conversionGoal.rowCountKnown, false)
+})
+test('mismatched headers, contradictory totals, repeated cells and malformed coverage fail before saving', async (t) => {
+  const store = await local(t)
+  for (const extra of [
+    {
+      dimensionHeaders: [
+        { name: 'landingPage' },
+        { name: 'sessionDefaultChannelGroup' },
+        { name: 'sessionSource' },
+      ],
+    },
+    { metricHeaders: [{ name: 'keyEvents' }, { name: 'eventCount' }] },
+    { rowCount: 1 },
+    { rowCount: 4.5 },
+    { rowCount: '4' },
+    { rows: [preview.rows[0], preview.rows[0]] },
+    { metadata: { samplingMetadatas: 'unknown' } },
+    { metadata: { subjectToThresholding: 'false' } },
+  ]) {
+    await assert.rejects(
+      runReport(
+        id,
+        { project, eventName: 'purchase', remember: true },
+        { ...fixture({ ...preview, ...extra }), store },
+      ),
+      { code: 'GOOGLE_RESPONSE' },
+    )
+  }
+  assert.equal((await store.project(project)).conversionEvent, eventName)
+})
+
+test('compact event preview in local MCP agrees with the library without sharing landing pages or sources', async (t) => {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
+  const { InMemoryTransport } = await import(
+    '@modelcontextprotocol/sdk/inMemory.js'
+  )
+  const { createMcpServer } = await import('../dist/mcp.js')
+  const store = await local(t)
+  const ctx = { store, ...fixture(discover, preview, preview) }
+  const client = new Client({ name: 'fixture', version: '1' })
+  const server = createMcpServer(ctx)
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await Promise.all([server.connect(a), client.connect(b)])
+  t.after(() => client.close())
+  const ask = async (name, args) => {
+    const res = await client.callTool({ name, arguments: args })
+    assert.ok(!res.isError)
+    return JSON.parse(res.content[0].text)
+  }
+  const schema = await ask('seo_describe', { id })
+  assert.match(JSON.stringify(schema), /summaryOnly/)
+  const prompt = await ask('seo_run', {
+    id,
+    params: { project, discovery: true, summaryOnly: true },
+  })
+  assert.equal(prompt.data.eventName, null)
+  assert.deepEqual(prompt.data.events, events)
+  const initial = await store.project(project)
+  const short = await ask('seo_run', {
+    id,
+    params: { project, eventName: 'sign_up', summaryOnly: true },
+  })
+  const full = await runReport(id, { project, eventName: 'sign_up' }, ctx)
+  assert.equal(short.data.returnedRows, 4)
+  assert.equal(short.data.summaryOnly, true)
+  assert.equal(short.coverage.status, 'complete')
+  assert.deepEqual(short.data.rows, [])
+  assert.deepEqual(short.data.totals, full.data.totals)
+  assert.deepEqual(short.data.byChannel, full.data.byChannel)
+  assert.doesNotMatch(
+    JSON.stringify(short),
+    /\/pricing|chatgpt\.com|newsletter|\/article/,
+  )
+  assert.deepEqual(await store.project(project), initial)
+  assert.deepEqual(await store.ids('snapshot-'), [])
 })

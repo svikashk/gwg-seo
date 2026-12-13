@@ -752,7 +752,57 @@ export async function ga4Rows(
     throw new GwgError('GOOGLE_RESPONSE', 'Analytics rows were not an array.')
   const dims = request.dimensions.map((d) => d.name),
     mets = request.metrics.map((m) => m.name)
-  const rows = ((data.rows ?? []) as unknown[]).slice(0, limit).map((raw) => {
+  const input = (data.rows ?? []) as unknown[]
+  if (input.length > limit)
+    throw new GwgError(
+      'GOOGLE_RESPONSE',
+      'Analytics returned more rows than requested.',
+    )
+  for (const [headers, names] of [
+    [data.dimensionHeaders, dims],
+    [data.metricHeaders, mets],
+  ] as const) {
+    if (
+      headers !== undefined &&
+      (!Array.isArray(headers) ||
+        headers.length !== names.length ||
+        headers.some((h, i) => h?.name !== names[i]))
+    )
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Analytics returned different headers than requested. Check the property and retry.',
+      )
+  }
+  const rowCountKnown = data.rowCount !== undefined
+  if (
+    rowCountKnown &&
+    (typeof data.rowCount !== 'number' ||
+      !Number.isSafeInteger(data.rowCount) ||
+      data.rowCount < input.length)
+  )
+    throw new GwgError(
+      'GOOGLE_RESPONSE',
+      'Analytics returned an inconsistent total row count.',
+    )
+  const metadata = data.metadata as Record<string, unknown> | undefined
+  if (
+    metadata !== undefined &&
+    (!metadata ||
+      typeof metadata !== 'object' ||
+      Array.isArray(metadata) ||
+      ['subjectToThresholding', 'dataLossFromOtherRow'].some(
+        (key) =>
+          metadata[key] !== undefined && typeof metadata[key] !== 'boolean',
+      ) ||
+      (metadata.samplingMetadatas !== undefined &&
+        !Array.isArray(metadata.samplingMetadatas)))
+  )
+    throw new GwgError(
+      'GOOGLE_RESPONSE',
+      'Analytics returned invalid coverage metadata.',
+    )
+  const seen = new Set<string>()
+  const rows = input.map((raw) => {
     const r = raw as {
       dimensionValues?: { value?: string }[]
       metricValues?: { value?: string }[]
@@ -776,8 +826,20 @@ export async function ga4Rows(
           'GOOGLE_RESPONSE',
           'Analytics returned a missing dimension value.',
         )
-      out[d] = v.slice(0, 4096)
+      if (v.length > 4096)
+        throw new GwgError(
+          'GOOGLE_RESPONSE',
+          'Analytics returned an oversized dimension. Narrow the request.',
+        )
+      out[d] = v
     })
+    const key = JSON.stringify(dims.map((d) => out[d]))
+    if (seen.has(key))
+      throw new GwgError(
+        'GOOGLE_RESPONSE',
+        'Analytics returned duplicate dimension rows. Retry before combining counts.',
+      )
+    seen.add(key)
     mets.forEach((m, i) => {
       const v = r.metricValues?.[i]?.value
       if (typeof v !== 'string' || !v.trim() || !Number.isFinite(Number(v)))
@@ -791,13 +853,45 @@ export async function ga4Rows(
   })
   return {
     rows,
-    ...(data.metadata &&
-    typeof data.metadata === 'object' &&
-    !Array.isArray(data.metadata)
-      ? { metadata: data.metadata as Record<string, unknown> }
-      : {}),
+    ...(metadata ? { metadata } : {}),
+    rowCountKnown,
+    // Preserve the v1 numeric field. Without rowCount it is only a lower bound.
     totalRows: typeof data.rowCount === 'number' ? data.rowCount : rows.length,
   }
+}
+
+export function ga4Limitations(
+  result: Awaited<ReturnType<typeof ga4Rows>>,
+): string[] {
+  const reasons: string[] = []
+  const { rows, rowCountKnown, totalRows, metadata } = result
+  if (!rowCountKnown)
+    reasons.push(
+      'GA4 omitted its row count. Only returned rows are known. Retry before comparing totals.',
+    )
+  if (totalRows > rows.length)
+    reasons.push(
+      `Only ${rows.length} of ${totalRows} rows were returned. Totals cover these rows only. Increase the limit or shorten the date range.`,
+    )
+  if (metadata?.subjectToThresholding)
+    reasons.push(
+      'GA4 marked this report as subject to thresholding. Some rows may be withheld.',
+    )
+  if (
+    Array.isArray(metadata?.samplingMetadatas) &&
+    metadata.samplingMetadatas.length
+  )
+    reasons.push(
+      'GA4 returned sampling metadata. Check coverage before interpreting counts.',
+    )
+  if (
+    metadata?.dataLossFromOtherRow ||
+    rows.some((r) => Object.values(r).includes('(other)'))
+  )
+    reasons.push(
+      'GA4 grouped some dimension values under (other). Specific events, pages or sources may be hidden.',
+    )
+  return reasons
 }
 export type UrlInspection = {
   url: string

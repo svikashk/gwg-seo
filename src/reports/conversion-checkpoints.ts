@@ -83,6 +83,7 @@ export async function fetchOrganicWindow(
     const {
       rows,
       totalRows,
+      rowCountKnown,
       metadata: m,
     } = await ga4Rows(
       goal.property,
@@ -102,6 +103,12 @@ export async function fetchOrganicWindow(
       },
       { store: ctx.store, ...ctx.google },
     )
+    if (!rowCountKnown && rows.length)
+      return {
+        reason:
+          'GA4 omitted the row count. The landing page total could not be verified.',
+        retry: true,
+      }
     if (totalRows !== rows.length || rows.length >= limit)
       return {
         reason: 'GA4 landing rows were capped. Inspect the source report.',

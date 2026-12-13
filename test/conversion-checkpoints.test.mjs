@@ -67,7 +67,9 @@ async function setup(t) {
         const body = JSON.parse(init.body)
         calls.push({ url, body })
         const result = options.reply(body.dateRanges[0], body)
-        return result instanceof Response ? result : Response.json(result)
+        return result instanceof Response
+          ? result
+          : Response.json({ rowCount: result.rows?.length, ...result })
       },
     },
   })
@@ -183,6 +185,7 @@ test('one absent page, unsafe paths, limited data and real zero baselines remain
     { rows: [] },
     { rows: [row(path, 3), row(path, 9)] },
     { rowCount: 5 },
+    { rowCount: undefined },
     { metadata: { subjectToThresholding: true } },
     { metadata: { dataLossFromOtherRow: true } },
     { metadata: { samplingMetadatas: [{}] } },
@@ -358,8 +361,9 @@ test('independent organic landing checks distinguish matching, missing and disag
             calls.push(request.dateRanges[0])
             return Response.json(
               request.dimensionFilter.andGroup
-                ? organic
+                ? { rowCount: organic.rows.length, ...organic }
                 : {
+                    rowCount: 3,
                     rows: [
                       preview('bing', 'Organic Search', 1),
                       preview('google', 'Organic Search', 5),

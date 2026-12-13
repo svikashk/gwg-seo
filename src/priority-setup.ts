@@ -1,10 +1,13 @@
+import { configureConversions } from './conversion-setup.js'
 import { GwgError } from './model.js'
 import { runReport } from './registry.js'
 import {
   type CommercialInput,
   commercialInput,
 } from './reports/commercial-priority.js'
-import type { RunContext } from './reports/shared.js'
+import { eventSchema } from './reports/conversions.js'
+import { addDays } from './reports/outcomes-analysis.js'
+import { isoDay, property, type RunContext } from './reports/shared.js'
 import type { LocalStore } from './store.js'
 
 type Ask = (question: string) => Promise<string>
@@ -26,7 +29,21 @@ export async function today(
     return baseline
   const p = await ctx.store.project(project)
   const origin = new URL(p.url).origin
-  const event = p.analyticsProperty && p.conversionEvent
+  let event =
+    property.safeParse(p.analyticsProperty).success &&
+    eventSchema.safeParse(p.conversionEvent).success
+      ? p.conversionEvent
+      : undefined
+  const endDate = addDays(isoDay(ctx.now ?? new Date()), -3)
+  const startDate = addDays(endDate, -27)
+  const keep = (reason: string) => {
+    const warning = `${reason} Kept the original ranking.`
+    baseline.coverage.status = 'partial'
+    baseline.coverage.reasons.push(warning)
+    const data = baseline.data as { summary: string }
+    data.summary = `${warning}\n\n${data.summary}`
+    return baseline
+  }
   const choice = (
     await ask(
       [
@@ -34,9 +51,9 @@ export async function today(
         '1  Current priorities from this project (default)',
         ...(event
           ? [`2  ${event} in GA4 Organic Search sessions`]
-          : [
-              `   To choose a GA4 event first, run gwg-seo project conversions ${project}`,
-            ]),
+          : property.safeParse(p.analyticsProperty).success
+            ? ['2  Choose the completed GA4 action to count for this project']
+            : [`   To set up GA4, run gwg-seo project conversions ${project}`]),
         '3  Qualified contacts from a saved organic CRM report',
         '4  Qualified open pipeline from a saved organic CRM report',
         '5  Closed-won value from a saved organic CRM report',
@@ -46,35 +63,92 @@ export async function today(
   ).trim()
   if (!choice || choice === '1') return baseline
   let commercial: CommercialInput
+  if (
+    choice === '2' &&
+    !event &&
+    property.safeParse(p.analyticsProperty).success
+  ) {
+    const approved = await ask(
+      `Read recent event names and preview one action for GA4 property ${p.analyticsProperty}? You can review counts before saving a choice. [y/N] `,
+    )
+    if (!/^y(es)?$/i.test(approved.trim())) return baseline
+    const current = await ctx.store.project(project)
+    if (
+      current.analyticsProperty !== p.analyticsProperty ||
+      current.conversionEvent !== p.conversionEvent ||
+      current.url !== p.url
+    )
+      return keep('The project changed. Restart the selection.')
+    try {
+      const setup = await configureConversions(
+        { project, property: p.analyticsProperty, ask },
+        ctx,
+      )
+      if (!setup.saved || !setup.currentEvent)
+        return 'nextStep' in setup && setup.nextStep
+          ? keep(setup.nextStep)
+          : baseline
+      event = setup.currentEvent
+    } catch {
+      return keep(
+        'Event setup did not finish. Check the property, exact event name, label and access. Retry project conversions.',
+      )
+    }
+  }
   if (choice === '2' && event) {
     const answer = await ask(
-      `Does GA4 property ${p.analyticsProperty} cover only ${origin}, and may I read the last complete 28-day report for ${event} and save its landing-page and source breakdown locally? [y/N] `,
+      `Confirm the exact event ${event} and that GA4 property ${p.analyticsProperty} covers only ${origin}, with distinct landing paths. May I read ${startDate} through ${endDate} and save its all-channel landing and source breakdown locally? Only Organic Search occurrences affect ranking. Repeats count. [y/N] `,
     )
     if (!/^y(es)?$/i.test(answer.trim())) return baseline
     let snapshot: string
     try {
+      const latest = await ctx.store.project(project)
+      if (
+        latest.conversionEvent !== event ||
+        latest.analyticsProperty !== p.analyticsProperty ||
+        new URL(latest.url).origin !== origin
+      )
+        return keep(
+          'The selected event, property or project origin changed. Restart the selection.',
+        )
       const result = await runReport(
         'analytics.conversions',
-        { property: p.analyticsProperty, eventName: event },
+        { property: p.analyticsProperty, eventName: event, startDate, endDate },
         ctx,
       )
-      if (result.coverage.status === 'unavailable') throw new Error()
+      const data = result.data as {
+        rowCountKnown?: boolean
+        countScope?: string
+      }
+      if (
+        result.coverage.status === 'unavailable' ||
+        !data.rowCountKnown ||
+        data.countScope !== 'requested-breakdown'
+      )
+        return keep(
+          'GA4 did not confirm a complete event breakdown. Check the reported row count, limits, grouping, sampling and thresholds.',
+        )
+      const checked = await ctx.store.project(project)
+      if (
+        checked.conversionEvent !== event ||
+        checked.analyticsProperty !== p.analyticsProperty ||
+        new URL(checked.url).origin !== origin
+      )
+        return keep(
+          'The project changed during the GA4 read. No comparison was saved.',
+        )
       snapshot = await ctx.store.save(result)
     } catch {
-      const warning =
-        'GA4 evidence could not be read or saved. Kept the original ranking. Check analytics.conversions, the selected property, event data and local storage.'
-      baseline.coverage.status = 'partial'
-      baseline.coverage.reasons.push(warning)
-      const data = baseline.data as { summary: string }
-      data.summary = `${warning}\n\n${data.summary}`
-      return baseline
+      return keep(
+        'GA4 evidence could not be read or saved. Check analytics.conversions, the selected property, event data and local storage.',
+      )
     }
     commercial = { metric: 'organic-events', snapshot, singleOrigin: origin }
   } else if (/^[345]$/.test(choice)) {
     const metric = metrics[Number(choice) - 3]
     const snapshot = (
       await ask(
-        'Enter a local organic-only crm.organic-pipeline snapshot ID for the same 28 days. Press Enter to skip. ',
+        `Enter a local organic-only crm.organic-pipeline snapshot ID for ${origin}. Match the ledger’s 28-day traffic dates. Press Enter to skip. `,
       )
     ).trim()
     if (!snapshot) return baseline
@@ -90,5 +164,28 @@ export async function today(
       'INVALID_INPUT',
       'Choose one of the listed numbers. Use project conversions to set a GA4 event first.',
     )
-  return runReport('issues.next', { project, commercial }, ctx)
+  const result = await runReport('issues.next', { project, commercial }, ctx)
+  if (commercial.metric !== 'organic-events') {
+    const scope = (
+      result.data as {
+        commercial?: {
+          applied: boolean
+          origin?: string
+          source?: string
+          unit?: string
+          startDate?: string
+          endDate?: string
+        }
+      }
+    ).commercial
+    if (scope?.applied) {
+      if (scope.origin !== origin)
+        return keep('The project origin changed. Restart the selection.')
+      const answer = await ask(
+        `Use ${scope.unit} from ${scope.source}, ${scope.startDate} through ${scope.endDate}? Confirm the cohort, including that query strings and trailing slashes do not distinguish products. [y/N] `,
+      )
+      if (!/^y(es)?$/i.test(answer?.trim() ?? '')) return baseline
+    }
+  }
+  return result
 }

@@ -67,7 +67,16 @@ Pick reports by question:
 - AI crawlers in logs: `site.access-logs` with `verify`, `site.ai-bot-fetches`.
 - Agent traffic: run `search.agent-queries` first on sites with heavy zero-click
   impressions; pass `"audience": "human"` to other search reports to analyze
-  people only. Citations over time: `ai.citations`, `reporting.share-of-voice`.
+  the subset classified as human. This heuristic cannot identify people.
+- For `ai.citations`, compare expected and eligible samples, then check
+  `summary.trendsComparable`. Count annotations and successful URL checks
+  separately. A missing GA4 row leaves the session count unknown.
+- With permission, discover events via local `analytics.conversions`. Ask
+  which event fires on completed success. Preview the exact case-sensitive
+  event with `summaryOnly: true`. Show organic and all-channel occurrences.
+  Check `rowCountKnown`, `countScope` and `triggerCheck`. Ask before saving
+  the choice or full breakdown. Explain `trafficScope` in `issues.next`.
+  A project with a property can choose an event in `project today`.
 
 Fix first, then verify (saved project needed):
 1. `project.profile` with `action: "set"`: conversion and high-value pages with

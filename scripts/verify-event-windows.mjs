@@ -22,6 +22,7 @@ export async function verifyEventWindows({ property, eventName }, ctx) {
       )
       if (
         !d.observed ||
+        !d.rowCountKnown ||
         d.sampled ||
         d.thresholded ||
         d.truncated ||

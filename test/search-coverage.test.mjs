@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { coverageGaps } from '../dist/model.js'
 import { runReport } from '../dist/registry.js'
 import {
   analyzeHourly,
@@ -333,4 +334,343 @@ test('hourly rejects stale and unfinished clock labels with or without an offset
   assert.equal(r.data.latestHour, '2026-12-08T15')
   assert.equal(r.data.latest24h.hoursWithData, 1)
   assert.match(r.coverage.reasons.join(' '), /outside the requested/)
+})
+
+// Search and reporting share the same six-read overview, so exercise both
+// paths via the registry rather than testing only the aggregation helpers.
+const target = 'https://example.com/blog/pricing'
+function derived(id, respond, params = window) {
+  return runReport(id, params, {
+    now: new Date('2026-12-13T00:00:00Z'),
+    google: {
+      accessToken: 'fixture-only',
+      fetch: async (_url, init) => {
+        const b = JSON.parse(init.body)
+        const reply = respond(b)
+        return reply instanceof Response
+          ? reply
+          : Response.json({ rows: reply })
+      },
+    },
+  })
+}
+function observations(b) {
+  const clicks = b.startDate === window.startDate ? 0 : 10
+  if (b.dimensions[0] === 'date') {
+    const days = []
+    for (
+      let stamp = Date.parse(b.startDate);
+      stamp <= Date.parse(b.endDate);
+      stamp += 86400000
+    )
+      days.push(row(new Date(stamp).toISOString().slice(0, 10), clicks))
+    return days
+  }
+  return [row(b.dimensions[0] === 'page' ? target : 'pricing', clicks)]
+}
+function methodOnly(r) {
+  assert.equal(r.coverage.status, 'complete')
+  assert.deepEqual(coverageGaps(r.coverage), [])
+  assert.deepEqual(r.coverage.reasons, r.coverage.notes)
+  assert.match(r.coverage.notes.join(' '), /anonymized/)
+}
+for (const id of ['search.overview', 'reporting.summary']) {
+  test(`${id} retains measured zeros and excludes repeated or out-of-range dates`, async () => {
+    const full = await derived(id, observations)
+    methodOnly(full)
+    assert.equal(full.data.totals.current.clicks, 0)
+    assert.equal(full.data.totals.change.clicks, -70)
+    for (const replacement of ['2026-11-15', '2026-11-22']) {
+      const partial = await derived(id, (b) => {
+        const values = observations(b)
+        if (b.startDate === window.startDate && b.dimensions[0] === 'date')
+          values[0] = row(replacement, 999)
+        return values
+      })
+      assert.equal(partial.coverage.status, 'partial')
+      assert.match(
+        coverageGaps(partial.coverage).join(' '),
+        /Date series incomplete/,
+      )
+      assert.equal(partial.data.totals.current.clicks, 0)
+      assert.equal(partial.data.totals.change, null)
+      assert.deepEqual(partial.findings, [])
+      if (id === 'search.overview') {
+        assert.equal(partial.data.topPages[0].clicksChange, null)
+        assert.deepEqual(partial.data.movers.pagesDown, [])
+      } else assert.doesNotMatch(partial.data.text, /fell|rose|largest/)
+    }
+    const absent = await derived(id, () => [])
+    assert.equal(absent.coverage.status, 'unavailable')
+    assert.equal(absent.data.totals.current.clicks, null)
+    assert.equal(absent.data.totals.change, null)
+  })
+}
+test('zero impressions support click totals but no rate or position narrative', async () => {
+  const r = await derived('reporting.summary', (b) =>
+    observations(b).map((x) => ({
+      ...x,
+      clicks: 0,
+      impressions: 0,
+      position: 0,
+      ctr: 0,
+    })),
+  )
+  assert.equal(r.data.totals.current.clicks, 0)
+  assert.equal(r.data.totals.current.ctr, null)
+  assert.equal(r.data.totals.change.position, null)
+  assert.doesNotMatch(r.data.text, /average position|average CTR/i)
+})
+test('row limits affect the sampled read only and cannot disappear into notes', async () => {
+  const r = await derived(
+    'search.overview',
+    (b) =>
+      b.dimensions[0] === 'query'
+        ? Array.from({ length: 8 }, (_, i) => row(`q${i}`))
+        : observations(b),
+    { ...window, maxRows: 8 },
+  )
+  assert.equal(r.coverage.status, 'partial')
+  assert.match(coverageGaps(r.coverage).join(' '), /Row limit reached.*query/)
+  assert.equal(r.data.totals.change.clicks, -70)
+  const dailyCap = await derived('search.overview', observations, {
+    ...window,
+    maxRows: 7,
+  })
+  assert.equal(dailyCap.data.totals.change, null)
+  const extra = await derived('search.overview', (b) =>
+    b.dimensions[0] === 'query' && b.startDate === window.startDate
+      ? [row('new', 100), ...observations(b)]
+      : observations(b),
+  )
+  assert.equal(extra.data.topQueries[0].clicksChange, null)
+  assert.equal(extra.coverage.status, 'partial')
+  assert.match(coverageGaps(extra.coverage).join(' '), /matching key/)
+})
+test('month-review checks previous month and year-ago dates independently', async () => {
+  const params = { site: window.site, month: '2026-11' }
+  const full = await derived('reporting.month-review', observations, params)
+  methodOnly(full)
+  const r = await derived(
+    'reporting.month-review',
+    (b) =>
+      b.dimensions[0] === 'date' && b.startDate === '2026-10-01'
+        ? observations(b).slice(1)
+        : observations(b),
+    params,
+  )
+  assert.equal(r.data.totals.previousMonth.clicks, 300)
+  assert.equal(r.data.totals.vsPreviousMonth, null)
+  assert.equal(r.data.totals.vsYearAgo.clicks, 0)
+  assert.deepEqual(r.data.segments, [])
+  assert.equal(r.coverage.status, 'partial')
+})
+const baseline = [0, 0, 0].map((n, i) => row([`query ${i}`, target], n))
+for (const id of [
+  'search.quick-wins',
+  'search.ctr-gaps',
+  'reporting.action-list',
+  'reporting.month-plan',
+]) {
+  test(`${id} separates a zero CTR baseline from a missing one`, async () => {
+    const read = (pairs) =>
+      derived(id, (b) => (b.dimensions.length === 2 ? pairs : [row(target)]))
+    const zero = await read(baseline)
+    methodOnly(zero)
+    if (zero.data.ctrCurve)
+      assert.deepEqual(zero.data.ctrCurve, [
+        { position: 5, medianCtr: 0, samples: 3 },
+      ])
+    const missing = await read([
+      ...baseline,
+      { ...row(['uncovered', target], 1), position: 7 },
+    ])
+    assert.equal(missing.coverage.status, 'partial')
+    assert.match(
+      coverageGaps(missing.coverage).join(' '),
+      /excluded 1 eligible row/,
+    )
+    const repeated = await read([...baseline, baseline[0]])
+    assert.match(
+      coverageGaps(repeated.coverage).join(' '),
+      /repeated query x page/,
+    )
+    if (repeated.data.ctrCurve) assert.deepEqual(repeated.data.ctrCurve, [])
+  })
+}
+test('an unmatched page cannot produce a negative segment change or an invented refresh loss', async () => {
+  const missing = 'https://example.com/blog/older'
+  const segments = await derived(
+    'search.segment-trends',
+    (b) => {
+      const previous = b.startDate !== window.startDate
+      if (b.dimensions[0] === 'page')
+        return previous ? [row(missing, 999), row(target)] : [row(target)]
+      if (b.dimensions[0] === 'query')
+        return previous ? [row('demo', 500), row('pricing')] : [row('pricing')]
+      return [row('other')]
+    },
+    { ...window, queryGroups: { brandTerms: ['brand'] } },
+  )
+  assert.equal(segments.coverage.status, 'partial')
+  assert.equal(segments.data.segments[0].change.clicks, 0)
+  assert.equal(segments.data.querySegments.intent.matched[0].change.clicks, 0)
+  assert.equal(segments.data.querySegments.intent.previous[0].clicks, 510)
+  assert.deepEqual(segments.findings, [])
+  const refresh = await derived('search.refresh-queue', (b) =>
+    b.dimensions.length === 2
+      ? [row(['pricing', target])]
+      : [row(b.startDate === window.startDate ? target : missing)],
+  )
+  const candidate = refresh.data.rows[0]
+  assert.equal(candidate.components.lostClicks, null)
+  assert.equal(candidate.components.ctrClickGap, null)
+  assert.equal(candidate.components.strikingImpressions, 1000)
+})
+
+function referrals(alter) {
+  const { startDate, endDate } = window
+  return derived(
+    'search.ai-referrals',
+    (b) => {
+      const prior = b.dateRanges[0].startDate !== startDate
+      const channel = b.dimensions.length === 1
+      const source = prior ? 'claude.ai' : 'chatgpt.com'
+      const dimensions = channel ? [source] : [source, '/pricing']
+      const reply = {
+        rowCount: 1,
+        rows: [
+          {
+            dimensionValues: dimensions.map((value) => ({ value })),
+            metricValues: ['20', '10', '1'].map((value) => ({ value })),
+          },
+        ],
+      }
+      const data = alter({ prior, channel, reply }) ?? reply
+      return data instanceof Response ? data : Response.json(data)
+    },
+    { property: '123', startDate, endDate },
+  )
+}
+test('AI referrals preserve true zero and suppress change on omitted or incomplete GA4 totals', async () => {
+  const complete = await referrals(() => {})
+  assert.equal(complete.coverage.status, 'complete')
+  assert.equal(complete.data.byAssistant[0].previousSessions, 0)
+  assert.equal(complete.data.byAssistant[0].sessionsChange, 20)
+  for (const [change, pattern] of [
+    [{ rowCount: undefined }, /row count/],
+    [{ rowCount: 20 }, /1 of 20/],
+    [{ metadata: { subjectToThresholding: true } }, /threshold/],
+    [{ metadata: { samplingMetadatas: [{}] } }, /sampling/],
+    [{ metadata: { dataLossFromOtherRow: true } }, /grouped/],
+  ]) {
+    const limited = await referrals(({ prior, channel, reply }) =>
+      prior || channel ? reply : { ...reply, ...change },
+    )
+    assert.equal(limited.coverage.status, 'partial')
+    assert.match(coverageGaps(limited.coverage).join(' '), pattern)
+    assert.equal(limited.data.totals.current.sessions, 20)
+    assert.equal(
+      limited.data.byAssistant.find((r) => r.assistant === 'Claude').sessions,
+      null,
+    )
+    assert(limited.data.byAssistant.every((r) => r.sessionsChange === null))
+    assert.equal(limited.data.channel.sessionsChange, 0)
+    assert.equal(limited.data.reconciliation.difference, null)
+    assert.equal(limited.data.reconciliation.onlyInChannel, null)
+    assert.doesNotMatch(limited.data.reconciliation.line, /difference [0-9]/)
+  }
+})
+test('GA4 gaps in previous reads preserve valid current comparisons, never invent prior zeros', async () => {
+  const previous = await referrals(({ prior }) =>
+    prior ? { rows: [] } : undefined,
+  )
+  assert.equal(previous.data.channel.previousSessions, null)
+  assert.equal(previous.data.channel.sessionsChange, null)
+  assert.equal(previous.data.byAssistant[0].previousSessions, null)
+  assert.equal(previous.data.byAssistant[0].sessionsChange, null)
+  assert.equal(previous.data.totals.previous.sessions, null)
+  assert.equal(previous.data.reconciliation.difference, 0)
+  const channelLost = await referrals(({ prior, channel }) =>
+    !prior && channel ? { rows: [] } : undefined,
+  )
+  assert.equal(channelLost.data.channel.sessions, null)
+  assert.equal(channelLost.data.reconciliation.channelSessions, null)
+  assert.equal(channelLost.data.reconciliation.onlyInSourceList, null)
+  assert.equal(channelLost.data.byAssistant[0].sessionsChange, 20)
+  const zero = await referrals(() => ({ rows: [], rowCount: 0 }))
+  assert.equal(zero.data.totals.current.sessions, 0)
+  assert.equal(zero.data.channel.sessions, 0)
+  assert.equal(zero.data.reconciliation.difference, null)
+})
+
+test('optional failures preserve independent observations without exposing upstream text', async () => {
+  const outage = () => new Response('private error marker', { status: 503 })
+  const r = await derived('search.overview', (b) =>
+    b.dimensions[0] === 'page' ? outage() : observations(b),
+  )
+  assert.equal(r.coverage.status, 'partial')
+  assert.equal(r.data.totals.change.clicks, -70)
+  assert.deepEqual(r.data.topPages, [])
+  assert.doesNotMatch(JSON.stringify(r), /private error marker/)
+  const limited = await referrals(({ channel }) =>
+    channel ? outage() : undefined,
+  )
+  assert.equal(limited.data.channel.sessions, null)
+  assert.equal(limited.data.byAssistant[0].sessionsChange, 20)
+  assert.equal(limited.coverage.status, 'partial')
+  assert.doesNotMatch(JSON.stringify(limited), /private error marker/)
+  await assert.rejects(
+    referrals(({ channel }) =>
+      channel ? new Response('', { status: 403 }) : undefined,
+    ),
+    /HTTP 403/,
+  )
+  await assert.rejects(
+    derived('search.overview', () => new Response('', { status: 403 })),
+    /HTTP 403/,
+  )
+})
+
+test('event attribution caveats stay visible without marking fully covered samples partial', async () => {
+  for (const id of [
+    'search.update-impact',
+    'search.update-winners-losers',
+    'search.before-after',
+  ]) {
+    const event =
+      id === 'search.before-after'
+        ? { changeDate: '2026-11-16', urls: [target] }
+        : { updateDate: '2026-11-16' }
+    const r = await derived(id, observations, {
+      site: window.site,
+      days: 3,
+      ...event,
+    })
+    methodOnly(r)
+    assert.match(r.coverage.notes.join(' '), /Timing coincidence/)
+  }
+})
+
+test('AI traffic excludes private paths from the landing table, preserves aggregate counts and hides source details', async () => {
+  for (const path of ['/pricing?token=secret#email', '/users/private-name']) {
+    const result = await referrals(({ reply, channel, prior }) => {
+      if (!prior)
+        reply.rows[0].dimensionValues[0].value =
+          'https://chatgpt.com/?token=secret'
+      if (!channel) reply.rows[0].dimensionValues[1].value = path
+    })
+    assert.doesNotMatch(JSON.stringify(result), /secret|private-name/)
+    assert.equal(result.data.totals.current.sessions, 20)
+    if (path.startsWith('/users')) {
+      assert.deepEqual(result.data.landingPages, [])
+      assert.equal(result.coverage.status, 'partial')
+    } else assert.equal(result.data.landingPages[0].landingPage, '/pricing')
+  }
+  const result = await referrals(({ reply, channel }) => {
+    if (channel)
+      reply.rows[0].dimensionValues[0].value = 'private-name@chatgpt.com'
+  })
+  assert.doesNotMatch(JSON.stringify(result), /private-name/)
+  assert.equal(result.coverage.status, 'partial')
 })

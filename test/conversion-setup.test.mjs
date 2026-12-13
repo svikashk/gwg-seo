@@ -117,3 +117,30 @@ test('no automatic choice, URL, email or cross-property save through the CLI or 
   }
   assert.equal((await ctx.store.project(project)).conversionEvent, undefined)
 })
+
+test('a partial preview explains channel evidence and warns about a browsing event before saving', async (t) => {
+  const ctx = await context(t)
+  const questions = []
+  const answers = ['', 'no']
+  ctx.google.fetch = async () =>
+    Response.json({ rows: [row(['/pricing', 'newsletter', 'Email'], 18)] })
+  const p = await configureConversions(
+    {
+      project,
+      eventName: 'page_view',
+      ask: async (q) => {
+        questions.push(q)
+        return answers.shift()
+      },
+    },
+    ctx,
+  )
+  assert.equal(p.countScope, 'returned-rows')
+  assert.equal(p.organicOccurrences, null)
+  assert.match(
+    questions[0],
+    /18 occurrences.*limited.*Organic Search.*unknown.*browsing/,
+  )
+  assert.equal(p.saved, false)
+  assert.equal((await ctx.store.project(project)).conversionEvent, undefined)
+})

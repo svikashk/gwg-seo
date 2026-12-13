@@ -239,7 +239,9 @@ test('overview uses default windows and reports movers', async () => {
   assert.equal(r.data.previousWindow.endDate, '2026-11-06')
   assert.equal(r.data.movers.pagesDown[0].key, P('/blog/clean-data'))
   assert.ok(r.data.totals.current.clicks > 0)
-  assert.equal(r.coverage.status, 'partial')
+  assert.equal(r.coverage.status, 'complete')
+  assert.deepEqual(r.coverage.reasons, r.coverage.notes)
+  assert.match(r.coverage.notes.join(' '), /anonymized/)
 })
 
 test('quick wins, CTR gaps, and striking distance use the site curve', async () => {

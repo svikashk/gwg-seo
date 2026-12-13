@@ -1,8 +1,14 @@
 import { z } from 'zod'
-import { ga4Rows, googleErrorStatus, type SearchFilter } from '../google.js'
+import {
+  ga4Limitations,
+  ga4Rows,
+  googleErrorStatus,
+  type SearchFilter,
+} from '../google.js'
 import { type Finding, GwgError, type Report, report } from '../model.js'
 import { LocalStore } from '../store.js'
 import { assistant } from './ai-sources.js'
+import { pathOnly, sourceOnly } from './conversions.js'
 import { withAudienceInput } from './deep-search-audience.js'
 import { classifyIntent, toPrompt } from './query-prompts.js'
 import {
@@ -161,6 +167,27 @@ function eventWindows(
 type EventWindows = ReturnType<typeof eventWindows>
 type EventScope = { site: string; searchType?: z.infer<typeof searchType> }
 
+function dailyKeys(read: { rows: Row[] }, window: Window, gaps: string[]) {
+  const unique = new Map<string, Row | null>()
+  for (const row of read.rows) {
+    const date = row.date
+    if (
+      !date ||
+      date < window.startDate ||
+      date > window.endDate ||
+      !z.iso.date().safeParse(date).success
+    )
+      continue
+    unique.set(date, unique.has(date) ? null : row)
+  }
+  const rows = [...unique.values()].filter((r): r is Row => r !== null)
+  if (rows.length !== read.rows.length)
+    gaps.push(
+      'Repeated, invalid or out-of-range daily observations were excluded, including every copy of a repeated date.',
+    )
+  return { rows, unique }
+}
+
 // Read the whole calendar once, including the rollout for context. Only a
 // single valid daily observation can count toward a comparison window.
 async function eventTimeline(
@@ -177,24 +204,8 @@ async function eventTimeline(
     maxRows: 400,
     filters,
   })
-  const reasons = [...daily.reasons]
-  const unique = new Map<string, Row | null>()
-  for (const row of daily.rows) {
-    const date = row.date
-    if (
-      !date ||
-      date < window.startDate ||
-      date > window.endDate ||
-      !z.iso.date().safeParse(date).success
-    )
-      continue
-    unique.set(date, unique.has(date) ? null : row)
-  }
-  const rows = [...unique.values()].filter((r): r is Row => r !== null)
-  if (rows.length !== daily.rows.length)
-    reasons.push(
-      'Repeated, invalid or out-of-range daily observations were excluded, including every copy of a repeated date.',
-    )
+  const reasons = [...daily.gaps]
+  const { rows, unique } = dailyKeys(daily, window, reasons)
   const sample = (win: Window) =>
     rows.filter(
       (r) => r.date && r.date >= win.startDate && r.date <= win.endDate,
@@ -214,7 +225,15 @@ async function eventTimeline(
     reasons.push(
       'Incomplete daily series. Comparisons and findings are withheld until each day in both windows has one observation and the daily read is below its row limit.',
     )
-  return { rows, before, after, missingDays, complete, reasons }
+  return {
+    rows,
+    before,
+    after,
+    missingDays,
+    complete,
+    gaps: reasons,
+    notes: daily.notes,
+  }
 }
 
 // An empty cohort has no observed count. Keep a measured zero but do
@@ -258,7 +277,8 @@ async function eventPages(
   scopes: PageScope[],
 ) {
   const cap = input.maxRows ?? 5000
-  const reasons = [...e.reasons, MATCHED, NOT_CAUSAL]
+  const reasons = [...e.reasons],
+    notes = [MATCHED, NOT_CAUSAL]
   const missingBefore = new Set<string>(),
     missingAfter = new Set<string>()
   const before: Row[] = [],
@@ -284,7 +304,8 @@ async function eventPages(
       pageRead(e.after, cap - readAfter),
     ])
     checked++
-    reasons.push(...timeline.reasons, ...b.reasons, ...a.reasons)
+    reasons.push(...timeline.gaps, ...b.gaps, ...a.gaps)
+    notes.push(...timeline.notes, ...b.notes, ...a.notes)
     complete &&= timeline.complete
     for (const day of timeline.missingDays.before) missingBefore.add(day)
     for (const day of timeline.missingDays.after) missingAfter.add(day)
@@ -314,7 +335,7 @@ async function eventPages(
     reasons.push(
       'Row limit reached before all URL filters were checked. Later batches were skipped on both sides.',
     )
-  reasons.push(
+  notes.push(
     'Daily checks cover the requested scope in each checked batch. A complete scope cannot establish daily observations for every individual page.',
   )
   const bb = eventKeys(before, 'page', reasons),
@@ -355,19 +376,87 @@ async function eventPages(
     pages: complete ? matchedPages : [],
     data,
     reasons,
+    notes,
     seen,
     before: bb.filter((r) => matched.has(r.page ?? '')),
     after: aa.filter((r) => matched.has(r.page ?? '')),
   }
 }
+type Evidence = { gaps: string[]; notes: string[] }
+function evidence(
+  reads: Evidence[],
+  gaps: string[] = [],
+  notes: string[] = [],
+): Evidence {
+  return {
+    gaps: [...reads.flatMap((r) => r.gaps), ...gaps],
+    notes: [...reads.flatMap((r) => r.notes), ...notes],
+  }
+}
+
+function recoverableReadError(error: unknown) {
+  const status = googleErrorStatus(error)
+  return (
+    status === 408 ||
+    status === 429 ||
+    (status !== undefined && status >= 500) ||
+    error instanceof TypeError ||
+    (error instanceof Error &&
+      ['TimeoutError', 'AbortError'].includes(error.name)) ||
+    (error instanceof GwgError &&
+      ['GOOGLE_RESPONSE', 'GOOGLE_LIMIT'].includes(error.code))
+  )
+}
+
+function curveGaps(count: number) {
+  return count
+    ? [
+        `The CTR calculation excluded ${count} eligible ${count === 1 ? 'row' : 'rows'} without a usable position or baseline. Estimating a click shortfall takes at least three samples per position.`,
+      ]
+    : []
+}
+
+function matchedRows(
+  before: Row[],
+  after: Row[],
+  key: 'page' | 'query' | 'device' | 'country',
+) {
+  const b = new Set(before.map((r) => r[key]).filter(Boolean)),
+    a = new Set(after.map((r) => r[key]).filter(Boolean))
+  const bRows = before.filter((r) => a.has(r[key]) && !!r[key])
+  const aRows = after.filter((r) => b.has(r[key]) && !!r[key])
+  const missing = before.length + after.length - bRows.length - aRows.length
+  return {
+    before: bRows,
+    after: aRows,
+    gaps: missing
+      ? [
+          `${missing} ${key} ${missing === 1 ? 'row lacks' : 'rows lack'} a matching key in the other window. Compare only matched observations.`,
+        ]
+      : [],
+  }
+}
+
+// A full row count alone cannot establish daily coverage.
+function calendar(read: Evidence & { rows: Row[] }, window: Window) {
+  const gaps = [...read.gaps]
+  const { rows } = dailyKeys(read, window, gaps)
+  const days = daysBetween(window.startDate, window.endDate)
+  if (rows.length !== days)
+    gaps.push(
+      `Date series incomplete. Observed ${rows.length} of ${days} dates from ${window.startDate} through ${window.endDate}. Check reporting lag and the date range before interpreting changes.`,
+    )
+  return { rows, gaps, notes: read.notes, complete: gaps.length === 0 }
+}
+
 function done(
   id: string,
   data: unknown,
-  reasons: string[],
+  { gaps, notes }: Evidence,
   findings: Finding[] = [],
   empty = false,
 ): Report {
-  const r = report(id, data, reasons, findings)
+  const r = report(id, data, gaps, findings, notes)
   if (empty) {
     r.coverage.status = 'unavailable'
     r.coverage.reasons.push(
@@ -387,6 +476,43 @@ type OverviewInput = {
   searchType?: 'web' | 'image' | 'video' | 'news'
   top?: number
 }
+async function readRows(
+  ctx: RunContext,
+  options: Parameters<typeof fetchRows>[1],
+) {
+  const read = await fetchRows(ctx, options)
+  if (options.dimensions.includes('date')) return read
+  const unique = new Map<string, Row | null>()
+  for (const row of read.rows) {
+    const parts = options.dimensions.map((d) => row[d])
+    if (parts.some((p) => !p?.trim())) continue
+    const key = JSON.stringify(parts)
+    unique.set(key, unique.has(key) ? null : row)
+  }
+  const rows = [...unique.values()].filter((r): r is Row => r !== null)
+  const gaps = [...read.gaps]
+  if (rows.length !== read.rows.length)
+    gaps.push(
+      `Empty or repeated ${options.dimensions.join(' x ')} keys were excluded for ${options.window.startDate} through ${options.window.endDate}.`,
+    )
+  return { rows, gaps, notes: read.notes }
+}
+
+async function optionalRows(
+  ctx: RunContext,
+  options: Parameters<typeof fetchRows>[1],
+) {
+  try {
+    return await readRows(ctx, options)
+  } catch (error) {
+    if (!recoverableReadError(error)) throw error
+    const gaps = [
+      `Search Console could not return usable ${options.dimensions.join(' x ')} rows for ${options.window.startDate} through ${options.window.endDate}. Check provider availability and quota, then retry.`,
+    ]
+    return { rows: [], gaps, notes: [] }
+  }
+}
+
 async function computeOverview(input: OverviewInput, ctx: RunContext) {
   const w = resolveWindow(input, ctx),
     p = previousWindow(w),
@@ -396,29 +522,33 @@ async function computeOverview(input: OverviewInput, ctx: RunContext) {
     maxRows: input.maxRows,
     searchType: input.searchType,
   }
-  const [dc, dp, qc, qp, pc, pp] = await Promise.all([
-    fetchRows(ctx, { ...opts, window: w, dimensions: ['date'] }),
-    fetchRows(ctx, { ...opts, window: p, dimensions: ['date'] }),
-    fetchRows(ctx, { ...opts, window: w, dimensions: ['query'] }),
-    fetchRows(ctx, { ...opts, window: p, dimensions: ['query'] }),
-    fetchRows(ctx, { ...opts, window: w, dimensions: ['page'] }),
-    fetchRows(ctx, { ...opts, window: p, dimensions: ['page'] }),
+  const [dailyCurrent, dailyPrevious, qc, qp, pc, pp] = await Promise.all([
+    optionalRows(ctx, { ...opts, window: w, dimensions: ['date'] }),
+    optionalRows(ctx, { ...opts, window: p, dimensions: ['date'] }),
+    optionalRows(ctx, { ...opts, window: w, dimensions: ['query'] }),
+    optionalRows(ctx, { ...opts, window: p, dimensions: ['query'] }),
+    optionalRows(ctx, { ...opts, window: w, dimensions: ['page'] }),
+    optionalRows(ctx, { ...opts, window: p, dimensions: ['page'] }),
   ])
-  const current = totals(dc.rows),
-    previous = totals(dp.rows)
-  const pages = compare(pp.rows, pc.rows, (r) => r.page)
-  const queries = compare(qp.rows, qc.rows, (r) => r.query)
+  const dc = calendar(dailyCurrent, w),
+    dp = calendar(dailyPrevious, p)
+  const complete = dc.complete && dp.complete
+  const current = eventTotals(dc.rows),
+    previous = eventTotals(dp.rows)
+  const pagePool = matchedRows(pp.rows, pc.rows, 'page')
+  const queryPool = matchedRows(qp.rows, qc.rows, 'query')
+  const pages = complete
+    ? compare(pagePool.before, pagePool.after, (r) => r.page)
+    : []
+  const queries = complete
+    ? compare(queryPool.before, queryPool.after, (r) => r.query)
+    : []
   const byClicks = (rows: Row[], key: 'query' | 'page', list: typeof pages) => {
     const deltas = new Map(list.map((item) => [item.key, item.change.clicks]))
     return aggregate(rows, (r) => r[key])
       .slice(0, top)
       .map((item) => ({ ...item, clicksChange: deltas.get(item.key) ?? null }))
   }
-  const complete = [dc, dp].every(
-    (f) =>
-      f.rows.length === w.days &&
-      new Set(f.rows.map((r) => r.date)).size === w.days,
-  )
   const data = {
     site: input.site,
     daysObserved: { current: dc.rows.length, previous: dp.rows.length },
@@ -427,7 +557,7 @@ async function computeOverview(input: OverviewInput, ctx: RunContext) {
     totals: {
       current,
       previous,
-      change: complete ? change(previous, current) : null,
+      change: complete ? eventChange(dp.rows, dc.rows) : null,
     },
     topQueries: byClicks(qc.rows, 'query', queries),
     topPages: byClicks(pc.rows, 'page', pages),
@@ -438,29 +568,26 @@ async function computeOverview(input: OverviewInput, ctx: RunContext) {
       queriesDown: queries.filter((x) => x.change.clicks < 0).slice(0, top),
     },
   }
-  const reasons = [
-    ...(complete
-      ? []
-      : [
-          'Date series incomplete. Window changes require every day in both windows.',
-        ]),
-    ...dc.reasons,
-    ...dp.reasons,
-    ...pp.reasons,
-    ...qp.reasons,
-    MATCHED,
-    ...qc.reasons,
-    ...pc.reasons,
-    'Totals come from the date dimension; query and page tables omit anonymized queries, so they do not sum to the totals.',
-  ]
-  return { data, reasons, empty: !dc.rows.length && !qc.rows.length }
+  const coverage = evidence(
+    [dc, dp, pp, qp, qc, pc],
+    [...pagePool.gaps, ...queryPool.gaps],
+    [
+      MATCHED,
+      'Totals come from the date dimension. Filtered query and page samples can differ from these totals.',
+    ],
+  )
+  return {
+    data,
+    coverage,
+    empty: !dc.rows.length && !qc.rows.length && !pc.rows.length,
+  }
 }
 
 /* ---------------------------- narrative ---------------------------- */
 
 function narrate(data: Awaited<ReturnType<typeof computeOverview>>['data']) {
   const { current, previous, change: c } = data.totals
-  if (!c)
+  if (!c || current.clicks === null || current.impressions === null)
     return [
       'At least one date window was incomplete. Check reporting lag and row limits before measuring a traffic change.',
     ]
@@ -473,28 +600,29 @@ function narrate(data: Awaited<ReturnType<typeof computeOverview>>['data']) {
       `Clicks ${dir(c.clicks, 'rose', 'fell')}${c.clicks ? ` by ${num(Math.abs(c.clicks))}` : ''}${c.clicksPct !== null && c.clicks ? ` (${Math.abs(c.clicksPct)}%)` : ''} compared with the previous ${data.window.days} days, ` +
       `and impressions ${dir(c.impressions, 'rose', 'fell')}${c.impressions ? ` by ${num(Math.abs(c.impressions))}` : ''}.`,
   )
-  paragraphs.push(
-    `Average CTR was ${pct(current.ctr)} (previously ${pct(previous.ctr)}). Average position was ${current.position} (previously ${previous.position}); a lower number means higher placement.`,
-  )
+  if (current.ctr !== null && previous.ctr !== null)
+    paragraphs.push(
+      `Average CTR was ${pct(current.ctr)} (previously ${pct(previous.ctr)}). Average position was ${current.position} (previously ${previous.position}). A lower number means higher placement.`,
+    )
   const up = data.movers.pagesUp[0],
     down = data.movers.pagesDown[0]
   if (up || down)
     paragraphs.push(
       [
         up
-          ? `The largest page gain was ${up.key}, up ${num(up.change.clicks)} clicks.`
+          ? `The largest gain among matched pages was ${up.key}, up ${num(up.change.clicks)} clicks.`
           : '',
         down
-          ? `The largest page loss was ${down.key}, down ${num(Math.abs(down.change.clicks))} clicks.`
+          ? `The largest loss among matched pages was ${down.key}, down ${num(Math.abs(down.change.clicks))} clicks.`
           : '',
       ]
         .filter(Boolean)
         .join(' '),
     )
   const q = data.topQueries[0]
-  if (q)
+  if (q?.impressions && q.position >= 1)
     paragraphs.push(
-      `The top query by clicks was "${q.key}" with ${num(q.clicks)} clicks at an average position of ${q.position}.`,
+      `The top returned query by clicks was "${q.key}" with ${num(q.clicks)} clicks at an average position of ${q.position}.`,
     )
   paragraphs.push(
     'These are observations from Search Console. Check the movers against recent site changes before deciding what caused them.',
@@ -673,9 +801,9 @@ async function computeTopFixes(input: FixInput, ctx: RunContext, max: number) {
     searchType: input.searchType,
   }
   const [qp, pc, pp] = await Promise.all([
-    fetchRows(ctx, { ...opts, window: w, dimensions: ['query', 'page'] }),
-    fetchRows(ctx, { ...opts, window: w, dimensions: ['page'] }),
-    fetchRows(ctx, { ...opts, window: p, dimensions: ['page'] }),
+    optionalRows(ctx, { ...opts, window: w, dimensions: ['query', 'page'] }),
+    optionalRows(ctx, { ...opts, window: w, dimensions: ['page'] }),
+    optionalRows(ctx, { ...opts, window: p, dimensions: ['page'] }),
   ])
   const actions: Omit<Action, 'rank'>[] = []
   const pool = weight ? qp.rows.length : 200
@@ -694,7 +822,8 @@ async function computeTopFixes(input: FixInput, ctx: RunContext, max: number) {
         'Search the query, compare the live snippet with competitors, then measure CTR after 28 days with search.before-after.',
     })
   }
-  for (const r of ctrGaps(qp.rows, min, 0.5, pool).rows) {
+  const gaps = ctrGaps(qp.rows, min, 0.5, pool)
+  for (const r of gaps.rows) {
     if (seen.has(`${r.query}\n${r.page}`)) continue
     actions.push({
       type: 'ctr-gap',
@@ -760,19 +889,23 @@ async function computeTopFixes(input: FixInput, ctx: RunContext, max: number) {
       : null,
     actions: ranked.slice(0, max).map((a, i) => ({ rank: i + 1, ...a })),
     available: actions.length,
-    reasons: [
-      ...qp.reasons,
-      ...pc.reasons,
-      ...pp.reasons,
-      MATCHED,
-      HEURISTIC,
-      'Score uses click shortfall against the site CTR curve or measured clicks lost for decay. Split impressions alone provide no click estimate and receive a zero priority score. Signals can overlap across actions.',
-      ...(weight
-        ? [
-            'Conversion rates are supplied landing-page context. Search clicks and sessions differ. These scores cannot establish keyword conversions, attribution or incremental lift.',
-          ]
-        : []),
-    ],
+    coverage: evidence(
+      [qp, pc, pp],
+      [
+        ...matchedRows(pp.rows, pc.rows, 'page').gaps,
+        ...curveGaps(gaps.uncovered),
+      ],
+      [
+        MATCHED,
+        HEURISTIC,
+        'Score uses click shortfall against the site CTR curve or measured clicks lost for decay. Split impressions alone provide no click estimate and receive a zero priority score. Signals can overlap across actions.',
+        ...(weight
+          ? [
+              'Conversion rates are supplied landing-page context. Search clicks and sessions differ. These scores cannot establish keyword conversions, attribution or incremental lift.',
+            ]
+          : []),
+      ],
+    ),
     empty: !qp.rows.length && !pc.rows.length,
   }
 }
@@ -806,7 +939,7 @@ const definitions = [
       return done(
         'search.overview',
         o.data,
-        o.reasons,
+        o.coverage,
         o.data.movers.pagesDown
           .slice(0, 5)
           .map((x) =>
@@ -830,7 +963,7 @@ const definitions = [
     schema: z.strictObject({ ...base, minImpressions, limit }),
     run: async (input, ctx) => {
       const w = resolveWindow(input, ctx)
-      const f = await fetchRows(ctx, {
+      const f = await readRows(ctx, {
         ...input,
         window: w,
         dimensions: ['query', 'page'],
@@ -840,11 +973,6 @@ const definitions = [
         input.minImpressions ?? 50,
         input.limit ?? 100,
       )
-      const reasons = [...f.reasons, HEURISTIC]
-      if (!q.curve.size)
-        reasons.push(
-          'Too few rows per position to compute a CTR curve, so no row could be judged.',
-        )
       return done(
         'search.quick-wins',
         {
@@ -854,7 +982,7 @@ const definitions = [
           total: q.total,
           rows: q.rows,
         },
-        reasons,
+        evidence([f], curveGaps(q.uncovered), [HEURISTIC]),
         q.rows
           .slice(0, 25)
           .map((r) =>
@@ -891,7 +1019,7 @@ const definitions = [
           'minPosition must not exceed maxPosition.',
         )
       const w = resolveWindow(input, ctx)
-      const f = await fetchRows(ctx, {
+      const f = await readRows(ctx, {
         ...input,
         window: w,
         dimensions: ['query', 'page'],
@@ -907,7 +1035,7 @@ const definitions = [
           total: rows.length,
           rows: kept,
         },
-        [...f.reasons, HEURISTIC],
+        evidence([f], [], [HEURISTIC]),
         kept
           .slice(0, 25)
           .map((r) =>
@@ -932,8 +1060,12 @@ const definitions = [
     run: async (input, ctx) => {
       const w = resolveWindow(input, ctx)
       const [pages, qp] = await Promise.all([
-        fetchRows(ctx, { ...input, window: w, dimensions: ['page'] }),
-        fetchRows(ctx, { ...input, window: w, dimensions: ['query', 'page'] }),
+        optionalRows(ctx, { ...input, window: w, dimensions: ['page'] }),
+        optionalRows(ctx, {
+          ...input,
+          window: w,
+          dimensions: ['query', 'page'],
+        }),
       ])
       const byPage = group(qp.rows, (r) => r.page)
       const rows = pages.rows
@@ -966,11 +1098,17 @@ const definitions = [
       return done(
         'search.page-two',
         { site: input.site, window: windowMeta(w), rows },
-        [
-          ...pages.reasons,
-          ...qp.reasons,
-          'A page average blends many queries; check the query list before acting.',
-        ],
+        evidence(
+          [pages, qp],
+          rows.some((r) => !r.topQueries.length)
+            ? [
+                'At least one returned page has no matching query rows. Narrow the URL filter or check the row limit before choosing a target query.',
+              ]
+            : [],
+          [
+            'A page average blends many queries. Check the query list before acting.',
+          ],
+        ),
         rows
           .slice(0, 25)
           .map((r) =>
@@ -1001,7 +1139,7 @@ const definitions = [
     }),
     run: async (input, ctx) => {
       const w = resolveWindow(input, ctx)
-      const f = await fetchRows(ctx, {
+      const f = await readRows(ctx, {
         ...input,
         window: w,
         dimensions: ['query', 'page'],
@@ -1012,15 +1150,6 @@ const definitions = [
         input.factor ?? 0.5,
         input.limit ?? 100,
       )
-      const reasons = [
-        ...f.reasons,
-        HEURISTIC,
-        'Low CTR can be caused by SERP features, brand effects, or intent mismatch rather than the snippet.',
-      ]
-      if (g.uncovered)
-        reasons.push(
-          `${g.uncovered} rows sat at positions without enough samples to set an expectation.`,
-        )
       return done(
         'search.ctr-gaps',
         {
@@ -1030,7 +1159,10 @@ const definitions = [
           total: g.total,
           rows: g.rows,
         },
-        reasons,
+        evidence([f], curveGaps(g.uncovered), [
+          HEURISTIC,
+          'SERP features, brand effects or intent mismatch can also explain low CTR.',
+        ]),
         g.rows
           .slice(0, 25)
           .map((r) =>
@@ -1061,7 +1193,7 @@ const definitions = [
     }),
     run: async (input, ctx) => {
       const w = resolveWindow(input, ctx)
-      const f = await fetchRows(ctx, {
+      const f = await readRows(ctx, {
         ...input,
         window: w,
         dimensions: ['query', 'page'],
@@ -1080,10 +1212,13 @@ const definitions = [
           total: c.total,
           rows: c.rows,
         },
-        [
-          ...f.reasons,
-          'Several pages ranking for one query is often fine (for example sitelinks or different intents). Treat these as candidates to review.',
-        ],
+        evidence(
+          [f],
+          [],
+          [
+            'Several pages ranking for one query is often fine (for example sitelinks or different intents). Treat these as candidates to review.',
+          ],
+        ),
         c.rows
           .slice(0, 25)
           .map((r) =>
@@ -1115,16 +1250,15 @@ const definitions = [
       const w = resolveWindow(input, ctx),
         p = previousWindow(w)
       const [c, b] = await Promise.all([
-        fetchRows(ctx, { ...input, window: w, dimensions: ['page'] }),
-        fetchRows(ctx, { ...input, window: p, dimensions: ['page'] }),
+        readRows(ctx, { ...input, window: w, dimensions: ['page'] }),
+        readRows(ctx, { ...input, window: p, dimensions: ['page'] }),
       ])
       const min = input.minClickLoss ?? 5,
         drop = input.minDropPct ?? 20,
         max = input.limit ?? 100
       const d = decay(b.rows, c.rows, min, drop, max)
-      const reasons = [
-        ...c.reasons,
-        ...b.reasons,
+      const reasons = matchedRows(b.rows, c.rows, 'page').gaps
+      const notes = [
         MATCHED,
         HEURISTIC,
         'Seasonal pages can look like decay against the previous window; use yearAgo to check.',
@@ -1151,12 +1285,13 @@ const definitions = [
             return []
           }
           try {
-            const read = await fetchRows(ctx, {
+            const read = await readRows(ctx, {
               ...input,
               window,
               dimensions: ['page'],
             })
-            reasons.push(...read.reasons)
+            reasons.push(...read.gaps)
+            notes.push(...read.notes)
             return read.rows
           } catch {
             reasons.push(
@@ -1170,6 +1305,10 @@ const definitions = [
           priorRead(priorPrevious),
         ])
         reasons.push(
+          ...matchedRows(y, c.rows, 'page').gaps,
+          ...matchedRows(yp, y, 'page').gaps,
+        )
+        notes.push(
           'Seasonal expectation scales previous clicks by the ratio of the same two windows 52 weeks earlier. Changes in position or content last year can confound this estimate.',
         )
         for (const row of y) if (row.page) observedYear.add(row.page)
@@ -1210,7 +1349,7 @@ const definitions = [
           })),
           yearOverYear: yoy?.rows.slice(0, max) ?? null,
         },
-        reasons,
+        evidence([c, b], reasons, notes),
         d.rows
           .slice(0, 25)
           .map((r) =>
@@ -1244,7 +1383,7 @@ const definitions = [
     }),
     run: async (input, ctx) => {
       const w = resolveWindow(input, ctx)
-      const f = await fetchRows(ctx, {
+      const f = await readRows(ctx, {
         ...input,
         window: w,
         dimensions: ['query'],
@@ -1292,10 +1431,13 @@ const definitions = [
           clusters: rows.length,
           rows: rows.slice(0, input.limit ?? 100),
         },
-        [
-          ...f.reasons,
-          'Clusters are lexical (shared words), not semantic; synonyms land in separate clusters.',
-        ],
+        evidence(
+          [f],
+          [],
+          [
+            'Clusters are lexical (shared words), not semantic; synonyms land in separate clusters.',
+          ],
+        ),
         [],
         !f.rows.length,
       )
@@ -1328,7 +1470,7 @@ const definitions = [
             operator: 'includingRegex',
             expression: input.queryRegex ?? '',
           }
-      const f = await fetchRows(ctx, {
+      const f = await readRows(ctx, {
         ...input,
         window: w,
         dimensions: ['query', 'page'],
@@ -1357,10 +1499,13 @@ const definitions = [
       return done(
         'search.query-pages',
         { site: input.site, window: windowMeta(w), filter, rows },
-        [
-          ...f.reasons,
-          'Search Console regex uses RE2 syntax; a pattern valid here can still be rejected by Google.',
-        ],
+        evidence(
+          [f],
+          [],
+          [
+            'Search Console regex uses RE2 syntax; a pattern valid here can still be rejected by Google.',
+          ],
+        ),
         [],
         !f.rows.length,
       )
@@ -1381,7 +1526,7 @@ const definitions = [
     run: async (input, ctx) => {
       const w = resolveWindow(input, ctx)
       const [pageRows, siteRows] = await Promise.all([
-        fetchRows(ctx, {
+        optionalRows(ctx, {
           ...input,
           window: w,
           dimensions: ['query'],
@@ -1389,7 +1534,11 @@ const definitions = [
             { dimension: 'page', operator: 'equals', expression: input.page },
           ],
         }),
-        fetchRows(ctx, { ...input, window: w, dimensions: ['query', 'page'] }),
+        optionalRows(ctx, {
+          ...input,
+          window: w,
+          dimensions: ['query', 'page'],
+        }),
       ])
       const curve = ctrCurve(siteRows.rows)
       const min = input.minImpressions ?? 10,
@@ -1399,17 +1548,22 @@ const definitions = [
           b.impressions - a.impressions || cmp(a.query ?? '', b.query ?? ''),
       )
       const wins = sorted
-        .filter((r) => r.position < 3.5 && r.impressions >= min)
+        .filter(
+          (r) => r.position >= 1 && r.position < 3.5 && r.impressions >= min,
+        )
         .map(shapeRow)
       const striking = sorted
         .filter(
           (r) => r.position >= 3.5 && r.position <= 20 && r.impressions >= min,
         )
         .map(shapeRow)
+      let uncovered = 0
       const gaps = sorted
         .filter((r) => r.impressions >= min)
         .flatMap((r) => {
-          const e = curve.get(Math.max(1, Math.round(r.position)))
+          const e =
+            r.position >= 1 ? curve.get(Math.round(r.position)) : undefined
+          if (!e) uncovered++
           return e && r.ctr < e.ctr * 0.5
             ? [{ ...shapeRow(r), expectedCtr: round(e.ctr, 4) }]
             : []
@@ -1425,12 +1579,10 @@ const definitions = [
           strikingDistance: striking.slice(0, max),
           ctrGaps: gaps.slice(0, max),
         },
-        [
-          ...pageRows.reasons,
-          ...siteRows.reasons,
+        evidence([pageRows, siteRows], curveGaps(uncovered), [
           HEURISTIC,
-          'The page filter is an exact URL match; parameter or protocol variants are separate pages.',
-        ],
+          'The page filter uses an exact URL match. Parameter or protocol variants are separate pages.',
+        ]),
         striking
           .slice(0, 10)
           .map((r) =>
@@ -1456,9 +1608,13 @@ const definitions = [
       const w = resolveWindow(input, ctx),
         p = previousWindow(w)
       const [c, b, qp] = await Promise.all([
-        fetchRows(ctx, { ...input, window: w, dimensions: ['page'] }),
-        fetchRows(ctx, { ...input, window: p, dimensions: ['page'] }),
-        fetchRows(ctx, { ...input, window: w, dimensions: ['query', 'page'] }),
+        optionalRows(ctx, { ...input, window: w, dimensions: ['page'] }),
+        optionalRows(ctx, { ...input, window: p, dimensions: ['page'] }),
+        optionalRows(ctx, {
+          ...input,
+          window: w,
+          dimensions: ['query', 'page'],
+        }),
       ])
       const lost = new Map(
         compare(b.rows, c.rows, (r) => r.page).map((x) => [
@@ -1470,17 +1626,34 @@ const definitions = [
       for (const r of strikingDistance(qp.rows, 4, 20, 10))
         striking.set(r.page, (striking.get(r.page) ?? 0) + r.impressions)
       const gap = new Map<string, number>()
-      for (const r of ctrGaps(qp.rows, 10, 1, 100000).rows)
+      const estimated = ctrGaps(qp.rows, 10, 1, 100000)
+      const curvePages = new Set(
+        qp.rows
+          .filter(
+            (r) =>
+              r.impressions >= 10 &&
+              r.position >= 1 &&
+              r.position <= 20.49 &&
+              estimated.curve.has(Math.round(r.position)),
+          )
+          .map((r) => r.page),
+      )
+      for (const r of estimated.rows)
         gap.set(r.page, (gap.get(r.page) ?? 0) + r.clickGap)
       const pages = new Set([...lost.keys(), ...striking.keys(), ...gap.keys()])
       const rows = [...pages]
         .map((page) => {
           const components = {
-            lostClicks: round(lost.get(page) ?? 0, 1),
+            lostClicks: lost.has(page) ? round(lost.get(page) ?? 0, 1) : null,
             strikingImpressions: round(striking.get(page) ?? 0, 0),
-            ctrClickGap: round(gap.get(page) ?? 0, 1),
+            ctrClickGap: curvePages.has(page)
+              ? round(gap.get(page) ?? 0, 1)
+              : null,
           }
-          const score = Math.max(components.lostClicks, components.ctrClickGap)
+          const score = Math.max(
+            components.lostClicks ?? 0,
+            components.ctrClickGap ?? 0,
+          )
           const explanation = [
             components.lostClicks
               ? `${components.lostClicks} clicks lost vs previous window`
@@ -1511,10 +1684,22 @@ const definitions = [
           site: input.site,
           window: windowMeta(w),
           formula:
-            'score = max(lostClicks, ctrClickGap). Striking impressions only break ties to avoid counting one query twice.',
+            'Score uses the larger observed loss or CTR shortfall. A null component has no comparison and adds no priority points. Striking impressions only break ties.',
           rows,
         },
-        [...c.reasons, ...b.reasons, ...qp.reasons, MATCHED, HEURISTIC],
+        evidence(
+          [c, b, qp],
+          [
+            ...matchedRows(b.rows, c.rows, 'page').gaps,
+            ...curveGaps(estimated.uncovered),
+            ...(rows.some((r) => r.components.lostClicks === null)
+              ? [
+                  'Some refresh candidates have no matched page comparison. Check both page windows before inferring a loss.',
+                ]
+              : []),
+          ],
+          [MATCHED, HEURISTIC],
+        ),
         rows
           .slice(0, 15)
           .map((r) =>
@@ -1553,7 +1738,7 @@ const definitions = [
     }),
     run: async (input, ctx) => {
       const w = resolveWindow(input, ctx, 90)
-      const f = await fetchRows(ctx, {
+      const f = await readRows(ctx, {
         site: input.site,
         searchType: input.searchType,
         window: w,
@@ -1563,7 +1748,8 @@ const definitions = [
       const metric = input.metric ?? 'clicks',
         lookback = input.lookback ?? 14,
         threshold = input.threshold ?? 3.5
-      const byDay = new Map(f.rows.map((r) => [r.date ?? '', r[metric]]))
+      const days = calendar(f, w)
+      const byDay = new Map(days.rows.map((r) => [r.date ?? '', r[metric]]))
       const series: { date: string; value: number | null }[] = []
       for (let d = w.startDate; d <= w.endDate; d = addDays(d, 1))
         series.push({ date: d, value: byDay.get(d) ?? null })
@@ -1604,8 +1790,8 @@ const definitions = [
             direction: score > 0 ? 'spike' : 'drop',
           })
       }
-      const reasons = [
-        ...f.reasons,
+      const reasons: string[] = []
+      const notes = [
         'Anomalies are statistical outliers against recent days; they do not identify a cause.',
       ]
       if (missing)
@@ -1613,7 +1799,7 @@ const definitions = [
           `${missing} days had no row (zero activity or not yet reported).`,
         )
       if (flat)
-        reasons.push(
+        notes.push(
           `${flat} days had zero median absolute deviation. These use (observed minus median) / sqrt(max(1, median)) as a count heuristic.`,
         )
       if (series.length <= lookback)
@@ -1632,7 +1818,7 @@ const definitions = [
           gaps,
           anomalies,
         },
-        reasons,
+        evidence([days], reasons, notes),
         [
           ...anomalies.map((a) =>
             finding(
@@ -1654,7 +1840,7 @@ const definitions = [
               ),
             ),
         ],
-        !f.rows.length,
+        !days.rows.length,
       )
     },
   }),
@@ -1670,29 +1856,36 @@ const definitions = [
       const w = resolveWindow(input, ctx),
         p = previousWindow(w)
       const [pc, pp, dc, dp, cc, cp] = await Promise.all([
-        fetchRows(ctx, { ...input, window: w, dimensions: ['page'] }),
-        fetchRows(ctx, { ...input, window: p, dimensions: ['page'] }),
-        fetchRows(ctx, { ...input, window: w, dimensions: ['device'] }),
-        fetchRows(ctx, { ...input, window: p, dimensions: ['device'] }),
-        fetchRows(ctx, { ...input, window: w, dimensions: ['country'] }),
-        fetchRows(ctx, { ...input, window: p, dimensions: ['country'] }),
+        optionalRows(ctx, { ...input, window: w, dimensions: ['page'] }),
+        optionalRows(ctx, { ...input, window: p, dimensions: ['page'] }),
+        optionalRows(ctx, { ...input, window: w, dimensions: ['device'] }),
+        optionalRows(ctx, { ...input, window: p, dimensions: ['device'] }),
+        optionalRows(ctx, { ...input, window: w, dimensions: ['country'] }),
+        optionalRows(ctx, { ...input, window: p, dimensions: ['country'] }),
       ])
-      const queryReasons: string[] = []
+      const queryReasons: string[] = [],
+        queryNotes: string[] = []
       let querySegments = null
       if (input.queryGroups) {
         const split = queryBreakdown(input.queryGroups)
         try {
           const [before, after] = await Promise.all(
             [p, w].map((window) =>
-              fetchRows(ctx, { ...input, window, dimensions: ['query'] }),
+              readRows(ctx, { ...input, window, dimensions: ['query'] }),
             ),
           )
           if (before && after) {
-            querySegments = split(before.rows, after.rows)
+            if (before.rows.length || after.rows.length)
+              querySegments = split(before.rows, after.rows)
             queryReasons.push(
-              ...before.reasons,
-              ...after.reasons,
-              'Query groups use literal normalized phrases. Intent is a heuristic. Compare observed query samples only. Each breakdown overlaps the other breakdowns.',
+              ...before.gaps,
+              ...after.gaps,
+              ...matchedRows(before.rows, after.rows, 'query').gaps,
+            )
+            queryNotes.push(
+              ...before.notes,
+              ...after.notes,
+              'Query groups use normalized phrases. Intent is a heuristic. Each breakdown overlaps the others. Changes compare only exact queries present in both windows.',
             )
           }
         } catch {
@@ -1702,7 +1895,11 @@ const definitions = [
         }
       }
       const max = input.limit ?? 50
-      const segs = compare(pp.rows, pc.rows, (r) => seg(r.page)).slice(0, max)
+      const pool = matchedRows(pp.rows, pc.rows, 'page')
+      const segs = compare(pool.before, pool.after, (r) => seg(r.page)).slice(
+        0,
+        max,
+      )
       return done(
         'search.segment-trends',
         {
@@ -1714,17 +1911,20 @@ const definitions = [
           devices: compare(dp.rows, dc.rows, (r) => r.device),
           countries: compare(cp.rows, cc.rows, (r) => r.country).slice(0, max),
         },
-        [
-          ...pc.reasons,
-          ...pp.reasons,
-          ...dc.reasons,
-          ...dp.reasons,
-          ...cc.reasons,
-          ...cp.reasons,
-          ...queryReasons,
-          MATCHED,
-          'Page rows can be capped or anonymized; segment totals are lower bounds.',
-        ],
+        evidence(
+          [pc, pp, dc, dp, cc, cp],
+          [
+            ...queryReasons,
+            ...pool.gaps,
+            ...matchedRows(dp.rows, dc.rows, 'device').gaps,
+            ...matchedRows(cp.rows, cc.rows, 'country').gaps,
+          ],
+          [
+            ...queryNotes,
+            MATCHED,
+            'Segment changes use pages returned in both windows. Page rows can be capped or anonymized.',
+          ],
+        ),
         segs
           .filter((s) => s.change.clicks < 0)
           .slice(0, 10)
@@ -1736,7 +1936,7 @@ const definitions = [
               'Run search.decay and filter its rows to this segment to find the pages behind the change.',
             ),
           ),
-        !pc.rows.length && !pp.rows.length,
+        ![pc, pp, dc, dp, cc, cp].some((r) => r.rows.length) && !querySegments,
       )
     },
   }),
@@ -1827,12 +2027,8 @@ const definitions = [
           'INVALID_INPUT',
           'Split long URL lists into smaller runs to stay within 32 filter batches.',
         )
-      const { pages, data, before, after, reasons, seen } = await eventPages(
-        ctx,
-        input,
-        e,
-        scopes,
-      )
+      const { pages, data, before, after, reasons, notes, seen } =
+        await eventPages(ctx, input, e, scopes)
       const t = { before: eventTotals(before), after: eventTotals(after) }
       const uncheckedUrls = scopes
         .slice(data.filterBatches.checked)
@@ -1867,7 +2063,7 @@ const definitions = [
           unseenUrls: unseen,
           uncheckedUrls,
         },
-        reasons,
+        { gaps: reasons, notes },
         [],
         !data.matchedPages,
       )
@@ -1921,24 +2117,12 @@ const definitions = [
             available: true,
           }
         } catch (error) {
-          const status = googleErrorStatus(error)
-          if (
-            !(
-              status === 408 ||
-              status === 429 ||
-              (status && status >= 500) ||
-              error instanceof TypeError ||
-              (error instanceof Error &&
-                ['TimeoutError', 'AbortError'].includes(error.name)) ||
-              (error instanceof GwgError &&
-                ['GOOGLE_RESPONSE', 'GOOGLE_LIMIT'].includes(error.code))
-            )
-          )
-            throw error
+          if (!recoverableReadError(error)) throw error
           return {
             available: false,
             rows: [],
-            reasons: [
+            notes: [],
+            gaps: [
               `Device breakdown unavailable for ${window.startDate} through ${window.endDate}. Retry after checking the provider response and quota. Daily totals are independent.`,
             ],
           }
@@ -2015,17 +2199,13 @@ const definitions = [
             }))
             .sort((x, y) => cmp(x.date, y.date)),
         },
-        [
-          ...daily.reasons,
-          ...db.reasons,
-          ...da.reasons,
+        evidence([daily, db, da], e.reasons, [
           MATCHED,
-          ...e.reasons,
           NOT_CAUSAL,
           update.source
             ? 'The Google status feed identifies this completed ranking update in Pacific time. Other updates can overlap the comparison windows.'
             : 'User-supplied rollout dates have no independent verification here.',
-        ],
+        ]),
         c &&
           c.clicksPct !== null &&
           Math.abs(post.clicks - pre.clicks) * 10 >= pre.clicks
@@ -2067,7 +2247,7 @@ const definitions = [
         'update',
         input.updateEndDate,
       )
-      const { pages, data, reasons, before, after } = await eventPages(
+      const { pages, data, reasons, notes, before, after } = await eventPages(
         ctx,
         input,
         e,
@@ -2127,7 +2307,7 @@ const definitions = [
           losers: down.slice(0, max),
           patterns: { winners: patterns(up), losers: patterns(down) },
         },
-        reasons,
+        { gaps: reasons, notes },
         data.rowsAtLimit
           ? []
           : down
@@ -2157,7 +2337,7 @@ const definitions = [
     }),
     run: async (input, ctx) => {
       const w = resolveWindow(input, ctx)
-      const f = await fetchRows(ctx, {
+      const f = await readRows(ctx, {
         ...input,
         window: w,
         dimensions: ['query'],
@@ -2229,10 +2409,13 @@ const definitions = [
           byPlace: summary((m) => (m.place ? [m.place.toLowerCase()] : [])),
           rows: matched.slice(0, input.limit ?? 200),
         },
-        [
-          ...f.reasons,
-          'Detection is pattern based; queries with implicit local intent (no modifier) are not counted.',
-        ],
+        evidence(
+          [f],
+          [],
+          [
+            'Detection is pattern based; queries with implicit local intent (no modifier) are not counted.',
+          ],
+        ),
         [],
         !f.rows.length,
       )
@@ -2247,7 +2430,7 @@ const definitions = [
     schema: z.strictObject({ ...base, limit }),
     run: async (input, ctx) => {
       const w = resolveWindow(input, ctx)
-      const f = await fetchRows(ctx, {
+      const f = await readRows(ctx, {
         ...input,
         window: w,
         dimensions: ['query', 'page'],
@@ -2297,10 +2480,13 @@ const definitions = [
             ),
           })),
         },
-        [
-          ...f.reasons,
-          'Signals overlap. Comparison, best and alternatives queries alone do not establish demand for community proof.',
-        ],
+        evidence(
+          [f],
+          [],
+          [
+            'Signals overlap. Comparison, best and alternatives queries alone do not establish demand for community proof.',
+          ],
+        ),
         rows
           .filter(
             (r) =>
@@ -2331,7 +2517,7 @@ const definitions = [
     schema: z.strictObject({ ...base, limit }),
     run: async (input, ctx) => {
       const w = resolveWindow(input, ctx)
-      const f = await fetchRows(ctx, {
+      const f = await readRows(ctx, {
         ...input,
         window: w,
         dimensions: ['query'],
@@ -2362,10 +2548,13 @@ const definitions = [
       return done(
         'search.prompt-drafts',
         { site: input.site, window: windowMeta(w), byIntent },
-        [
-          ...f.reasons,
-          'Prompts are drafts from templates. People phrase assistant prompts differently; edit them before measuring visibility.',
-        ],
+        evidence(
+          [f],
+          [],
+          [
+            'Prompts are drafts from templates. People phrase assistant prompts differently; edit them before measuring visibility.',
+          ],
+        ),
         [],
         !f.rows.length,
       )
@@ -2384,7 +2573,7 @@ const definitions = [
     }),
     run: async (input, ctx) => {
       const w = resolveWindow(input, ctx)
-      const f = await fetchRows(ctx, {
+      const f = await readRows(ctx, {
         ...input,
         window: w,
         dimensions: ['page'],
@@ -2428,11 +2617,14 @@ const definitions = [
       return done(
         'search.template-performance',
         { site: input.site, window: windowMeta(w), minPages, templates: rows },
-        [
-          ...f.reasons,
-          'Only pages with impressions appear in Search Console, so templates look healthier than they are. Compare page counts with your sitemap.',
-          'Templates use the first path directory plus depth; different page types can share a template.',
-        ],
+        evidence(
+          [f],
+          [],
+          [
+            'Only pages with impressions appear in Search Console, so templates look healthier than they are. Compare page counts with your sitemap.',
+            'Templates use the first path directory plus depth; different page types can share a template.',
+          ],
+        ),
         rows
           .filter((r) => r.weak)
           .map((r) =>
@@ -2475,7 +2667,7 @@ const definitions = [
         ),
       ].slice(0, 500)
       const w = resolveWindow(input, ctx)
-      const f = await fetchRows(ctx, {
+      const f = await readRows(ctx, {
         ...input,
         maxRows: input.maxRows ?? 10000,
         window: w,
@@ -2547,8 +2739,8 @@ const definitions = [
           positionChange: prior === null ? null : round(t.position - prior, 2),
         }
       })
-      const reasons = [
-        ...f.reasons,
+      const reasons: string[] = []
+      const notes = [
         'Positions are Search Console averages over the window, not a live results-page check.',
       ]
       if (overlapping)
@@ -2574,7 +2766,7 @@ const definitions = [
           overlapping,
           rows,
         },
-        reasons,
+        evidence([f], reasons, notes),
         rows
           .filter(
             (r) =>
@@ -2620,7 +2812,7 @@ const definitions = [
           conversionRanking: t.conversionRanking,
           actions: t.actions,
         },
-        t.reasons,
+        t.coverage,
         t.actions.map((a) =>
           finding(`fix-${a.type}`, a.target, a.evidence, a.verify),
         ),
@@ -2674,10 +2866,13 @@ const definitions = [
           conversionRanking: t.conversionRanking,
           weeks,
         },
-        [
-          ...t.reasons,
-          'Review suggested priorities against effort and business goals before scheduling.',
-        ],
+        evidence(
+          [t.coverage],
+          [],
+          [
+            'Review suggested priorities against effort and business goals before scheduling.',
+          ],
+        ),
         [],
         t.empty,
       )
@@ -2730,25 +2925,36 @@ const definitions = [
         searchType: input.searchType,
         maxRows: input.maxRows,
       }
-      const [dc, dp, dy, pc, pp, qc, qp, dev] = await Promise.all([
-        fetchRows(ctx, { ...o, window: cur, dimensions: ['date'] }),
-        fetchRows(ctx, { ...o, window: prev, dimensions: ['date'] }),
-        fetchRows(ctx, { ...o, window: yoy, dimensions: ['date'] }),
-        fetchRows(ctx, { ...o, window: cur, dimensions: ['page'] }),
-        fetchRows(ctx, { ...o, window: prev, dimensions: ['page'] }),
-        fetchRows(ctx, { ...o, window: cur, dimensions: ['query'] }),
-        fetchRows(ctx, { ...o, window: prev, dimensions: ['query'] }),
-        fetchRows(ctx, { ...o, window: cur, dimensions: ['device'] }),
-      ])
+      const [current, previous, yearAgo, pc, pp, qc, qp, dev] =
+        await Promise.all([
+          optionalRows(ctx, { ...o, window: cur, dimensions: ['date'] }),
+          optionalRows(ctx, { ...o, window: prev, dimensions: ['date'] }),
+          optionalRows(ctx, { ...o, window: yoy, dimensions: ['date'] }),
+          optionalRows(ctx, { ...o, window: cur, dimensions: ['page'] }),
+          optionalRows(ctx, { ...o, window: prev, dimensions: ['page'] }),
+          optionalRows(ctx, { ...o, window: cur, dimensions: ['query'] }),
+          optionalRows(ctx, { ...o, window: prev, dimensions: ['query'] }),
+          optionalRows(ctx, { ...o, window: cur, dimensions: ['device'] }),
+        ])
+      const dc = calendar(current, cur),
+        dp = calendar(previous, prev),
+        dy = calendar(yearAgo, yoy)
       if (!dy.rows.length) reasons.push('No year-ago data was returned.')
       const t = {
-        month: totals(dc.rows),
-        previousMonth: totals(dp.rows),
-        yearAgo: totals(dy.rows),
+        month: eventTotals(dc.rows),
+        previousMonth: eventTotals(dp.rows),
+        yearAgo: eventTotals(dy.rows),
       }
       const max = input.limit ?? 20
-      const pages = compare(pp.rows, pc.rows, (r) => r.page)
-      const queries = compare(qp.rows, qc.rows, (r) => r.query)
+      const pool = matchedRows(pp.rows, pc.rows, 'page')
+      const ready = dc.complete && cur.endDate <= latest
+      const comparable = ready && dp.complete
+      const pages = comparable
+        ? compare(pool.before, pool.after, (r) => r.page)
+        : []
+      const queries = comparable
+        ? compare(qp.rows, qc.rows, (r) => r.query)
+        : []
       return done(
         'reporting.month-review',
         {
@@ -2757,14 +2963,9 @@ const definitions = [
           windows: { month: cur, previousMonth: prev, yearAgo: yoy },
           totals: {
             ...t,
-            vsPreviousMonth:
-              dp.rows.length && dc.rows.length
-                ? change(t.previousMonth, t.month)
-                : null,
+            vsPreviousMonth: comparable ? eventChange(dp.rows, dc.rows) : null,
             vsYearAgo:
-              dc.rows.length && dy.rows.length
-                ? change(t.yearAgo, t.month)
-                : null,
+              ready && dy.complete ? eventChange(dy.rows, dc.rows) : null,
           },
           topPages: aggregate(pc.rows, (r) => r.page).slice(0, max),
           topQueries: aggregate(qc.rows, (r) => r.query).slice(0, max),
@@ -2777,23 +2978,24 @@ const definitions = [
               .slice(0, max),
           },
           devices: aggregate(dev.rows, (r) => r.device),
-          segments: compare(pp.rows, pc.rows, (r) => seg(r.page)).slice(0, max),
+          segments: comparable
+            ? compare(pool.before, pool.after, (r) => seg(r.page)).slice(0, max)
+            : [],
         },
-        [
-          ...dc.reasons,
-          ...dp.reasons,
-          ...dy.reasons,
-          ...pc.reasons,
-          ...pp.reasons,
-          ...qc.reasons,
-          ...qp.reasons,
-          ...dev.reasons,
-          MATCHED,
-          ...reasons,
-          'Calendar months differ in length and weekday mix; compare per-day values when months differ.',
-        ],
+        evidence(
+          [dc, dp, dy, pc, pp, qc, qp, dev],
+          [
+            ...reasons,
+            ...pool.gaps,
+            ...matchedRows(qp.rows, qc.rows, 'query').gaps,
+          ],
+          [
+            MATCHED,
+            'Calendar months differ in length and weekday mix. Compare daily averages too. Segment changes use pages returned in both months.',
+          ],
+        ),
         [],
-        !dc.rows.length,
+        ![dc, pc, qc, dev].some((r) => r.rows.length),
       )
     },
   }),
@@ -2817,7 +3019,7 @@ const definitions = [
           paragraphs,
           text: paragraphs.join('\n\n'),
         },
-        o.reasons,
+        o.coverage,
         [],
         o.empty,
       )
@@ -2843,10 +3045,7 @@ const definitions = [
         p = previousWindow(w)
       const request = (r: Window) => ({
         dateRanges: [{ startDate: r.startDate, endDate: r.endDate }],
-        dimensions: [
-          { name: 'sessionSource' },
-          { name: 'landingPagePlusQueryString' },
-        ],
+        dimensions: [{ name: 'sessionSource' }, { name: 'landingPage' }],
         metrics: [
           { name: 'sessions' },
           { name: 'engagedSessions' },
@@ -2887,12 +3086,59 @@ const definitions = [
         orderBys: [{ metric: { metricName: 'sessions' }, desc: true }],
         limit: 1000,
       })
+      const read = async (
+        query: ReturnType<typeof request> | ReturnType<typeof channelRequest>,
+        required = false,
+      ) => {
+        try {
+          const result = await ga4Rows(input.property, query, ctx.google)
+          const gaps = ga4Limitations(result)
+          const rows = result.rows
+            .map(
+              (r) =>
+                ({
+                  ...r,
+                  sessionSource: sourceOnly(String(r.sessionSource ?? '')),
+                  landingPage: pathOnly(String(r.landingPage ?? '')),
+                }) as Ga4Row,
+            )
+            .filter(
+              (r) =>
+                !['(not set)', '[redacted]', '(other)'].includes(
+                  String(r.sessionSource),
+                ) &&
+                Number(r.sessions) >= 0 &&
+                Number(r.engagedSessions) >= 0 &&
+                Number(r.keyEvents) >= 0,
+            )
+          if (rows.length !== result.rows.length)
+            gaps.push(
+              'GA4 returned unusable sources or negative counts. These rows were excluded. Check source tagging and retry.',
+            )
+          return { rows, gaps }
+        } catch (error) {
+          if (required || !recoverableReadError(error)) throw error
+          return {
+            rows: [],
+            gaps: [
+              'GA4 could not return usable rows. Check provider availability and quota, then retry.',
+            ],
+          }
+        }
+      }
       const [cur, prev, chCur, chPrev] = await Promise.all([
-        ga4Rows(input.property, request(w), ctx.google),
-        ga4Rows(input.property, request(p), ctx.google),
-        ga4Rows(input.property, channelRequest(w), ctx.google),
-        ga4Rows(input.property, channelRequest(p), ctx.google),
+        read(request(w), true),
+        read(request(p)),
+        read(channelRequest(w)),
+        read(channelRequest(p)),
       ])
+      const currentGaps = cur.gaps,
+        previousGaps = prev.gaps
+      const channelGaps = chCur.gaps,
+        previousChannelGaps = chPrev.gaps
+      const sourcesComparable = !currentGaps.length && !previousGaps.length
+      const channelsComparable =
+        !channelGaps.length && !previousChannelGaps.length
       const label = (rows: Record<string, string | number>[]) =>
         rows.flatMap((r) => {
           const a = assistant(String(r.sessionSource ?? ''))
@@ -2900,7 +3146,7 @@ const definitions = [
             ? [
                 {
                   assistant: a,
-                  landingPage: String(r.landingPagePlusQueryString ?? ''),
+                  landingPage: String(r.landingPage ?? ''),
                   sessions: Number(r.sessions),
                   engagedSessions: Number(r.engagedSessions),
                   keyEvents: Number(r.keyEvents),
@@ -2924,19 +3170,28 @@ const definitions = [
       const curBy = group(c, (r) => r.assistant)
       const byAssistant = [...new Set([...curBy.keys(), ...prevBy.keys()])]
         .map((name) => {
-          const s = sum(curBy.get(name) ?? []),
-            before = prevBy.get(name) ?? 0
+          const s =
+              currentGaps.length && !curBy.has(name)
+                ? { sessions: null, engagedSessions: null, keyEvents: null }
+                : sum(curBy.get(name) ?? []),
+            before = prevBy.get(name) ?? (previousGaps.length ? null : 0)
           return {
             assistant: name,
             ...s,
             previousSessions: before,
-            sessionsChange: s.sessions - before,
+            sessionsChange:
+              sourcesComparable && s.sessions !== null && before !== null
+                ? s.sessions - before
+                : null,
           }
         })
         .sort(
-          (x, y) => y.sessions - x.sessions || cmp(x.assistant, y.assistant),
+          (x, y) =>
+            (y.sessions ?? -1) - (x.sessions ?? -1) ||
+            cmp(x.assistant, y.assistant),
         )
-      const landingPages = [...group(c, (r) => r.landingPage)]
+      const publicPages = c.filter((r) => r.landingPage.startsWith('/'))
+      const landingPages = [...group(publicPages, (r) => r.landingPage)]
         .map(([page, l]) => ({
           landingPage: page,
           ...sum(l),
@@ -2948,48 +3203,88 @@ const definitions = [
         )
         .slice(0, input.limit ?? 50)
       const reasons = [
-        'Only sessions with an AI assistant as the referrer are counted. Many assistant clicks arrive without a referrer and appear as direct traffic, so this is a lower bound.',
-        'Assistant matching uses known referrer domains and can miss new or renamed assistants.',
+        ...(publicPages.length < c.length
+          ? [
+              'Some landing paths were unavailable or private. Totals include these sessions but the landing table excludes those paths.',
+            ]
+          : []),
+        ...currentGaps.map((g) => `Current source list. ${g}`),
+        ...previousGaps.map((g) => `Previous source list. ${g}`),
+        ...channelGaps.map((g) => `Current channel. ${g}`),
+        ...previousChannelGaps.map((g) => `Previous channel. ${g}`),
+      ]
+      const notes = [
+        'Source matches include all channels, even paid sessions tagged with an assistant host. They cannot establish a citation, prompt or person. Landing paths omit query strings and fragments.',
+        'Session source matching can miss visits without a referrer or from new domains. A matching source does not establish that an assistant cited a specific page.',
+        `GA4 maintains its own "${AI_CHANNEL}" classification. Different source rules can produce different counts.`,
       ]
       if (w.endDate > addDays(today, -3))
         reasons.push(
           'Recent GA4 days may still be processing. Set endDate at least three days ago for a more stable comparison.',
         )
-      if (prev.totalRows > prev.rows.length)
-        reasons.push('The previous GA4 source list was truncated.')
-      if (chPrev.totalRows > chPrev.rows.length)
-        reasons.push('The previous GA4 channel list was truncated.')
-      if (cur.totalRows > cur.rows.length)
-        reasons.push('More GA4 rows exist than were retrieved.')
       const { channel, reconciliation } = reconcileAiChannel(
         cur.rows,
         chCur.rows,
         chPrev.rows,
       )
-      reasons.push(
-        `GA4's "${AI_CHANNEL}" channel only includes sources GA4 recognizes as AI assistants; GA4 maintains that list and it can differ from the source list used here.`,
-      )
-      if (!channel.available)
+      if (!channel.available && !channelGaps.length)
         reasons.push(
-          `The property has no "${AI_CHANNEL}" channel rows in this window. Either GA4 has not classified any sessions into that channel yet, or the property uses a custom channel group; the source-list count above still applies.`,
+          `The property returned no "${AI_CHANNEL}" channel rows in this window. Check classification and coverage before interpreting differences.`,
         )
-      if (chCur.totalRows > chCur.rows.length)
-        reasons.push(
-          'More AI Assistant channel rows exist than were retrieved.',
-        )
+      const comparable =
+        channel.available && !currentGaps.length && !channelGaps.length
+      const unknownCurrent = !!currentGaps.length && !c.length
+      const unknownPrevious = !!previousGaps.length && !b.length
+      const unknownChannel = !!channelGaps.length && !chCur.rows.length
+      const absent = { sessions: null, engagedSessions: null, keyEvents: null }
+      const channelSummary = {
+        ...channel,
+        ...(unknownChannel ? absent : {}),
+        previousSessions:
+          previousChannelGaps.length && !chPrev.rows.length
+            ? null
+            : channel.previousSessions,
+        sessionsChange:
+          channelsComparable && channel.available
+            ? channel.sessionsChange
+            : null,
+        bySource: channel.bySource.map((r) => ({
+          ...r,
+          inSourceList:
+            r.inSourceList || !currentGaps.length ? r.inSourceList : null,
+        })),
+      }
+      const comparison = comparable
+        ? reconciliation
+        : {
+            ...reconciliation,
+            sourceListSessions: unknownCurrent
+              ? null
+              : reconciliation.sourceListSessions,
+            channelSessions: channelSummary.sessions,
+            difference: null,
+            onlyInSourceList: null,
+            onlyInChannel: null,
+            line: 'Current source or channel coverage is incomplete. Only observed overlaps are shown. Differences and exclusive sources are withheld.',
+          }
       return report(
         'search.ai-referrals',
         {
           property: input.property,
           window: windowMeta(w),
           previousWindow: windowMeta(p),
-          totals: { current: sum(c), previous: sum(b) },
+          totals: {
+            current: unknownCurrent ? absent : sum(c),
+            previous: unknownPrevious ? absent : sum(b),
+          },
           byAssistant,
           landingPages,
-          channel,
-          reconciliation,
+          channel: channelSummary,
+          reconciliation: comparison,
         },
         reasons,
+        [],
+        notes,
       )
     },
   }),

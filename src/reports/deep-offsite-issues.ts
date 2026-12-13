@@ -27,11 +27,11 @@ export const issues: IssueEntry[] = [
   {
     code: 'cited-not-referred',
     meaning:
-      'A page is cited in AI answers but GA4 shows no AI-assistant referral sessions to it.',
+      'A matching GA4 row explicitly reported zero sessions from a recognized assistant source for a cited page. Missing rows do not qualify.',
     whyItMatters:
-      'Citations that never produce visits may not be linked clearly, or users get the full answer without clicking.',
+      'A citation alone cannot tell you whether anyone clicked. The source, link and reporting window need separate checks.',
     verify:
-      'Check the assistant actually links the URL, and look for direct-traffic sessions on that page.',
+      'Open the original citation and check its destination. Review the date range and referral channels. Keep direct traffic unattributed.',
     falsePositives:
       'Assistant clicks often arrive without a referrer and count as direct traffic.',
   },

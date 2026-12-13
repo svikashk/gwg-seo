@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ga4Rows } from '../google.js'
+import { ga4Limitations, ga4Rows } from '../google.js'
 import {
   type Finding,
   failure,
@@ -9,10 +9,12 @@ import {
 } from '../model.js'
 import { isRedirectCitation } from '../providers/llm.js'
 import type { LocalStore } from '../store.js'
+import { citationEvidence } from './ai-evidence.js'
 import { hostOf } from './ai-html.js'
 import { type Answer, llmReports, type Research } from './ai-llm.js'
 import { researchFields, validDomain } from './ai-research.js'
 import { assistant } from './ai-sources.js'
+import { pathOnly } from './conversions.js'
 import { linkReports } from './deep-offsite-links.js'
 import { cmp, fetchRows, group } from './search-lib.js'
 import {
@@ -75,17 +77,68 @@ export function urlKey(value: string) {
     return value.trim().toLowerCase()
   }
 }
-function pathOf(value: string) {
+// Keep matching keys and rendered evidence free of query strings, credentials
+// and private account paths. Never convert an invalid path to the homepage.
+function publicCitation(value: string) {
   try {
-    return (
-      new URL(value, 'https://placeholder.invalid').pathname.replace(
-        /\/+$/,
-        '',
-      ) || '/'
+    const u = new URL(value)
+    if (
+      !['https:', 'http:'].includes(u.protocol) ||
+      u.username ||
+      u.password ||
+      u.port ||
+      isRedirectCitation(value) ||
+      pathOnly(u.pathname) !== u.pathname
     )
+      return
+    return u.origin + u.pathname
   } catch {
-    return '/'
+    return
   }
+}
+
+function sampleKey(a: Answer) {
+  return JSON.stringify([a.prompt, a.provider, a.sample ?? 1])
+}
+function citationScope(run: Research) {
+  const searchProviders = run.providers.filter((provider) => {
+    if (run.mode === 'search') return true
+    if (run.mode === 'provider-default')
+      return provider === 'perplexity' || provider === 'gemini'
+    return run.answers.some(
+      (a) => a.provider === provider && a.mode === 'search',
+    )
+  })
+  const expected = new Set<string>()
+  const repeats = run.samples ?? 1
+  if (Number.isInteger(repeats) && repeats >= 1 && repeats <= 10)
+    for (const p of run.prompts)
+      for (const provider of searchProviders)
+        for (let i = 1; i <= repeats; i++)
+          expected.add(JSON.stringify([p.text, provider, i]))
+  const seen = new Set<string>()
+  const eligible = new Set<Answer>()
+  let excluded = 0,
+    duplicates = 0
+  for (const a of run.answers) {
+    if (a.mode === 'model-only' && !searchProviders.includes(a.provider))
+      continue
+    const key = sampleKey(a)
+    if (seen.has(key)) {
+      duplicates++
+      continue
+    }
+    seen.add(key)
+    if (!citationEvidence(a) || !expected.has(key)) {
+      excluded++
+      continue
+    }
+    eligible.add(a)
+  }
+  const signature = JSON.stringify(
+    [...eligible].map((a) => [sampleKey(a), a.model]).sort(),
+  )
+  return { eligible, signature, expected: expected.size, excluded, duplicates }
 }
 function onDomain(url: string, domain: string) {
   const h = hostOf(url)
@@ -147,7 +200,11 @@ const citations = define({
   run: async (input, ctx) => {
     const store = requireStore(ctx)
     const reasons = [
-      'AI answers vary between runs, accounts and model versions; citation counts are samples from the saved runs, not a measure of all AI traffic.',
+      'AI answers vary between runs, accounts and model versions. Citation counts describe the saved samples only.',
+    ]
+    const notes = [
+      'Each URL counts once per eligible answer. A provider annotation can be counted without a fetch. verifiedAnswers counts answers with an observed successful destination check. Verification cannot establish that a claim is accurate.',
+      'URL matching folds www and trailing slashes and omits parameters and fragments. Check variants on sites where these differences select different content.',
     ]
     const today = isoDay(ctx.now ?? new Date())
     const endDate = input.endDate ?? addDays(today, -1)
@@ -248,7 +305,18 @@ const citations = define({
       reasons.push(
         'Excluded unrelated prompt sets, duplicate observations and mismatched domains. Specify promptSetKey to select a different series.',
       )
-    let incompleteSeries = false
+    const scopes = usable.map((run) => citationScope(run.report.data))
+    let incompleteSeries =
+      !scopes.length ||
+      scopes.some(
+        (s) =>
+          !s.expected ||
+          s.expected !== s.eligible.size ||
+          s.duplicates ||
+          s.excluded ||
+          s.signature !== scopes[0]?.signature,
+      )
+    let hiddenDestinations = 0
     let unresolvedBrandCitations = 0
     let legacyLinks = 0
     type Seen = {
@@ -258,6 +326,7 @@ const citations = define({
       firstSeen: string
       lastSeen: string
       perRun: number[]
+      verifiedAnswers: number
     }
     const own = new Map<string, Seen>()
     const competitorUrls = new Map<
@@ -284,23 +353,39 @@ const citations = define({
           incompleteSeries = true
           continue
         }
+        if (a.mode === 'model-only') continue
         if (!a.evidence) {
           legacyLinks += a.citations?.length ?? 0
           incompleteSeries = true
           continue
         }
-        if (a.mode === 'model-only') continue
-        const verified = new Map(
-          a.evidence.verifiedCitations?.map((c) => [c.url, c.finalUrl]),
-        )
-        const urls = [
-          ...new Map(
-            a.evidence.citedSources
-              .map((c) => verified.get(c.url) ?? c.url)
-              .filter((u) => !isRedirectCitation(u))
-              .map((u) => [urlKey(u), u]),
-          ).values(),
-        ]
+        if (!scopes[index]?.eligible.has(a)) continue
+        const verified = new Map<string, string>()
+        for (const v of a.evidence.verifiedCitations ?? []) {
+          const target = publicCitation(v.finalUrl)
+          if (
+            target &&
+            v.status >= 200 &&
+            v.status < 300 &&
+            onDomain(target, domain)
+          )
+            verified.set(v.url, target)
+        }
+        const byKey = new Map<string, string>()
+        const verifiedKeys = new Set<string>()
+        for (const source of a.evidence.citedSources) {
+          const target = verified.get(source.url)
+          const raw = target ?? publicCitation(source.url)
+          if (!raw) {
+            incompleteSeries = true
+            hiddenDestinations++
+            continue
+          }
+          const key = urlKey(raw)
+          byKey.set(key, raw)
+          if (target) verifiedKeys.add(key)
+        }
+        const urls = [...byKey.values()]
         let brandCited = a.brand.cited === true && data.brand.domain === domain
         if (brandCited && !urls.some((u) => onDomain(u, domain))) {
           unresolvedBrandCitations++
@@ -317,7 +402,9 @@ const citations = define({
               firstSeen: at,
               lastSeen: at,
               perRun: new Array<number>(usable.length).fill(0),
+              verifiedAnswers: 0,
             }
+            if (verifiedKeys.has(key)) s.verifiedAnswers++
             s.prompts.add(a.prompt)
             s.providers.add(a.provider)
             if (at < s.firstSeen) s.firstSeen = at
@@ -350,7 +437,7 @@ const citations = define({
     })
     if (incompleteSeries)
       reasons.push(
-        'Partial samples or unresolved citation destinations prevent like-for-like URL trends. Legacy links without evidence tiers are excluded because they may be generated.',
+        'Missing, duplicate or mismatched search samples, models or unresolved URLs prevent like-for-like citation trends. Inspect each run’s expected and eligible answer counts. Legacy links and unobserved searches are excluded.',
       )
     const trend = (perRun: number[]) => {
       if (incompleteSeries) return 'unknown'
@@ -373,6 +460,7 @@ const citations = define({
         firstSeen: s.firstSeen,
         lastSeen: s.lastSeen,
         perRun: s.perRun,
+        verifiedAnswers: s.verifiedAnswers,
         trend: trend(s.perRun),
         aiReferralSessions: null as number | null,
       }))
@@ -421,6 +509,11 @@ const citations = define({
       window: { startDate: string; endDate: string }
       citedAndReferred: number
       citedNotReferred: string[]
+      unmatchedCitations: string[]
+      rowCountKnown: boolean
+      limited: boolean
+      excludedRows: number
+      unmatchedReferrals: { landingPage: string; sessions: number }[]
       referredNotCited: { landingPage: string; sessions: number }[]
     } | null = null
     if (input.property) {
@@ -431,8 +524,9 @@ const citations = define({
             dateRanges: [{ startDate, endDate }],
             dimensions: [
               { name: 'sessionSource' },
-              { name: 'landingPagePlusQueryString' },
+              { name: 'landingPage' },
               { name: 'hostName' },
+              { name: 'sessionDefaultChannelGroup' },
             ],
             metrics: [{ name: 'sessions' }],
             dimensionFilter: {
@@ -450,69 +544,108 @@ const citations = define({
           },
           ctx.google,
         )
-        const partial = g.totalRows > g.rows.length
-        if (partial)
-          reasons.push(
-            'GA4 rows were truncated. Unmatched URLs have unknown referral counts.',
-          )
+        const limitations = ga4Limitations(g)
         const sessionsByPath = new Map<string, number>()
+        let excludedRows = 0
         for (const r of g.rows) {
           if (!assistant(String(r.sessionSource ?? ''))) continue
+          const group = String(r.sessionDefaultChannelGroup ?? '')
+          if (group !== 'AI Assistant' && group !== 'Referral') {
+            if (
+              !group ||
+              ['(other)', '(not set)', 'Unassigned'].includes(group)
+            )
+              excludedRows++
+            continue
+          }
           const host = String(r.hostName ?? '')
             .trim()
             .toLowerCase()
             .replace(/^www\./, '')
-          const path = String(r.landingPagePlusQueryString ?? '')
-          if (
-            !host ||
-            !onDomain(host, domain) ||
-            !path.startsWith('/') ||
-            path.startsWith('//')
-          )
+          if (!/^[a-z0-9.-]{1,253}$/.test(host) || host.includes('..')) {
+            excludedRows++
             continue
-          const p = host + pathOf(path)
-          sessionsByPath.set(
-            p,
-            (sessionsByPath.get(p) ?? 0) + Number(r.sessions),
-          )
+          }
+          if (!onDomain(host, domain)) continue
+          const path = pathOnly(String(r.landingPage ?? ''))
+          const value = Number(r.sessions)
+          if (
+            !path.startsWith('/') ||
+            new URL(path, 'https://example.org').pathname !== path ||
+            !Number.isSafeInteger(value) ||
+            value < 0
+          ) {
+            excludedRows++
+            continue
+          }
+          const key = urlKey('https://' + host + path)
+          const total = (sessionsByPath.get(key) ?? 0) + value
+          if (!Number.isSafeInteger(total))
+            throw new GwgError(
+              'GOOGLE_RESPONSE',
+              'Session total exceeds the supported range.',
+            )
+          sessionsByPath.set(key, total)
         }
+        if (excludedRows)
+          limitations.push(
+            'Some GA4 rows had an unknown host, channel, path or invalid session count. Excluded them from the join.',
+          )
+        if (!sessionsByPath.size)
+          limitations.push(
+            'No usable GA4 referral rows matched this domain. Missing sessions are unknown.',
+          )
+        const partial = limitations.length > 0
+        reasons.push(...limitations)
         const citedPaths = new Set<string>()
         for (const p of pages) {
           const path = urlKey(p.url)
           citedPaths.add(path)
-          p.aiReferralSessions =
-            sessionsByPath.get(path) ?? (partial ? null : 0)
+          p.aiReferralSessions = sessionsByPath.get(path) ?? null
         }
-        const notReferred = pages.filter((p) => p.aiReferralSessions === 0)
+        const notReferred = pages.filter(
+          (p) => p.aiReferralSessions === 0 && !partial,
+        )
+        const unmatched = pages.filter((p) => p.aiReferralSessions === null)
+        if (unmatched.length)
+          reasons.push(
+            'GA4 returned no matching session row for some cited URLs. No zero was inferred.',
+          )
         for (const p of notReferred.slice(0, 20))
           findings.push({
             code: 'cited-not-referred',
             severity: 'review',
             url: p.url,
-            observation: `Cited ${p.timesCited} times in AI answers but received no AI-assistant referral sessions in GA4 for ${startDate} to ${endDate}.`,
+            observation: `Cited ${p.timesCited} times in sampled answers. Matching GA4 rows reported zero assistant referral sessions for ${startDate} to ${endDate}.`,
             verify:
               'Many assistant clicks arrive without a referrer; check the page is linkable and its answer invites a click before treating this as zero traffic.',
           })
+        const unpaired = [...sessionsByPath]
+          .filter(([p, n]) => n > 0 && !citedPaths.has(p))
+          .map(([key, sessions]) => ({
+            landingPage: key.startsWith(`${domain}/`)
+              ? key.slice(domain.length)
+              : `https://${key}`,
+            sessions,
+          }))
+          .sort(
+            (a, b) =>
+              b.sessions - a.sessions || cmp(a.landingPage, b.landingPage),
+          )
+          .slice(0, 100)
         referrals = {
           window: { startDate, endDate },
+          rowCountKnown: g.rowCountKnown,
+          limited: partial || unmatched.length > 0,
+          excludedRows,
           citedAndReferred: pages.filter((p) => !!p.aiReferralSessions).length,
-          citedNotReferred: notReferred.map((p) => p.url),
-          referredNotCited: [...sessionsByPath]
-            .filter(([p]) => !citedPaths.has(p))
-            .map(([key, sessions]) => ({
-              landingPage: key.startsWith(`${domain}/`)
-                ? key.slice(domain.length)
-                : `https://${key}`,
-              sessions,
-            }))
-            .sort(
-              (a, b) =>
-                b.sessions - a.sessions || cmp(a.landingPage, b.landingPage),
-            )
-            .slice(0, 100),
+          citedNotReferred: notReferred.slice(0, 500).map((p) => p.url),
+          unmatchedCitations: unmatched.slice(0, 500).map((p) => p.url),
+          referredNotCited: incompleteSeries ? [] : unpaired,
+          unmatchedReferrals: incompleteSeries ? unpaired : [],
         }
-        reasons.push(
-          'GA4 groups sessions by event host and landing path. Properties spanning hosts may count a session in multiple rows. Referrals can be missing or misclassified and cannot be attributed to a sampled prompt.',
+        notes.push(
+          'Only recognized assistant hosts in Referral or AI Assistant sessions enter the join. Paid and organic channels are excluded. Host and landing path matches do not establish which prompt or citation produced a session. A session can appear under multiple hosts.',
         )
       } catch (error) {
         reasons.push(
@@ -524,6 +657,18 @@ const citations = define({
       reasons.push(
         'No saved AI mention runs were found. Run ai.prompt-changes (saves automatically) or pass fresh with allowPaid: true.',
       )
+    if (pages.length > 500)
+      reasons.push(
+        'Only the first 500 of the cited pages are listed. Counts cover all retained observations.',
+      )
+    if (competitorUrls.size > 200)
+      reasons.push('Only the first 200 competitor URLs are shown.')
+    if (
+      [...own.values(), ...competitorUrls.values()].some(
+        (item) => item.prompts.size > 20,
+      )
+    )
+      reasons.push('Prompt examples are limited to 20 per URL.')
     const result = report(
       'ai.citations',
       {
@@ -533,7 +678,11 @@ const citations = define({
         ...(input.fresh
           ? { estimatedCost: runs.at(-1)?.report.data.estimatedCost }
           : {}),
-        runs: usable.map((r) => ({
+        runs: usable.map((r, i) => ({
+          expectedSearchAnswers: scopes[i]?.expected,
+          eligibleCitationAnswers: scopes[i]?.eligible.size,
+          excludedAnswers: scopes[i]?.excluded,
+          duplicateAnswers: scopes[i]?.duplicates,
           snapshot: r.snapshot,
           report: r.report.id,
           generatedAt: r.report.generatedAt,
@@ -543,6 +692,8 @@ const citations = define({
         summary: {
           pagesCited: pages.length,
           unresolvedBrandCitations,
+          hiddenDestinations,
+          trendsComparable: !incompleteSeries && usable.length >= 2,
           legacyLinks,
           citations: pages.reduce((x, p) => x + p.timesCited, 0),
           promptsWithBrandCitation: [...promptBrandCited.values()].filter(
@@ -556,6 +707,7 @@ const citations = define({
       },
       reasons,
       findings,
+      notes,
     )
     if (!usable.length || !promptBrandCited.size) {
       result.coverage.status = 'unavailable'

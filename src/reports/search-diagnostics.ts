@@ -119,13 +119,17 @@ export function queryBreakdown(
     }
     const b = before.map(label),
       a = after.map(label)
+    const priorQueries = new Set(b.map((r) => r.query))
+    const currentQueries = new Set(a.map((r) => r.query))
+    const commonBefore = b.filter((r) => currentQueries.has(r.query))
+    const commonAfter = a.filter((r) => priorQueries.has(r.query))
     const segment = (key: 'brand' | 'category' | 'intent') => {
       const classifier = (r: Row) =>
         (r as ReturnType<typeof label>)[key] ?? undefined
       return {
         current: aggregate(a, classifier),
         previous: aggregate(b, classifier),
-        matched: compare(b, a, classifier),
+        matched: compare(commonBefore, commonAfter, classifier),
       }
     }
     return {

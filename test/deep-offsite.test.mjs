@@ -472,6 +472,7 @@ const answer = (prompt, provider, citations, mentioned, cited) => ({
   competitors: {},
   citedDomains: [],
   mode: 'search',
+  searchObserved: true,
   evidence: {
     citedSources: citations.map((url) => ({ url, spans: 1 })),
     retrievedSources: [],
@@ -491,7 +492,12 @@ const researchReport = (generatedAt, answers) => ({
     brand: { name: 'Example', domain: 'example.com' },
     competitors: [{ name: 'Rival', domain: 'rival.com' }],
     providers: ['perplexity'],
-    prompts: [],
+    prompts: [...new Set(answers.map((a) => a.prompt))].map((text) => ({
+      text,
+      generated: false,
+    })),
+    mode: 'search',
+    samples: 1,
     promptSetKey: 'k',
     answers,
     failures: [],
@@ -569,6 +575,15 @@ test('ai.citations joins GA4 AI referral sessions per landing page', async () =>
     assert.match(url, /analyticsdata\.googleapis\.com/)
     const body = JSON.parse(init.body)
     assert.equal(body.dateRanges[0].endDate, '2026-12-06')
+    assert.deepEqual(
+      body.dimensions.map((d) => d.name),
+      [
+        'sessionSource',
+        'landingPage',
+        'hostName',
+        'sessionDefaultChannelGroup',
+      ],
+    )
     return json({
       rowCount: 2,
       rows: [
@@ -577,6 +592,7 @@ test('ai.citations joins GA4 AI referral sessions per landing page', async () =>
             { value: 'chatgpt.com' },
             { value: '/templates?utm_source=chatgpt.com' },
             { value: 'www.example.com' },
+            { value: 'Referral' },
           ],
           metricValues: [{ value: '7' }],
         },
@@ -585,6 +601,7 @@ test('ai.citations joins GA4 AI referral sessions per landing page', async () =>
             { value: 'perplexity.ai' },
             { value: '/pricing' },
             { value: 'example.com' },
+            { value: 'AI Assistant' },
           ],
           metricValues: [{ value: '3' }],
         },
@@ -602,7 +619,14 @@ test('ai.citations joins GA4 AI referral sessions per landing page', async () =>
   assert.deepEqual(r.data.referrals.referredNotCited, [
     { landingPage: '/pricing', sessions: 3 },
   ])
-  assert(r.findings.some((f) => f.code === 'cited-not-referred'))
+  assert.equal(
+    r.data.pages.find((p) => p.key === 'example.com/old').aiReferralSessions,
+    null,
+  )
+  assert.deepEqual(r.data.referrals.unmatchedCitations, [
+    'https://example.com/old',
+  ])
+  assert(!r.findings.some((f) => f.code === 'cited-not-referred'))
 })
 
 test('ai.citations handles empty storage and fresh-run paid gate', async () => {
@@ -708,4 +732,141 @@ test('site.finding-guide covers deep-offsite finding codes', async () => {
     assert.equal(r.data.issues[0].code, code)
     assert(r.data.issues[0].verify.length > 10)
   }
+})
+
+test('URL ledger needs observed search and a matched sample before inferring lost citations', async () => {
+  const store = await seededStore('cite-coverage')
+  const name = 'snapshot-1765500000000-aaaa0002'
+  const full = await store.read(name)
+  for (const change of [
+    (a) => {
+      a.searchObserved = false
+    },
+    (a) => {
+      delete a.searchObserved
+    },
+    (a) => {
+      a.evidence.citedSources = []
+    },
+    (a) => {
+      a.model = 'different-model'
+    },
+    (a) => {
+      a.incomplete = true
+    },
+    (a) => {
+      a.mode = 'model-only'
+    },
+    (a) => {
+      a.sample = 2
+    },
+    (a) => {
+      a.evidence.citedSources = [
+        { url: 'https://example.com/users/private-name' },
+      ]
+    },
+    (_, r) => {
+      r.answers.push(r.answers[0])
+    },
+    (_, r) => {
+      r.answers.pop()
+    },
+  ]) {
+    const copy = structuredClone(full)
+    change(copy.data.answers[0], copy.data)
+    await store.write(name, copy)
+    const r = await runReport('ai.citations', {}, ctx({ store }))
+    assert.equal(r.data.summary.trendsComparable, false)
+    assert.ok(r.data.pages.every((p) => p.trend === 'unknown'))
+    assert.ok(
+      !r.findings.some(
+        (f) =>
+          f.code === 'citation-lost' || f.code === 'competitor-cited-instead',
+      ),
+    )
+    assert.doesNotMatch(JSON.stringify(r), /private-name/)
+  }
+})
+test('a verified destination remains distinct from repeated annotations and query tokens are withheld', async () => {
+  const store = await seededStore('cite-verified')
+  const name = 'snapshot-1765500000000-aaaa0002'
+  const raw = await store.read(name)
+  const a = raw.data.answers[0]
+  const url = 'https://example.com/landing?token=private-token'
+  a.evidence.citedSources.push({ url, spans: 3 })
+  a.evidence.verifiedCitations = [
+    {
+      url,
+      finalUrl: 'https://example.com/templates/?token=private-token',
+      status: 200,
+    },
+  ]
+  await store.write(name, raw)
+  const r = await runReport('ai.citations', {}, ctx({ store }))
+  const p = r.data.pages.find((item) => item.key === 'example.com/templates')
+  assert.equal(p.timesCited, 2)
+  assert.equal(p.verifiedAnswers, 1)
+  assert.deepEqual(p.perRun, [1, 1])
+  assert.equal(
+    r.data.pages.find((item) => item.key === 'example.com/old').verifiedAnswers,
+    0,
+  )
+  assert.doesNotMatch(JSON.stringify(r), /private-token|ref=x/)
+})
+test('assistant traffic join excludes paid, organic and private paths and only flags an explicit unsuppressed zero', async () => {
+  const store = await seededStore('cite-channel')
+  const event = (path, channel, n) => ({
+    dimensionValues: ['chatgpt.com', path, 'example.com', channel].map(
+      (value) => ({ value }),
+    ),
+    metricValues: [{ value: String(n) }],
+  })
+  const run = (body) =>
+    runReport(
+      'ai.citations',
+      { property: '123' },
+      ctx({
+        store,
+        google: { accessToken: 't', fetch: async () => json(body) },
+      }),
+    )
+  const rows = [
+    event('/templates', 'Paid Search', 95),
+    event('/templates', 'Organic Search', 100),
+    event('/templates', 'Referral', 3),
+    event('/old', 'AI Assistant', 0),
+  ]
+  const r = await run({ rows, rowCount: 4 })
+  assert.equal(
+    r.data.pages.find((p) => p.key === 'example.com/templates')
+      .aiReferralSessions,
+    3,
+  )
+  assert.deepEqual(r.data.referrals.citedNotReferred, [
+    'https://example.com/old',
+  ])
+  assert.equal(
+    r.findings.filter((f) => f.code === 'cited-not-referred').length,
+    1,
+  )
+  for (const flags of [
+    {},
+    { rowCount: 5 },
+    { rowCount: 4, metadata: { subjectToThresholding: true } },
+    { rowCount: 4, metadata: { samplingMetadatas: [{}] } },
+    {
+      rowCount: 5,
+      rows: [...rows, event('/accounts/private-name', 'Referral', 11)],
+    },
+  ]) {
+    const partial = await run({ rows, ...flags })
+    assert.equal(partial.data.referrals.limited, true)
+    assert.ok(!partial.findings.some((f) => f.code === 'cited-not-referred'))
+    assert.deepEqual(partial.data.referrals.citedNotReferred, [])
+    assert.doesNotMatch(JSON.stringify(partial), /private-name/)
+  }
+  const failed = await run({ rows, rowCount: -1 })
+  assert.equal(failed.data.referrals, null)
+  assert.equal(failed.data.pages.length, 2)
+  assert.match(failed.coverage.reasons.join(' '), /join unavailable/)
 })

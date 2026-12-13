@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import type { LocalStore, Project } from '../store.js'
+import { eventSchema, pathOnly } from './conversions.js'
 import { addDays, type Issue, type Ranked } from './outcomes-analysis.js'
+import { property } from './shared.js'
 
 export const commercialInput = z.strictObject({
   snapshot: z
@@ -20,7 +22,7 @@ export const commercialInput = z.strictObject({
     .max(512)
     .optional()
     .describe(
-      'For GA4 only. Confirm that the property represents only this exact project origin, e.g. https://example.org. Omit when uncertain.',
+      'For GA4 only. Confirm the saved event and that the property represents this single project origin, e.g. https://example.org, with distinct landing paths. Omit when uncertain.',
     ),
 })
 export type CommercialInput = z.infer<typeof commercialInput>
@@ -32,10 +34,16 @@ const envelope = z.object({
 })
 const period = z.object({ startDate: z.iso.date(), endDate: z.iso.date() })
 const count = z.number().int().nonnegative()
+const channel = z.enum(['organic', 'other', 'assistant', 'unknown'])
 const ga = period.extend({
   mode: z.literal('performance'),
-  property: z.string(),
-  eventName: z.string(),
+  property,
+  eventName: eventSchema,
+  totals: z.object({ count }),
+  byChannel: z.array(z.object({ channel, count })),
+  rowCountKnown: z.literal(true),
+  countScope: z.literal('requested-breakdown'),
+  returnedRows: count,
   observed: z.literal(true),
   sampled: z.literal(false),
   thresholded: z.literal(false),
@@ -44,7 +52,8 @@ const ga = period.extend({
   totalRows: count,
   rows: z.array(
     z.object({
-      channel: z.enum(['organic', 'other', 'assistant', 'unknown']),
+      channel,
+      sessionSource: z.string().min(1),
       landingPage: z.string(),
       count,
       sessionDefaultChannelGroup: z.string(),
@@ -52,12 +61,37 @@ const ga = period.extend({
   ),
 })
 const amount = z.number().nullable()
+const cohort = z.object({
+  contacts: count,
+  qualified: count,
+  stages: z.object({
+    lead: count,
+    mql: count,
+    sql: count,
+    opportunity: count,
+    customer: count,
+  }),
+  qualificationUnknown: count,
+  qualifiedOpenPipeline: amount,
+  closedWonRevenue: amount,
+  openDeals: count,
+  closedWonDeals: count,
+  unknownStatusDeals: count,
+  unpricedOpen: count,
+  unpricedWon: count,
+})
 const crm = z.object({
   window: period,
   scope: z.literal('organic-search'),
   provider: z.enum(['offline', 'hubspot', 'salesforce']),
   attribution: z.enum(['first-contact', 'last-contact']),
-  qualifiedStage: z.string().regex(/^[a-z-]+$/),
+  qualifiedStage: z.enum(['lead', 'mql', 'sql', 'opportunity', 'customer']),
+  contactsRead: count,
+  contactsAnalyzed: count,
+  totals: cohort,
+  bySource: z
+    .array(cohort.extend({ source: z.literal('ORGANIC_SEARCH') }))
+    .length(1),
   currency: z
     .string()
     .regex(/^[A-Z]{3}$/)
@@ -67,20 +101,156 @@ const crm = z.object({
     incompleteDeals: z.boolean(),
     incompleteAmounts: z.boolean(),
     unknownLandingPages: z.literal(0),
+    missingDeals: count,
+    unresolvedDeals: count,
   }),
   landingPagesTotal: count,
   landingPages: z.array(
-    z.object({
-      host: z.string(),
-      path: z.string(),
-      contacts: count,
-      qualified: count,
-      qualificationUnknown: count,
-      qualifiedOpenPipeline: amount,
-      closedWonRevenue: amount,
+    cohort.extend({
+      host: z.string().min(1),
+      path: z.string().regex(/^\/(?!\/)/),
     }),
   ),
 })
+
+// A report can be "partial" for reasons that do not affect event counts,
+// such as the GA4 keyEvents fallback. Reconcile the selected evidence itself.
+function eventGap(d: z.infer<typeof ga>) {
+  if (
+    d.totalRows !== d.rows.length ||
+    d.returnedRows !== d.rows.length ||
+    !d.rows.length
+  )
+    return 'The GA4 row count differs from the returned breakdown. Save the complete event report.'
+  const sums = new Map<string, number>()
+  const seen = new Set<string>()
+  let total = 0
+  for (const row of d.rows) {
+    if (
+      row.channel === 'unknown' ||
+      ['(other)', '(not set)', 'Unassigned', '[redacted]'].includes(
+        row.sessionDefaultChannelGroup,
+      ) ||
+      (row.channel === 'organic') !==
+        (row.sessionDefaultChannelGroup === 'Organic Search')
+    )
+      return 'GA4 channel labels are incomplete or inconsistent. Check the source and channel breakdown.'
+    if (
+      row.channel === 'organic' &&
+      (!/^\/(?!\/)/.test(row.landingPage) ||
+        pathOnly(row.landingPage) !== row.landingPage)
+    )
+      return 'An organic landing path is unavailable. Check reporting filters and redacted paths.'
+    if (row.sessionSource === '(other)' || row.landingPage === '(other)')
+      return 'GA4 grouped some landing or source values. Save a breakdown without grouped rows.'
+    const key = JSON.stringify([
+      row.landingPage,
+      row.sessionSource,
+      row.sessionDefaultChannelGroup,
+    ])
+    if (row.channel === 'organic' && seen.has(key))
+      return 'Duplicate organic landing, source and channel rows cannot be distinguished. Check redaction and export scope.'
+    seen.add(key)
+    sums.set(row.channel, (sums.get(row.channel) ?? 0) + row.count)
+    total += row.count
+  }
+  if (
+    !Number.isSafeInteger(total) ||
+    total !== d.totals.count ||
+    sums.size !== d.byChannel.length ||
+    new Set(d.byChannel.map((row) => row.channel)).size !== sums.size ||
+    d.byChannel.some((row) => sums.get(row.channel) !== row.count)
+  )
+    return 'GA4 event totals do not reconcile with the landing and channel rows. Save a fresh report.'
+}
+
+function cohortGap(d: z.infer<typeof crm>, metric: CommercialInput['metric']) {
+  const source = d.bySource[0]
+  const rows = d.landingPages
+  const totals = d.totals
+  if (
+    !source ||
+    !d.contactsAnalyzed ||
+    d.contactsRead < d.contactsAnalyzed ||
+    totals.contacts !== d.contactsAnalyzed ||
+    d.landingPagesTotal !== rows.length
+  )
+    return 'The CRM contact or landing-page inventory is incomplete. Save a complete organic contact cohort.'
+  if (
+    [totals, source, ...rows].some(
+      (r) => r.stages[d.qualifiedStage] !== r.qualified,
+    )
+  )
+    return 'CRM qualification totals do not match the selected lifecycle stage. Confirm the stage and save a fresh cohort.'
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const key = JSON.stringify([row.host, row.path])
+    if (
+      seen.has(key) ||
+      row.qualified + row.qualificationUnknown > row.contacts
+    )
+      return 'CRM landing rows repeat or contain inconsistent qualification counts. Check the aggregate.'
+    seen.add(key)
+  }
+  const money = metric !== 'qualified-contacts'
+  const fields: (
+    | 'contacts'
+    | 'qualified'
+    | 'qualificationUnknown'
+    | 'openDeals'
+    | 'closedWonDeals'
+  )[] = ['contacts', 'qualified', 'qualificationUnknown']
+  if (money) fields.push('openDeals', 'closedWonDeals')
+  for (const field of fields) {
+    const sum = rows.reduce((n, row) => n + row[field], 0)
+    if (
+      !Number.isSafeInteger(sum) ||
+      sum !== totals[field] ||
+      sum !== source[field]
+    )
+      return 'CRM landing counts do not reconcile with the organic source and cohort totals. Save a new report.'
+  }
+  if (!money) return
+  if (
+    !d.currency ||
+    d.evidence.incompleteDeals ||
+    d.evidence.incompleteAmounts ||
+    d.evidence.missingDeals ||
+    d.evidence.unresolvedDeals ||
+    [totals, source, ...rows].some(
+      (r) => r.unknownStatusDeals || r.unpricedOpen || r.unpricedWon,
+    )
+  )
+    return 'Use a complete cohort with resolved deal associations, known amounts and a single currency.'
+  const won = metric === 'won-revenue'
+  const field = won ? 'closedWonRevenue' : 'qualifiedOpenPipeline'
+  const reported = totals[field]
+  let cents = 0,
+    contributing = 0
+  for (const row of rows) {
+    const value = row[field]
+    const deals = won ? row.closedWonDeals : row.openDeals
+    if (
+      value === null ||
+      value < 0 ||
+      Number(value.toFixed(2)) !== value ||
+      !Number.isSafeInteger(Math.round(value * 100)) ||
+      (value > 0 && (!row.contacts || !deals || (!won && !row.qualified)))
+    )
+      return 'A CRM amount lacks matching contacts or deals, exceeds safe precision, is negative or is unavailable.'
+    if (deals) contributing++
+    cents += Math.round(value * 100)
+  }
+  // Each displayed page and the overall total round independently to cents.
+  if (
+    reported === null ||
+    reported < 0 ||
+    reported !== source[field] ||
+    !Number.isSafeInteger(cents) ||
+    Math.abs(cents - Math.round(reported * 100)) > Math.floor(contributing / 2)
+  )
+    return 'CRM landing amounts do not reconcile with the selected organic cohort and source total. Review currency and snapshot coverage.'
+}
 
 export const commercialFormula =
   'Within the slots of comparable issues only, sort by base score × (1 + observed value / largest matched value), preserving base order on ties. Unmatched positions stay fixed. This is a prioritization rule. Click scenarios stay unchanged and the weight predicts no incremental sales.'
@@ -91,6 +261,9 @@ type Evidence = {
   observed: number
   unit: string
   weight: number
+  source: string
+  startDate: string
+  endDate: string
 }
 export type PriorityRow = Ranked & { commercialEvidence?: Evidence }
 type Comparison = {
@@ -105,6 +278,8 @@ type Comparison = {
     endDate?: string
     unit?: string
     maximum?: number
+    origin?: string
+    excluded?: Record<string, number>
   }
 }
 const round = (n: number) => Number(n.toFixed(4))
@@ -118,6 +293,7 @@ export async function prioritize(
   ranked: Ranked[],
   input: CommercialInput,
   today: string,
+  requireTraffic = false,
 ): Promise<Comparison> {
   const { snapshot, metric } = input
   const fail = (reason: string): Comparison => ({
@@ -131,7 +307,9 @@ export async function prioritize(
       reason,
     },
   })
-  const report = envelope.safeParse(await store.read(snapshot))
+  const report = envelope.safeParse(
+    await store.read(snapshot).catch(() => undefined),
+  )
   if (!report.success)
     return fail(
       'No usable local report. Check snapshots list and save a complete report.',
@@ -142,13 +320,9 @@ export async function prioritize(
   const analytics = metric === 'organic-events'
   if (analytics) {
     const parsed = ga.safeParse(report.data.data)
-    if (
-      report.data.id !== 'analytics.conversions' ||
-      !parsed.success ||
-      parsed.data.totalRows !== parsed.data.rows.length
-    )
+    if (report.data.id !== 'analytics.conversions' || !parsed.success)
       return fail(
-        'Save a complete, unsampled analytics.conversions event breakdown without thresholding, grouped values or row limits.',
+        'Save a fresh analytics.conversions event breakdown with a known row count and totals. Avoid sampling, thresholding, grouped values and row limits.',
       )
     const d = parsed.data
     if (
@@ -163,49 +337,33 @@ export async function prioritize(
       return fail(
         'GA4 paths lack host names. Set singleOrigin to the project origin only if this property covers that origin alone.',
       )
+    const gap = eventGap(d)
+    if (gap) return fail(gap)
     dates = d
-    source = 'GA4 Organic Search sessions'
+    source = `GA4 Organic Search sessions on ${origin}`
     unit = `${d.eventName} occurrences`
     for (const row of d.rows) {
-      if (row.channel === 'unknown')
-        return fail(
-          'Some GA4 channel classifications are unknown. Check the export before using organic totals.',
-        )
       if (row.channel !== 'organic') continue
-      if (
-        row.sessionDefaultChannelGroup !== 'Organic Search' ||
-        !/^\/(?!\/)/.test(row.landingPage)
-      )
-        return fail(
-          'Some organic landing paths or channels are unavailable. Check the GA4 breakdown.',
-        )
       const value = (values.get(row.landingPage) ?? 0) + row.count
       if (!Number.isSafeInteger(value))
         return fail('Event count exceeds safe precision.')
       values.set(row.landingPage, value)
     }
   } else {
+    if (input.singleOrigin !== undefined)
+      return fail(
+        'singleOrigin confirms GA4 scope only. Use a CRM cohort with the project host recorded on its landing pages.',
+      )
     const parsed = crm.safeParse(report.data.data)
-    if (
-      report.data.id !== 'crm.organic-pipeline' ||
-      !parsed.success ||
-      parsed.data.landingPagesTotal !== parsed.data.landingPages.length
-    )
+    if (report.data.id !== 'crm.organic-pipeline' || !parsed.success)
       return fail(
         'Save crm.organic-pipeline with organicOnly enabled, complete contacts, known first landings and all landing rows.',
       )
     const d = parsed.data
-    if (
-      metric !== 'qualified-contacts' &&
-      (!d.currency ||
-        d.evidence.incompleteDeals ||
-        d.evidence.incompleteAmounts)
-    )
-      return fail(
-        'Use a complete cohort with known amounts and a single currency.',
-      )
+    const gap = cohortGap(d, metric)
+    if (gap) return fail(gap)
     dates = d.window
-    source = `${d.provider} organic contact cohort, ${d.attribution} deal credit`
+    source = `${d.provider} organic first landings on ${host}, contact creation dates${metric === 'qualified-contacts' ? '' : `, ${d.attribution} deal credit`}`
     unit =
       metric === 'qualified-contacts'
         ? `${d.qualifiedStage} qualified contacts`
@@ -242,6 +400,16 @@ export async function prioritize(
       'Use a 28-day window ending 3 to 7 days ago, aligned with the issue traffic dates.',
     )
   const traffic = new Map(issues.map((i) => [i.id, i.traffic]))
+  const trafficScope =
+    requireTraffic ||
+    !!project.searchConsoleSite ||
+    ranked.some((r) => traffic.get(r.id))
+  const unmatched = new Map<string, string>()
+  const excluded: Record<string, number> = {}
+  const skip = (id: string, code: string, reason: string) => {
+    excluded[code] = (excluded[code] ?? 0) + 1
+    unmatched.set(id, reason)
+  }
   const matched = new Map<string, number>()
   const pages = new Set<string>()
   let maximum = 0
@@ -250,20 +418,57 @@ export async function prioritize(
     if (
       r.urls.length !== 1 ||
       !r.urls[0] ||
-      (t && (t.startDate !== startDate || t.endDate !== endDate))
-    )
+      [
+        'audit-search-crawlers',
+        'audit-answer-crawlers',
+        'audit-sitemap',
+        'audit-redirects',
+      ].includes(r.code)
+    ) {
+      skip(r.id, 'scope', 'This issue lacks one attributable landing page.')
       continue
+    }
+    if (
+      (t && (t.startDate !== startDate || t.endDate !== endDate)) ||
+      (!t && trafficScope)
+    ) {
+      skip(
+        r.id,
+        'traffic',
+        'This issue lacks a matching Search Console traffic window.',
+      )
+      continue
+    }
     let u: URL
     try {
       u = new URL(r.urls[0])
     } catch {
+      skip(r.id, 'url', 'The issue has no absolute URL.')
       continue
     }
-    if (u.username || u.password || u.origin !== origin || u.search || u.hash)
+    if (
+      u.username ||
+      u.password ||
+      u.origin !== origin ||
+      /[?#\\]/.test(r.urls[0])
+    ) {
+      skip(
+        r.id,
+        'url',
+        'The URL includes credentials, a query, a fragment or a different origin.',
+      )
       continue
+    }
     const path = analytics ? u.pathname : u.pathname.replace(/\/+$/, '') || '/'
     const value = values.get(path)
-    if (value === undefined) continue
+    if (value === undefined) {
+      skip(
+        r.id,
+        'landing',
+        'The report has no comparable landing-page observation for this address.',
+      )
+      continue
+    }
     matched.set(r.id, value)
     pages.add(path)
     maximum = Math.max(maximum, value)
@@ -276,6 +481,8 @@ export async function prioritize(
     snapshot,
     metric,
     source,
+    origin,
+    excluded,
     startDate,
     endDate,
     unit,
@@ -283,20 +490,21 @@ export async function prioritize(
     reason,
     matched: matched.size,
     pages: pages.size,
-    maximum: maximum || undefined,
+    maximum: matched.size ? maximum : undefined,
   }
   const decorated: PriorityRow[] = ranked.map((r) => {
     const observed = matched.get(r.id)
     if (observed === undefined)
       return {
         ...r,
-        why:
-          r.why +
-          ' No comparable landing-page observation. The original position stays fixed.',
+        why: `${r.why} ${unmatched.get(r.id)} The original position stays fixed.`,
       }
     const weight = applied ? 1 + observed / maximum : 1
     const commercialEvidence = {
       observed,
+      source,
+      startDate,
+      endDate,
       unit,
       baseRank: r.rank,
       baseScore: r.score,
@@ -306,21 +514,7 @@ export async function prioritize(
     return {
       ...r,
       commercialEvidence,
-      why:
-        r.why +
-        ' ' +
-        source +
-        ' recorded ' +
-        observed +
-        ' ' +
-        unit +
-        ' from ' +
-        startDate +
-        ' to ' +
-        endDate +
-        '. Priority weight ' +
-        commercialEvidence.weight +
-        '.',
+      why: `${r.why} ${source} recorded ${observed} ${unit} from ${startDate} to ${endDate}. ${analytics ? 'One person can trigger multiple occurrences.' : 'Stage and deal values reflect the snapshot date.'} ${applied ? `The largest matched value was ${maximum}. Weight ${commercialEvidence.weight} changed the base score of ${r.score} to ${commercialEvidence.weightedScore}.` : 'No commercial boost applied.'}`,
     }
   })
   const sorted = decorated

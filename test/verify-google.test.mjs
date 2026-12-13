@@ -65,7 +65,10 @@ async function fixture(options = {}, eventName = params.eventName) {
       if (dims[0] === 'sessionSource') return Response.json({})
       if (dims[0] === 'landingPagePlusQueryString')
         return Response.json(
-          options.analytics ?? { rows: [row(['/private?test=1'], 10, 7, 2)] },
+          options.analytics ?? {
+            rowCount: 1,
+            rows: [row(['/private?test=1'], 10, 7, 2)],
+          },
         )
       const key =
         dims[0] === 'landingPage'
@@ -77,7 +80,8 @@ async function fixture(options = {}, eventName = params.eventName) {
         return new Response(privatePath, { status: 400 })
       if (options.fail === key)
         return new Response(privatePath, { status: 403 })
-      const data = options[key] ?? { preview, discovery, exact }[key]
+      const reply = options[key] ?? { preview, discovery, exact }[key]
+      const data = { rowCount: reply.rows?.length, ...reply }
       if (options.rejectKeys)
         return Response.json({
           ...data,
@@ -179,6 +183,9 @@ test('complete but contradictory event and key-event totals fail the verifier', 
 test('missing, capped, thresholded, sampled and grouped evidence never passes as a reconciled total', async () => {
   for (const options of [
     { preview: { rows: preview.rows.slice(0, 1), rowCount: 2 } },
+    { preview: { ...preview, rowCount: undefined } },
+    { exact: { ...exact, rowCount: undefined } },
+    { discovery: { ...discovery, rowCount: undefined } },
     { discovery: { ...discovery, metadata: { subjectToThresholding: true } } },
     { preview: { ...preview, metadata: { samplingMetadatas: [{}] } } },
     { exact: { ...exact, metadata: { dataLossFromOtherRow: true } } },

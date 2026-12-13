@@ -159,3 +159,13 @@ The report requests aggregate counts, landing paths without query strings, sessi
 The examples use fixtures. Run `npm run build` and `node --test test/conversions.test.mjs` to reproduce discovery, exact filtering, protected project choices, partial responses, redaction and weekly progress. These tests do not establish live compatibility with a particular GA4 property. For a live check, compare the same exact event, property, time zone, dates, channel dimensions and counts in an authorized GA4 report. Verify the tag against a successful action and a failed or duplicate attempt before relying on it.
 
 On December 13, 2026, I also tested a live read-only property. Discovery returned events and an exact page_view filter reconciled with the event total across the returned landing-page and source rows. This tested the filter. It did not select a business conversion or establish a positive key-event case. Set GA4_PROPERTY_ID and authorized Google credentials, then run `node scripts/verify-conversions.mjs` from a built source checkout. Supply GWG_TEST_EVENT to use an explicitly chosen name for the smoke test. The script prints status and aggregate checks and keeps no goal.
+
+## Preview a goal without returning the landing list
+
+```sh
+gwg-seo reports run analytics.conversions --project example --params '{"eventName":"Request_Demo","summaryOnly":true}'
+```
+
+Use the same parameters with the Node library or local MCP. This reads the breakdown locally. With an exact event, it returns an empty `rows` list while preserving `returnedRows`, `totals`, `byChannel` and `triggerCheck`. In the daily ranking fixture the guide had one event and pricing had ten. The preview showed eleven organic occurrences. A summary alone cannot weight individual pages. Request a full breakdown only with permission.
+
+Check `rowCountKnown` before comparing `totalRows` with `returnedRows`. When GA4 omitted the count, the returned length supplies a lower bound. With `countScope: "returned-rows"`, sampling, thresholds, grouping, truncation or missing totals may limit the count. Reserve whole-breakdown claims for `requested-breakdown`. Even then, test the trigger before equating occurrences with completed actions.

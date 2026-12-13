@@ -1,5 +1,5 @@
 import { type SearchFilter, searchConsole } from '../google.js'
-import type { Finding } from '../model.js'
+import { coverageGaps, type Finding } from '../model.js'
 import { audienceState, filterByAudience } from './deep-search-audience.js'
 import { type RunContext, ratio, round } from './shared.js'
 
@@ -71,7 +71,8 @@ export async function fetchRows(
     rows = filterByAudience(rows, audience)
     if (needsQuery) rows = regroup(rows, options.dimensions)
   }
-  const reasons = result.coverage.reasons.map((reason) =>
+  const notes = result.coverage.notes ?? []
+  const gaps = coverageGaps(result.coverage).map((reason) =>
     reason.startsWith('Row limit reached')
       ? reason +
         ' ' +
@@ -84,7 +85,7 @@ export async function fetchRows(
       : reason,
   )
   if (!rows.length)
-    reasons.push(
+    gaps.push(
       'No ' +
         dimensions.join(' x ') +
         ' rows for ' +
@@ -93,7 +94,8 @@ export async function fetchRows(
         options.window.endDate +
         '.',
     )
-  return { rows, reasons }
+  // Keep the combined array for legacy consumers outside the search suite.
+  return { rows, gaps, notes, reasons: [...gaps, ...notes] }
 }
 
 /** Re-aggregate rows to the given dimensions (impression-weighted position). */
@@ -181,8 +183,8 @@ export function median(values: number[]) {
 export function ctrCurve(rows: Row[], minImpressions = 10, minSamples = 3) {
   const byPosition = new Map<number, number[]>()
   for (const r of rows) {
-    if (r.impressions < minImpressions) continue
-    const p = Math.max(1, Math.round(r.position))
+    if (r.impressions < minImpressions || r.position < 1) continue
+    const p = Math.round(r.position)
     if (p > 30) continue
     const list = byPosition.get(p) ?? []
     list.push(r.ctr)

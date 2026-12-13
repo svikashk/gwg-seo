@@ -155,7 +155,11 @@ test('incomplete, wrong event, different host, stale, invalid and missing data w
     })
     assert.equal(r.commercial.pages, 1)
     assert.equal(r.commercial.applied, false)
-    assert.equal(r.today.id, 'guide')
+    // A malformed 27-day window cannot supply the base traffic score either.
+    // The issue named missing has 110 clicks, ahead of pricing at 100.
+    // Its absent GA4 row must not demote it when the guide loses GSC evidence.
+    assert.equal(r.today.id, patch.traffic ? 'missing' : 'guide')
+    if (patch.traffic) assert.equal(r.trafficScope.excluded, 1)
   }
 })
 test('organic CRM contact cohorts separate qualification, pipeline and won value with incomplete data safeguards', async (t) => {
@@ -262,6 +266,7 @@ test('guided priorities show the selected action, require single-origin consent 
         accessToken: 'fixture',
         fetch: async () =>
           Response.json({
+            rowCount: 2,
             rows: ['guide', 'pricing'].map((path, i) => ({
               dimensionValues: [`/${path}`, 'google', 'Organic Search'].map(
                 (value) => ({ value }),

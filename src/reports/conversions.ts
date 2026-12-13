@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { dateRange, type Ga4Request, ga4Rows } from '../google.js'
+import {
+  dateRange,
+  type Ga4Request,
+  ga4Limitations,
+  ga4Rows,
+} from '../google.js'
 import { GwgError, report } from '../model.js'
 import { LocalStore } from '../store.js'
 import { assistant } from './ai-sources.js'
@@ -14,6 +19,13 @@ import {
 
 const eventPattern = /^[\p{L}][\p{L}\p{N}_]{0,39}$/u
 const maxRows = 500
+export function triggerGuidance(event: string) {
+  return /^(page_view|session_start|user_engagement|first_visit|scroll|form_start|click|view_item|begin_checkout)$/i.test(
+    event,
+  )
+    ? 'This often records browsing or an attempt. Check whether it really marks success.'
+    : 'Verify the trigger and repeat submissions before using this event as a business outcome.'
+}
 export const eventSchema = z
   .string()
   .regex(
@@ -29,6 +41,12 @@ const schema = z.strictObject({
       'Local project name. A saved event applies only to its configured analytics property.',
     ),
   property: propertyId.optional(),
+  summaryOnly: z
+    .boolean()
+    .optional()
+    .describe(
+      'For an exact event, return counts and channels without landing paths or session sources. Discovery still returns event choices. Omit for a snapshot used to weight issues.next.',
+    ),
   remember: z
     .boolean()
     .optional()
@@ -212,7 +230,7 @@ export function pathOnly(raw: string) {
   return path
 }
 
-function sourceOnly(raw: string) {
+export function sourceOnly(raw: string) {
   if (!raw) return '(not set)'
   if (['(not set)', '(direct)', '(other)'].includes(raw)) return raw
   const first = raw.replace(/^https?:\/\//i, '').split(/[/?#]/, 1)[0] ?? ''
@@ -349,23 +367,7 @@ async function run(input: Input, ctx: RunContext) {
     channel,
     ...sum(rows.filter((r) => r.channel === channel)),
   }))
-  const reasons: string[] = []
-  if (thresholded)
-    reasons.push(
-      'GA4 marked this report as subject to thresholding. Some rows may be withheld.',
-    )
-  if (sampled)
-    reasons.push(
-      'GA4 returned sampling metadata. Check coverage before interpreting counts.',
-    )
-  if (groupedOther)
-    reasons.push(
-      'GA4 grouped some dimension values under (other). Specific events, pages or sources may be hidden.',
-    )
-  if (truncated)
-    reasons.push(
-      `Only ${result.rows.length} of ${result.totalRows} rows were returned. Totals cover these rows only. Increase limit or shorten the date range.`,
-    )
+  const reasons = ga4Limitations(result)
   if (!result.withKeyEvents)
     reasons.push(
       'GA4 rejected the combined metric request. Retried with eventCount only. Key events are unknown.',
@@ -393,6 +395,12 @@ async function run(input: Input, ctx: RunContext) {
     reasons.push(
       'A saved project choice belongs to a different GA4 property and was ignored.',
     )
+  if (
+    rows.some((r) => r.channel === 'unknown' || r.landingPage === '(not set)')
+  )
+    reasons.push(
+      'Some landing pages or channel groups are unknown. Avoid attributing these occurrences to a specific page or channel.',
+    )
   let remembered = false
   if (input.remember && project && eventName) {
     if (totals.count && totals.count > 0) {
@@ -419,6 +427,7 @@ async function run(input: Input, ctx: RunContext) {
         'No positive event observations. The existing project choice was preserved.',
       )
   }
+  const summaryOnly = !!eventName && input.summaryOnly === true
   const out = report(
     'analytics.conversions',
     {
@@ -433,22 +442,40 @@ async function run(input: Input, ctx: RunContext) {
       observed,
       totals,
       byChannel,
-      rows,
+      summaryOnly,
+      rows: summaryOnly ? [] : rows,
       totalRows: result.totalRows,
+      rowCountKnown: result.rowCountKnown,
+      returnedRows: result.rows.length,
+      countScope:
+        result.rowCountKnown &&
+        !truncated &&
+        !thresholded &&
+        !sampled &&
+        !groupedOther
+          ? 'requested-breakdown'
+          : 'returned-rows',
       truncated,
       thresholded,
       sampled,
       groupedOther,
+      triggerCheck: eventName ? triggerGuidance(eventName) : null,
       nextStep: !observed
         ? 'Check the event name and tracking period. Try discovery with a wider window.'
         : eventName
-          ? 'Verify the trigger and repeat submissions before using this event as a business outcome.'
+          ? triggerGuidance(eventName)
           : 'Choose the event that matches your goal and rerun with its exact eventName. No event was selected.',
       interpretation: eventName
         ? 'Counts refer to the exact event in the returned landing-page and session-source rows. Key events reflect GA4 reporting. Each occurrence may repeat for the same person. No unique lead, revenue or causality is inferred. Assistant names are source-based hints.'
         : 'Recent observed event names, ordered by count. A key event count of zero cannot establish the current GA4 configuration. No GA4 settings were changed.',
     },
     reasons,
+    [],
+    summaryOnly
+      ? [
+          'Summary only. Page and source rows were used locally and omitted from this output. Save a separate full breakdown only if page-level evidence is needed.',
+        ]
+      : [],
   )
   if (!observed) out.coverage.status = 'unavailable'
   return out
