@@ -34,10 +34,6 @@ import {
 } from './fixtures.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
-const { values } = parseArgs({
-  options: { baseline: { type: 'string' }, playwright: { type: 'string' } },
-})
-const scratch = await mkdtemp(join(tmpdir(), 'gwg-local-bench-'))
 const fixtureTime = '2026-12-13T12:00:00Z'
 const round = (n) => Math.round(n * 10000) / 10000
 const rate = (a, b) => (b ? round(a / b) : null)
@@ -61,7 +57,7 @@ const context = {
   env: {},
   fetch: provider,
 }
-async function snapshot(label, index) {
+async function snapshot(label, index, scratch, playwright) {
   const dist = dirname(resolve(index))
   const target = join(scratch, label)
   const folder = join(target, 'dist')
@@ -75,20 +71,26 @@ async function snapshot(label, index) {
   await writeFile(join(target, 'package.json'), JSON.stringify(pkg))
   await symlink(join(root, 'node_modules'), join(target, 'node_modules'), 'dir')
   const digest = await buildDigest(folder)
-  if (values.playwright) {
+  if (playwright) {
     await mkdir(join(folder, 'node_modules'))
     await symlink(
-      resolve(values.playwright),
+      resolve(playwright),
       join(folder, 'node_modules', 'playwright'),
       'dir',
     )
   }
-  const { runReport } = await import(pathToFileURL(join(folder, 'index.js')))
+  const { runReport, describeReport } = await import(
+    pathToFileURL(join(folder, 'index.js'))
+  )
   return {
     label,
     version: pkg.version,
     digest,
     folder,
+    target,
+    canCompareHttp:
+      !!describeReport('site.bot-access').inputSchema.properties
+        ?.responseSample,
     run: (id, input, extra = {}) =>
       runReport(id, input, { ...context, ...extra }),
   }
@@ -186,14 +188,85 @@ async function audit(engine, origin) {
   }
 }
 
-async function access(engine) {
+// Only the loopback harness issues the synthetic agent requests. The
+// candidate receives the observations without the fixture's policy answers.
+async function responses(fixture) {
+  const rows = []
+  for (const agent of bots)
+    for (const path of paths) {
+      const url = fixture.origin + path
+      const probe = await fetch(url, {
+        headers: { 'User-Agent': agent },
+        redirect: 'error',
+        signal: AbortSignal.timeout(3000),
+      })
+      await probe.body?.cancel()
+      assert.equal(probe.status, fixture.status(agent))
+      rows.push({ agent, url, status: probe.status, observedAt: fixtureTime })
+    }
+  return rows
+}
+
+// Store paths against the fixture number instead of retaining ephemeral
+// server ports. Check the original absolute URL before removing the origin.
+function httpVerdicts(http, samples) {
+  assert.equal(http.source, 'fixture')
+  assert.equal(http.rows.length, samples.length)
+  const indexed = new Map()
+  for (const row of http.rows) {
+    const probe = samples[row.index]
+    assert(
+      Number.isSafeInteger(row.index) && probe && !indexed.has(row.index),
+      'Missing, unknown or repeated T4 sample index',
+    )
+    assert.equal(row.agent, probe.agent)
+    assert.equal(row.url, probe.url)
+    assert.equal(row.status, probe.status)
+    assert.equal(Date.parse(row.observedAt), Date.parse(probe.observedAt))
+    const {
+      index,
+      agent,
+      status,
+      observedAt,
+      allowed,
+      allowedButDenied,
+      outcome,
+    } = row
+    indexed.set(index, {
+      index,
+      agent,
+      path: new URL(row.url).pathname,
+      status,
+      observedAt,
+      allowed,
+      allowedButDenied,
+      outcome,
+    })
+  }
+  return indexed
+}
+
+export async function access(engine) {
   const start = performance.now()
+  const compare = engine.canCompareHttp
+  if (engine.label === 'candidate')
+    assert(
+      compare,
+      'Rebuild the candidate with site.bot-access responseSample support.',
+    )
   const results = []
   const observations = {}
   const byAgent = Object.fromEntries(
     bots.map((agent) => [
       agent,
-      { decisions: 0, correct: 0, allowedButDenied: 0 },
+      {
+        decisions: 0,
+        correct: 0,
+        allowedButDenied: 0,
+        ...(compare
+          ? { httpVerdictsFromEngine: 0, httpAllowedButDeniedFromEngine: 0 }
+          : {}),
+      },
     ]),
   )
   let llmsRight = 0,
@@ -206,13 +279,28 @@ async function access(engine) {
     const fixture = await perimeter(i)
     try {
       const url = `${fixture.origin}/`
-      const rules = await engine.run('site.bot-access', { url, paths })
+      const samples = await responses(fixture)
+      const rules = await engine.run('site.bot-access', {
+        url,
+        paths,
+        ...(compare
+          ? {
+              responseSample: {
+                source: 'fixture',
+                rows: structuredClone(samples),
+              },
+            }
+          : {}),
+      })
+      const http = rules.data.http
+      const verdicts = compare ? httpVerdicts(http, samples) : null
       const files = await engine.run('ai.llms-coverage', { url })
       const observed = files.data.files.find((file) =>
         file.url.endsWith('/llms.txt'),
       )?.present
       if (observed === fixture.llms) llmsRight++
-      let policyCorrect = 0
+      let policyCorrect = 0,
+        index = 0
       for (const agent of bots) {
         const row = rules.data.crawlers.find((c) => c.agent === agent)
         for (const path of paths) {
@@ -229,14 +317,19 @@ async function access(engine) {
             policyCorrect++
             byAgent[agent].correct++
           }
-          const probe = await fetch(fixture.origin + path, {
-            headers: { 'User-Agent': agent },
-            redirect: 'error',
-            signal: AbortSignal.timeout(3000),
-          })
-          await probe.body?.cancel()
-          assert.equal(probe.status, fixture.status(agent))
-          observations[key] = { allowed: actual ?? null, status: probe.status }
+          const probe = samples[index]
+          const verdict = verdicts?.get(index)
+          index++
+          observations[key] = {
+            allowed: actual ?? null,
+            status: probe.status,
+            ...(verdict ? { http: verdict } : {}),
+          }
+          if (typeof verdict?.allowedButDenied === 'boolean') {
+            byAgent[agent].httpVerdictsFromEngine++
+            if (verdict.allowedButDenied)
+              byAgent[agent].httpAllowedButDeniedFromEngine++
+          }
           truthChecks++
           if (expectedAllow && probe.status === 403) {
             allowedButDenied++
@@ -249,6 +342,9 @@ async function access(engine) {
         policyCorrect,
         llms: fixture.llms,
         reported: observed,
+        ...(compare
+          ? { httpSource: http.source, httpSummary: http.summary }
+          : {}),
       })
     } finally {
       await fixture.close()
@@ -265,14 +361,24 @@ async function access(engine) {
     byAgent,
     llmsRight,
     allowedButDenied,
-    httpVerdictsFromEngine: 0,
+    httpComparison: compare ? 'fixture' : 'unsupported',
+    httpVerdictsFromEngine: Object.values(byAgent).reduce(
+      (n, r) => n + (r.httpVerdictsFromEngine ?? 0),
+      0,
+    ),
+    httpAllowedButDeniedFromEngine: compare
+      ? Object.values(byAgent).reduce(
+          (n, r) => n + r.httpAllowedButDeniedFromEngine,
+          0,
+        )
+      : null,
     results,
   }
 }
 
 async function spoofing(engine) {
   const start = performance.now()
-  const file = join(scratch, engine.label, 'synthetic.log')
+  const file = join(engine.target, 'synthetic.log')
   const { populations, text } = logFixture()
   await writeFile(file, text)
   const { setDnsResolver } = await import(
@@ -358,7 +464,7 @@ async function firstAudit(engine, origin) {
   const observations = []
   let bytes
   for (let i = 0; i < 5; i++) {
-    const home = await mkdtemp(join(scratch, 'home-'))
+    const home = await mkdtemp(join(engine.target, 'home-'))
     const start = performance.now()
     const { stdout } = await promisify(execFile)(
       process.execPath,
@@ -414,55 +520,72 @@ async function firstAudit(engine, origin) {
     accountRequired: false,
   }
 }
-try {
-  const engines = []
-  if (values.baseline) engines.push(await snapshot('baseline', values.baseline))
-  engines.push(await snapshot('candidate', join(root, 'dist/index.js')))
-  const result = {
-    evidenceVersion: 2,
-    capturedAt: new Date().toISOString(),
-    fixtureTime,
-    playwright: await readFile(
-      join(
-        values.playwright ?? join(root, 'node_modules/playwright'),
-        'package.json',
-      ),
-      'utf8',
-    )
-      .then((raw) => JSON.parse(raw).version)
-      .catch(() => null),
-    node: process.version,
-    platform: platform(),
-    arch: arch(),
-    providerCostUsd: 0,
-    engines: [],
-  }
-  const fixture = await serve()
+async function main() {
+  const { values } = parseArgs({
+    options: { baseline: { type: 'string' }, playwright: { type: 'string' } },
+  })
+  const scratch = await mkdtemp(join(tmpdir(), 'gwg-local-bench-'))
   try {
-    for (const engine of engines) {
-      const { label, version, digest } = engine
-      const T12 = await firstAudit(engine, fixture.origin)
-      result.engines.push({ label, version, digest, T12 })
-      console.error(label, 'T12', T12.medianMs)
-    }
-    await Promise.all(
-      engines.map(async (engine, i) => {
-        const record = result.engines[i]
-        for (const [task, fn] of Object.entries({
-          T5: spoofing,
-          T11: claims,
-          T4: access,
-          T1: audit,
-        })) {
-          record[task] = await fn(engine, fixture.origin)
-          console.error(engine.label, task, record[task].ms)
-        }
-      }),
+    const engines = []
+    if (values.baseline)
+      engines.push(
+        await snapshot('baseline', values.baseline, scratch, values.playwright),
+      )
+    engines.push(
+      await snapshot(
+        'candidate',
+        join(root, 'dist/index.js'),
+        scratch,
+        values.playwright,
+      ),
     )
-    console.log(JSON.stringify(result, null, 2))
+    const result = {
+      evidenceVersion: 3,
+      capturedAt: new Date().toISOString(),
+      fixtureTime,
+      playwright: await readFile(
+        join(
+          values.playwright ?? join(root, 'node_modules/playwright'),
+          'package.json',
+        ),
+        'utf8',
+      )
+        .then((raw) => JSON.parse(raw).version)
+        .catch(() => null),
+      node: process.version,
+      platform: platform(),
+      arch: arch(),
+      providerCostUsd: 0,
+      engines: [],
+    }
+    const fixture = await serve()
+    try {
+      for (const engine of engines) {
+        const { label, version, digest } = engine
+        const T12 = await firstAudit(engine, fixture.origin)
+        result.engines.push({ label, version, digest, T12 })
+        console.error(label, 'T12', T12.medianMs)
+      }
+      await Promise.all(
+        engines.map(async (engine, i) => {
+          const record = result.engines[i]
+          for (const [task, fn] of Object.entries({
+            T5: spoofing,
+            T11: claims,
+            T4: access,
+            T1: audit,
+          })) {
+            record[task] = await fn(engine, fixture.origin)
+            console.error(engine.label, task, record[task].ms)
+          }
+        }),
+      )
+      console.log(JSON.stringify(result, null, 2))
+    } finally {
+      await fixture.close()
+    }
   } finally {
-    await fixture.close()
+    await rm(scratch, { recursive: true, force: true })
   }
-} finally {
-  await rm(scratch, { recursive: true, force: true })
 }
+if (import.meta.main) await main()

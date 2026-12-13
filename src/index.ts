@@ -79,6 +79,12 @@ export type {
 export { summarizeBingKeywords } from './reports/bing-analysis.js'
 export { comparePageGroups } from './reports/control-math.js'
 export { conversionEvents } from './reports/conversions.js'
+export {
+  analyzeCrawlerResponses,
+  type CrawlerPolicyRow,
+  crawlerPolicy,
+  type ResponseSample,
+} from './reports/crawler-responses.js'
 export type { CrmPipelineInput, CrmRecord } from './reports/crm-analysis.js'
 export {
   aiAssistantOf,

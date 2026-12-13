@@ -26,6 +26,8 @@ template. A duplicate may correctly point elsewhere. Omit the code for the
 catalog in your installed version. The lookup explains the check without fetching
 a page. Use the original report to see which observations triggered it.
 
+Use [crawler response comparisons](docs/crawler-responses.md) to check dated GET statuses against a saved policy with no network traffic. For verified sitemap coverage, inspect a permitted log with `site.ai-bot-fetches`.
+
 For a failed crawler access or file check, [interpret the HTTP evidence](docs/llms-evidence.md) before editing robots.txt or removing a link.
 
 For a provider-free exercise, [analyze saved answer text](docs/manual-answers.md).
@@ -249,7 +251,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `setup.status` | none | Check setup: Google access and property, saved project, robots.txt and sitemap reachability, and which provider credentials are present (presence only). |
 | `site.access-logs` | local-file | Summarize a local common/combined, CloudFront standard TSV or Cloudflare HTTP NDJSON access log by crawler family: hits, status codes, top paths, and crawl frequency. With verify, checks claimed crawlers against published IP ranges and reverse DNS and counts spoofed requests. |
 | `site.ai-bot-fetches` | local-file, web | Compare exact sitemap addresses with logged GET 200 responses. Separate claimed and verified AI traffic, unsuccessful requests, dates and restrictions under current robots rules. Optional IP verification. |
-| `site.bot-access` | web | Evaluate robots.txt for major search and AI crawlers (Googlebot, Bingbot, GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, Google-Extended, and more) across chosen paths. |
+| `site.bot-access` | web | Evaluate robots.txt for search and AI crawlers. Compare optional dated GET responses with the policy. Supply robotsText for offline analysis. A claimed crawler name does not verify identity. |
 | `site.broken-url-redirects` | web | Find broken internal URLs (from a crawl and, optionally, Search Console pages with impressions) and suggest redirect targets among live pages. |
 | `site.canonicals` | web | Check canonical chains, loops, conflicts, redirects, noindex, errors, blocked targets, URL mismatches, sitemaps and internal links. Use crawlId for an offline graph of a completed large crawl including HTTP Link declarations. |
 | `site.crawl` | web | Crawl same-origin HTML links under page, depth, robots, request, and byte limits. Optionally seeds from sitemaps declared in robots.txt. Includes duplicate-title observations. |

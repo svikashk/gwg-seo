@@ -28,7 +28,7 @@ export function robotsUnavailable(status: number) {
 
 /** Reject successful error pages before an empty parsed policy can be
  * mistaken for evidence of permission. Empty and comment-only files are valid. */
-export function robotsBody(response: ResponseData) {
+export function robotsBody(response: Pick<ResponseData, 'body' | 'headers'>) {
   const body = response.body
   const type = response.headers['content-type'] ?? ''
   const directives = body

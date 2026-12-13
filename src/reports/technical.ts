@@ -641,9 +641,57 @@ export const reports = [
     category: 'site',
     requires: ['web'],
     description:
-      'Evaluate robots.txt for major search and AI crawlers (Googlebot, Bingbot, GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, Google-Extended, and more) across chosen paths.',
+      'Evaluate robots.txt for search and AI crawlers. Compare optional dated GET responses with the policy. Supply robotsText for offline analysis. A claimed crawler name does not verify identity.',
     schema: z.strictObject({
       url,
+      robotsText: z
+        .string()
+        .max(512000)
+        .optional()
+        .describe(
+          'A complete plain-text robots.txt copy for this origin. No requests are made if supplied.',
+        ),
+      responseSample: z
+        .strictObject({
+          source: z
+            .enum(['log', 'probe', 'fixture'])
+            .describe(
+              'One unverified log export, a separate probe or fictional data. Never mix these.',
+            ),
+          rows: z
+            .array(
+              z.strictObject({
+                agent: z
+                  .string()
+                  .min(1)
+                  .max(60)
+                  .describe(
+                    'An HTTP crawler token, such as GPTBot. Exclude Extended policy tokens.',
+                  ),
+                url: z
+                  .string()
+                  .min(1)
+                  .max(2048)
+                  .describe(
+                    'Absolute URL matching a selected path, including query. Exclude credentials and fragments.',
+                  ),
+                status: z.number().int().min(200).max(599),
+                observedAt: z
+                  .string()
+                  .min(20)
+                  .max(24)
+                  .describe(
+                    'UTC timestamp ending in Z. Include seconds and optional milliseconds.',
+                  ),
+              }),
+            )
+            .min(1)
+            .max(500),
+        })
+        .optional()
+        .describe(
+          'One row per GET response. Each token, URL and timestamp combination must be unique. No IPs or headers.',
+        ),
       paths: z.array(z.string().min(1).max(2048)).max(50).optional(),
     }),
     run: crawlerRules,

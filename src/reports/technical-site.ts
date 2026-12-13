@@ -1,4 +1,3 @@
-import { createRequire } from 'node:module'
 import {
   CrawlSession,
   crawlCore,
@@ -18,13 +17,16 @@ import {
 import { Network } from '../network.js'
 import { pagespeedKey } from '../providers/google-key.js'
 import { providerJson } from '../providers/http.js'
+import {
+  analyzeCrawlerResponses,
+  CRAWLERS,
+  crawlerPolicy,
+  type ResponseSample,
+  responseUrl,
+} from './crawler-responses.js'
 import { template } from './path-template.js'
 import type { RunContext } from './shared.js'
 import { compactPage } from './technical-crawl.js'
-
-const robotsParser: typeof import('robots-parser').default = createRequire(
-  import.meta.url,
-)('robots-parser')
 
 export async function auditUrls(input: { urls: string[] }, ctx: RunContext) {
   const urls = [...new Set(input.urls.map((u) => webUrl(u)))]
@@ -88,61 +90,114 @@ export async function auditUrls(input: { urls: string[] }, ctx: RunContext) {
   return result
 }
 
-export const CRAWLERS = [
-  ['Googlebot', 'search'],
-  ['Bingbot', 'search'],
-  ['Applebot', 'search'],
-  ['GPTBot', 'ai-training'],
-  ['OAI-SearchBot', 'ai-search'],
-  ['ChatGPT-User', 'ai-user'],
-  ['ClaudeBot', 'ai-training'],
-  ['Claude-SearchBot', 'ai-search'],
-  ['Claude-User', 'ai-user'],
-  ['PerplexityBot', 'ai-search'],
-  ['Perplexity-User', 'ai-user'],
-  ['Google-Extended', 'ai-training'],
-  ['Applebot-Extended', 'ai-training'],
-  ['CCBot', 'ai-training'],
-  ['Bytespider', 'ai-training'],
-  ['meta-externalagent', 'ai-training'],
-  ['Amazonbot', 'ai-search'],
-] as const
+export { CRAWLERS } from './crawler-responses.js'
 
 export async function crawlerRules(
-  input: { url: string; paths?: string[] },
+  input: {
+    url: string
+    paths?: string[]
+    robotsText?: string
+    responseSample?: ResponseSample
+  },
   ctx: RunContext,
 ) {
   const origin = new URL(webUrl(input.url)).origin
-  const paths = (input.paths?.length ? input.paths : ['/']).map((p) =>
-    webUrl(p, origin),
-  )
+  const sample = input.responseSample
+  const endpoint = `${origin}/robots.txt`
+  const supplied = input.robotsText !== undefined
+  const now = ctx.now ?? new Date()
+  const paths = (input.paths?.length ? input.paths : ['/']).map((p) => {
+    if (!sample) return webUrl(p, origin)
+    try {
+      const full = /^\/(?!\/)/.test(p) ? origin + p : p
+      return responseUrl(full).href
+    } catch {
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Use absolute HTTP(S) URLs or paths starting with /. Exclude fragments, credentials, spaces and dot segments.',
+      )
+    }
+  })
   if (paths.some((p) => new URL(p).origin !== origin))
     throw new GwgError(
       'INVALID_INPUT',
       'Each path must share the robots.txt origin. Run site.bot-access separately for another scheme, host or port.',
     )
-  const endpoint = `${origin}/robots.txt`
-  const network = new Network({ ...ctx.network, maxRequests: 10 })
-  const response = await network.get(
-    endpoint,
-    512_000,
-    async (t) => new URL(t).origin === origin,
-  )
+  function compare(policy?: ReturnType<typeof crawlerPolicy>) {
+    if (!sample) return
+    try {
+      return analyzeCrawlerResponses(
+        CRAWLERS.flatMap(([agent]) =>
+          paths.map((url) => ({
+            agent,
+            url,
+            allowed: policy?.isAllowed(url, agent) ?? null,
+          })),
+        ),
+        sample,
+        now,
+      )
+    } catch (error) {
+      throw new GwgError(
+        'INVALID_INPUT',
+        error instanceof Error ? error.message : 'Check the HTTP sample.',
+      )
+    }
+  }
+  // Validate every observation before acquiring even the public policy.
+  const unknown = compare()
   const reasons: string[] = []
   let body = ''
-  if (response.status === 200) body = robotsBody(response)
-  else if (robotsUnavailable(response.status))
+  let robotsStatus: number | null = null
+  let usable = false
+  try {
+    if (input.robotsText !== undefined) {
+      if (
+        !input.robotsText.trim() ||
+        Buffer.byteLength(input.robotsText) > 512000
+      )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Paste a complete nonblank robots.txt of up to 500 KiB.',
+        )
+      body = robotsBody({ body: input.robotsText, headers: {} })
+      usable = true
+    } else {
+      const network = new Network({ ...ctx.network, maxRequests: 10 })
+      const response = await network.get(
+        endpoint,
+        512000,
+        async (t) => new URL(t).origin === origin,
+      )
+      robotsStatus = response.status
+      if (response.status === 200) {
+        body = robotsBody(response)
+        usable = true
+      } else if (robotsUnavailable(response.status)) {
+        reasons.push(
+          'No robots.txt rules were available (HTTP ' +
+            response.status +
+            '). ' +
+            (sample
+              ? 'Permission for supplied responses is unknown.'
+              : 'The evaluator assumes no restrictions.'),
+        )
+      } else
+        throw new GwgError(
+          'ROBOTS_UNAVAILABLE',
+          'robots.txt returned HTTP ' +
+            response.status +
+            '; crawlers typically pause or assume full disallow.',
+        )
+    }
+  } catch (error) {
+    if (!sample) throw error
     reasons.push(
-      'No robots.txt rules were available (HTTP ' +
-        response.status +
-        '). The evaluator assumes no restrictions.',
+      'No usable robots.txt policy. Permission is unknown. Check the origin and supply a complete copy to compare the recorded responses.',
     )
-  else
-    throw new GwgError(
-      'ROBOTS_UNAVAILABLE',
-      `robots.txt returned HTTP ${response.status}; crawlers typically pause or assume full disallow.`,
-    )
-  const policy = robotsParser(endpoint, body)
+  }
+  const policy = usable || !sample ? crawlerPolicy(endpoint, body) : undefined
+  const http = policy ? compare(policy) : unknown
   const groups = new Set(
     [...body.matchAll(/^\s*user-agent\s*:\s*(\S+)/gim)].map((m) =>
       (m[1] ?? '').toLowerCase(),
@@ -154,14 +209,14 @@ export async function crawlerRules(
     specificGroup: groups.has(agent.toLowerCase()),
     paths: paths.map((u) => ({
       url: u,
-      allowed: policy.isAllowed(u, agent) !== false,
-      line: policy.getMatchingLineNumber(u, agent),
+      allowed: policy?.isAllowed(u, agent) ?? null,
+      line: policy?.getMatchingLineNumber(u, agent) ?? 0,
     })),
   }))
   const findings: Finding[] = []
   for (const c of crawlers)
     for (const p of c.paths)
-      if (!p.allowed && c.purpose !== 'ai-training')
+      if (p.allowed === false && c.purpose !== 'ai-training')
         findings.push({
           code:
             c.purpose === 'search'
@@ -173,18 +228,54 @@ export async function crawlerRules(
           verify:
             'Confirm the intended policy for this path. Check actual fetches, indexing and citations separately.',
         })
-  if (policy.getSitemaps().length > 50)
+  const sitemaps = policy?.getSitemaps() ?? []
+  if (sitemaps.length > 50)
     reasons.push('Only the first 50 declared sitemaps are shown.')
   const notes = [
-    'robots.txt is advisory. User-agent tokens are evaluated as published; real crawler behaviour and CDN/WAF blocks are not observed here.',
+    'robots.txt is advisory. The selected rules describe policy for each token. They cannot establish identity, indexing or citation.',
   ]
+  if (supplied)
+    notes.push(
+      'Evaluated the supplied policy copy locally. No live policy or page request was made.',
+    )
+  if (http) {
+    notes.push(
+      'Compare recorded GET responses against the selected policy. It may differ from the policy at request time. Each token and exact URL defines a pair.',
+      'Denials include HTTP 401, 403 and 451. Rate limits, redirects and server errors are separate. Mixed pairs have both a 2xx and a denial.',
+      http.source === 'fixture'
+        ? 'Fictional responses for an exercise only. No real crawler activity is established.'
+        : http.source === 'log'
+          ? 'Supplied log rows contain unverified crawler claims. Use site.ai-bot-fetches with verify enabled for verified coverage.'
+          : 'Probe responses describe the test client only. Real crawler access remains unknown.',
+    )
+    const first = http.rows.find((r) => r.allowedButDenied)
+    if (first)
+      findings.push({
+        code: 'crawler-response-denied',
+        severity: 'review',
+        url: `${origin}/`,
+        observation: `${http.source} sample: ${http.summary.allowedButDenied} denial(s) on ${http.summary.allowedButDeniedPairs} allowed crawler and URL pair(s). Source row ${first.index + 1} reported HTTP ${first.status} for ${first.agent}.`,
+        verify:
+          'Check the original row, identity, policy date and intended access. Compare server and CDN responses for this exact URL before editing robots.txt.',
+      })
+    if (http.summary.mixedPairs)
+      notes.push(
+        'Some pairs have both successful and denied responses. Review their timestamps before inferring a persistent problem.',
+      )
+  } else
+    notes.push(
+      'No HTTP observations for the requested paths. Actual crawler access remains unknown.',
+    )
   return report(
     'site.bot-access',
     {
       robots: endpoint,
-      robotsStatus: response.status,
+      robotsStatus,
+      policySource: supplied ? 'supplied' : 'web',
+      policyAvailable: usable,
+      ...(http ? { http } : {}),
       declaredGroups: [...groups].sort(),
-      sitemaps: policy.getSitemaps().slice(0, 50),
+      sitemaps: sitemaps.slice(0, 50),
       crawlers,
     },
     reasons,

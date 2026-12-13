@@ -15,6 +15,13 @@ Pick reports by question:
 - Site health: `page.audit`, `site.crawl` (with `seedSitemaps`), `site.link-check`,
   `site.internal-links`, `site.redirects`, `site.bot-access`. Explain any
   finding code with `site.finding-guide`.
+- For a policy and HTTP mismatch, use `site.bot-access` with an approved
+  `robotsText` copy and a sanitized `responseSample` first. Keep synthetic,
+  probe and log sources separate. Avoid sharing full URLs. Report affected
+  pairs, mixed results and unknown rules. Confirm intent and policy dates
+  before editing. For actual GET coverage use `site.ai-bot-fetches` only
+  with permission for the local file and live site reads. Ask before IP
+  verification, which can make vendor and DNS queries. Inspect `httpEvidence`.
 - Large sites: inspect `site.crawl-list` with `large:true` first. Use
   `site.crawl-large` with a bounded `runLimit`, then resume by `crawlId`.
   Report disk paths and coverage. Compare two saved runs with

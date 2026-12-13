@@ -213,9 +213,16 @@ const BASE: Entry[] = [
   row(
     'ai-crawler-blocked',
     'robots.txt disallows an AI search or user-triggered fetcher.',
-    'The page cannot be cited by that answer engine.',
+    'The rule may restrict this crawler. Citation and referral effects need separate evidence.',
     'Decide policy per crawler; training and search bots use different tokens.',
     'Deliberate opt-out.',
+  ),
+  row(
+    'crawler-response-denied',
+    'A supplied GET response returned 401, 403 or 451 for a crawler and URL allowed by the selected robots policy.',
+    'A permitted path can still reject a request. A response alone cannot establish a real crawler visit.',
+    'Match the time, exact URL and token to the source record. Check intended restrictions, crawler identity and the policy in effect at that time.',
+    'A fictional sample, an unrelated probe, a spoofed caller, a deliberately private URL or a policy change.',
   ),
   row(
     'crawler-errors',

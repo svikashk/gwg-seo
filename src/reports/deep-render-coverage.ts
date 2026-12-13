@@ -1,5 +1,6 @@
 import { CrawlSession, seedFromSitemaps } from '../crawl.js'
 import { type Finding, report, webUrl } from '../model.js'
+import { CRAWLERS, responseOutcome, responseUrl } from './crawler-responses.js'
 import {
   AI_FAMILIES,
   ClaimTracker,
@@ -20,6 +21,23 @@ export type CoverageInput = {
 
 type Hit = { hits: number; lastDay: string; statuses: Map<string, number> }
 
+const tokens = new Map(CRAWLERS.map(([name]) => [name.toLowerCase(), name]))
+// A URL in the comment field, a policy control or a look-alike label cannot
+// identify the requester. Never award one entry to two crawler products.
+function requestToken(ua: string, family: string) {
+  const matches = new Set<string>()
+  for (const part of ua.matchAll(
+    /(?:^|[\s(;,])([a-z][a-z\d_-]*)(?=\/|[\s);,]|$)/gi,
+  )) {
+    const name = tokens.get((part[1] ?? '').toLowerCase())
+    if (name) matches.add(name)
+  }
+  const [token] = matches
+  return matches.size === 1 && token && ROBOTS_TOKENS[family]?.includes(token)
+    ? token
+    : undefined
+}
+
 export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
   const start = webUrl(input.url),
     origin = new URL(start).origin
@@ -31,13 +49,14 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
     ip: string
     path: string
     query: string
-    token?: string
+    token: string
     method?: string
     day: string
     status: string
   }[] = []
   let rawCapped = false,
     truncated = 0,
+    unknownToken = 0,
     outsideHost = 0,
     missingHost = 0,
     unknownMethod = 0
@@ -57,6 +76,11 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
         truncated++
         return
       }
+      const token = requestToken(e.agent, e.family)
+      if (!token) {
+        unknownToken++
+        return
+      }
       if (raw.length >= 2_000_000) {
         rawCapped = true
         return
@@ -67,9 +91,7 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
         path: e.path,
         query: e.query,
         method: e.method,
-        token: ROBOTS_TOKENS[e.family]?.find((t) =>
-          e.agent.toLowerCase().includes(t.toLowerCase()),
-        ),
+        token,
         day: e.day,
         status: e.status,
       })
@@ -78,6 +100,10 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
     input.readFrom,
   )
   reasons.push(...read.reasons)
+  if (unknownToken)
+    reasons.push(
+      `${unknownToken} entries lacked a single recognized AI request token. Ambiguous claims, embedded labels and usage controls do not count as fetches.`,
+    )
   if (outsideHost)
     reasons.push(
       `${String(outsideHost)} AI requests for another host were excluded.`,
@@ -124,6 +150,12 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
   let policy: Awaited<ReturnType<CrawlSession['policy']>> | undefined
   try {
     policy = await session.policy(start)
+    if (session.policyNotes.size) {
+      policy = undefined
+      reasons.push(
+        'No published robots policy was available. Denials cannot be matched to an allowance.',
+      )
+    }
   } catch {
     reasons.push(
       'robots.txt could not be read, so robots comparisons are omitted.',
@@ -139,6 +171,21 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
       lastDay: string
       disallowedHits: number
       disallowedSample: Set<string>
+    }
+  >()
+  // Count only exact, in-sitemap GET targets. Keep verification failures
+  // out of both the HTTP comparison and the fetch numerator.
+  const policyRows = new Map<
+    string,
+    {
+      agent: string
+      url: string
+      allowed: boolean | null
+      requests: number
+      denied: number
+      rateLimited: number
+      ok200: number
+      lastDeniedDay: string
     }
   >()
   let counted = 0,
@@ -163,12 +210,7 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
     if (r.day > f.lastDay) f.lastDay = r.day
     const key = r.path + (r.query ? `?${r.query}` : '')
     if (sitemapPaths.has(key)) f.attempted.add(key)
-    if (
-      sitemapPaths.has(key) &&
-      r.method === 'GET' &&
-      r.status === '200' &&
-      r.token
-    ) {
+    if (sitemapPaths.has(key) && r.method === 'GET' && r.status === '200') {
       const h = f.pages.get(key) ?? {
         hits: 0,
         lastDay: '',
@@ -179,10 +221,38 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
       h.statuses.set(r.status, (h.statuses.get(r.status) ?? 0) + 1)
       f.pages.set(key, h)
     }
-    if (policy && r.token) {
+    if (
+      r.method === 'GET' &&
+      sitemapPaths.has(key) &&
+      Number(r.status) >= 200
+    ) {
+      const url = sitemapPaths.get(key) as string
+      const id = `${r.token} ${key}`
+      const row = policyRows.get(id) ?? {
+        agent: r.token,
+        url,
+        allowed: policy?.isAllowed(url, r.token) ?? null,
+        requests: 0,
+        denied: 0,
+        rateLimited: 0,
+        ok200: 0,
+        lastDeniedDay: '',
+      }
+      row.requests++
+      const outcome = responseOutcome(Number(r.status))
+      if (outcome === 'denied') {
+        row.denied++
+        if (r.day > row.lastDeniedDay) row.lastDeniedDay = r.day
+      }
+      if (outcome === 'rateLimited') row.rateLimited++
+      if (r.status === '200') row.ok200++
+      policyRows.set(id, row)
+    }
+    if (policy) {
       let target: string | undefined
       try {
-        target = new URL(r.path + (r.query ? `?${r.query}` : ''), origin).href
+        if (key.startsWith('/') && !key.startsWith('//'))
+          target = responseUrl(origin + key).href
       } catch {}
       if (target && policy.isAllowed(target, r.token) === false) {
         f.disallowedHits++
@@ -196,6 +266,47 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
       `${excluded} AI-crawler requests were excluded because they were spoofed or unverifiable.`,
     )
   const findings: Finding[] = []
+  const compared = [...policyRows.values()]
+  const deniedOnAllowed = compared.filter(
+    (row) => row.allowed === true && row.denied > 0,
+  )
+  const httpEvidence = {
+    requests: compared.reduce((n, r) => n + r.requests, 0),
+    pairs: compared.length,
+    unknownPolicy: compared
+      .filter((row) => row.allowed === null)
+      .reduce((n, r) => n + r.requests, 0),
+    denied: compared.reduce((n, r) => n + r.denied, 0),
+    rateLimited: compared.reduce((n, r) => n + r.rateLimited, 0),
+    allowedButDenied: policy
+      ? deniedOnAllowed.reduce((n, r) => n + r.denied, 0)
+      : null,
+    allowedButDeniedPairs: policy ? deniedOnAllowed.length : null,
+    alsoFetched: policy
+      ? deniedOnAllowed.filter((row) => row.ok200 > 0).length
+      : null,
+    sample: deniedOnAllowed
+      .sort(
+        (a, b) =>
+          b.denied - a.denied ||
+          a.agent.localeCompare(b.agent) ||
+          a.url.localeCompare(b.url),
+      )
+      .slice(0, 50),
+  }
+  if (deniedOnAllowed.length > 50)
+    reasons.push(
+      'First 50 denied pairs on allowed paths shown, by denial count.',
+    )
+  if (deniedOnAllowed.length)
+    findings.push({
+      code: 'crawler-response-denied',
+      severity: 'review',
+      url: start,
+      observation: `${httpEvidence.allowedButDenied} denied GETs on ${deniedOnAllowed.length} allowed crawler and sitemap URL pairs in the ${input.verify ? 'verified' : 'unverified'} sample. ${httpEvidence.alsoFetched} pairs also recorded HTTP 200.`,
+      verify:
+        'Inspect httpEvidence.sample, compare request dates with the policy in force and verify the client before changing access.',
+    })
   const families = AI_FAMILIES.map((family) => {
     const f = byFamily.get(family)
     const tokens = ROBOTS_TOKENS[family] ?? []
@@ -300,11 +411,13 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
         excluded,
         outsideHost,
         unknownMethod,
+        unknownToken,
         missingHost,
         missingUserAgent: read.missingAgent,
         readFrom: read.readFrom,
         clipped: read.clipped,
       },
+      httpEvidence,
       verified: input.verify === true,
       evidence: input.verify ? 'verified-request' : 'user-agent-claim',
       fetchDefinition:
@@ -322,6 +435,9 @@ export async function aiBotCoverage(input: CoverageInput, ctx: RunContext) {
       ...reasons,
     ],
     findings,
+    [
+      'HTTP evidence uses GET responses for exact sitemap URLs and one recognized product token per request. Current policy may differ from the policy on the logged day. Only status 200 counts as a fetch.',
+    ],
   )
   if (!counted)
     result.coverage.reasons.push(

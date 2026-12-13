@@ -511,7 +511,10 @@ export async function seoAudit(
   try {
     const rules = await crawlerRules({ url: startUrl, paths: [startUrl] }, ctx)
     robotsFound = rules.data.robotsStatus === 200
-    robotsChecked = robotsFound || [404, 410].includes(rules.data.robotsStatus)
+    robotsChecked =
+      robotsFound ||
+      rules.data.robotsStatus === 404 ||
+      rules.data.robotsStatus === 410
     if (!robotsChecked)
       reasons.push(
         'The robots response did not establish the published policy. Access checks were skipped.',

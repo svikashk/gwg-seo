@@ -59,6 +59,32 @@ function mainTable(r: Report): {
   columns?: string[]
 } {
   const d = fields(r)
+  if (r.id === 'site.bot-access' && record(d.http) && rows(d.http.rows)) {
+    const pairs = new Map<string, number>()
+    const source = d.http.source
+    return {
+      key: 'responses',
+      items: d.http.rows.map((row, i) => {
+        const key = JSON.stringify([row.agent, row.url])
+        if (!pairs.has(key)) pairs.set(key, pairs.size + 1)
+        const policy =
+          row.allowed === null ? 'Unknown' : row.allowed ? 'Allowed' : 'Blocked'
+        return {
+          sourceRow: i + 1,
+          pair: pairs.get(key),
+          source,
+          crawler: row.agent,
+          status: row.status,
+          policy,
+          outcome: row.outcome,
+          observedAt: row.observedAt,
+          allowedButDenied: row.allowedButDenied ?? 'unknown',
+          policySource: d.policySource,
+          robotsStatus: d.robotsStatus,
+        }
+      }),
+    }
+  }
   if (r.id === 'keywords.serp-clusters') {
     if (d.mode === 'lexical' && rows(d.clusters)) {
       return {
@@ -785,6 +811,22 @@ const title = (key: string) =>
 function highlights(value: Report) {
   const d = fields(value)
   const items: string[] = []
+  if (value.id === 'site.ai-bot-fetches' && record(d.httpEvidence)) {
+    const h = d.httpEvidence
+    items.push(
+      `${text(d.evidence)} · ${text(h.requests)} sitemap GET responses · ${text(h.denied)} denials · denials on allowed paths: ${text(h.allowedButDenied)}`,
+    )
+  }
+  if (
+    value.id === 'site.bot-access' &&
+    record(d.http) &&
+    record(d.http.summary)
+  ) {
+    const h = d.http.summary
+    items.push(
+      `${text(d.http.source)} sample · ${text(h.observations)} HTTP responses across ${text(h.pairs)} pairs · ${text(h.denied)} denials · ${h.unknownPolicy ? 'Policy comparison unavailable' : `${text(h.allowedButDenied)} denials on allowed paths`} · ${text(h.mixedPairs)} mixed pairs`,
+    )
+  }
   for (const key of [
     'site',
     'property',
@@ -800,6 +842,7 @@ function highlights(value: Report) {
     'conversionQuestion',
   ]) {
     const v = d[key]
+
     if ((typeof v === 'string' && v.trim()) || typeof v === 'number')
       items.push(`${title(key)}: ${v}`)
   }

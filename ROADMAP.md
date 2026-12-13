@@ -4,6 +4,8 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 
 ## 01 / Protect decisions from weak evidence
 
+- [x] Reconcile supplied [crawler responses](docs/crawler-responses.md) with rules and exact sitemap GETs. Keep probe, fixture, log and verified-family evidence separate. Test the 48 synthetic policy and HTTP discrepancies row by row.
+
 - [x] Separate word similarity from saved rankings. Keep every member, preserve measured zero and missing volumes, compare exact URLs with paths, and expose both sets of positions in [page planning](docs/competitive-research.md#decide-how-many-pages-to-write).
 
 - [x] Reconcile each provider and question against planned attempts. Count disclosed search phrases once per answer, reject duplicate samples and withhold incomplete comparisons. See [query traces](docs/query-traces.md).

@@ -131,7 +131,9 @@ export function briefReport(report: Report) {
   }
   for (const [i, finding] of report.findings.slice(0, 3).entries()) {
     const { code, url, severity, observation, verify } = finding
-    const hide = code.startsWith('indexnow-key-')
+    const hide =
+      code.startsWith('indexnow-key-') ||
+      !!(report.id === 'site.bot-access' && data.http)
     if (
       append(
         brief.findings,
@@ -409,12 +411,68 @@ export function briefReport(report: Report) {
         )
     }
   }
+  if (
+    report.id === 'site.ai-bot-fetches' &&
+    data.httpEvidence &&
+    typeof data.httpEvidence === 'object'
+  ) {
+    const http = data.httpEvidence as Record<string, unknown>
+    for (const key of [
+      'requests',
+      'pairs',
+      'unknownPolicy',
+      'denied',
+      'rateLimited',
+      'allowedButDenied',
+      'allowedButDeniedPairs',
+      'alsoFetched',
+    ])
+      append(
+        brief.evidence,
+        { ref: `/data/httpEvidence/${key}`, value: http[key] },
+        180,
+      )
+    append(brief.evidence, { ref: '/data/evidence', value: data.evidence }, 180)
+  }
+  if (
+    report.id === 'site.bot-access' &&
+    data.http &&
+    typeof data.http === 'object'
+  ) {
+    const sample = data.http as Record<string, unknown>
+    for (const field of ['source', 'summary'])
+      append(
+        brief.evidence,
+        { ref: `/data/http/${field}`, value: sample[field] },
+        900,
+      )
+    for (const field of ['policySource', 'policyAvailable', 'robotsStatus'])
+      append(brief.evidence, { ref: `/data/${field}`, value: data[field] }, 160)
+    if (Array.isArray(sample.rows)) {
+      const i = sample.rows.findIndex((row) => row.allowedButDenied === true)
+      if (i !== -1)
+        for (const field of [
+          'agent',
+          'observedAt',
+          'status',
+          'allowedButDenied',
+        ])
+          append(
+            brief.evidence,
+            {
+              ref: `/data/http/rows/${i}/${field}`,
+              value: sample.rows[i][field],
+            },
+            185,
+          )
+    }
+  }
   if (report.id === 'keywords.serp-clusters') {
     for (const field of ['match', 'threshold', 'method'])
       if (data[field] !== undefined)
         append(
           brief.evidence,
-          { ref: '/data/' + field, value: data[field] },
+          { ref: `/data/${field}`, value: data[field] },
           1100,
         )
     if (data.mode === 'lexical' && Array.isArray(data.clusters)) {
@@ -428,7 +486,7 @@ export function briefReport(report: Report) {
         ])
           append(
             brief.evidence,
-            { ref: '/data/clusters/' + i + '/' + field, value: c[field] },
+            { ref: `/data/clusters/${i}/${field}`, value: c[field] },
             150,
           )
       }
@@ -507,6 +565,8 @@ export function briefReport(report: Report) {
   }
   let samples = 0
   for (const key of tables) {
+    if (report.id === 'site.bot-access' && data.http && key === 'crawlers')
+      continue
     const table = data[key]
     if (!Array.isArray(table) || samples >= 6) continue
     if (

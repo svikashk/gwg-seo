@@ -42,7 +42,7 @@ npm run build
 npm install --no-save --package-lock=false playwright@1.65.2
 npx --no-install playwright install chromium
 node scripts/benchmark/run.mjs --baseline /absolute/path/to/baseline/dist/index.js > local-results.json
-node scripts/benchmark/verify.mjs local-results.json --require-observations --candidate-dist dist --baseline-dist /absolute/path/to/baseline/dist
+node scripts/benchmark/verify.mjs local-results.json --require-observations --require-http --candidate-dist dist --baseline-dist /absolute/path/to/baseline/dist
 ```
 
 To check against local builds, the verifier reads compiled JavaScript without running it. Omit `--baseline-dist` for a candidate-only run. The checks cover file paths and contents. They exclude installed dependencies, the browser driver and machine state. If a digest differs, rebuild and rerun on the intended version.
@@ -92,7 +92,7 @@ instead of `offers.price /reviews/1`, the total still reads ten. The first
 page in the fixture has a mismatch and the second has matching prices. The
 verifier recomputes the two sets and rejects the claimed perfect score.
 
-Use `--require-observations` for a new run. The default also reads earlier
+Use `--require-observations --require-http` for a new run. The default also reads earlier
 unversioned summaries, marks their limits and checks the available evidence.
 It cannot reconstruct all individual paths, rule responses or CLI trials from
 those summaries. A successful check establishes consistency with the fixture.
@@ -151,13 +151,21 @@ configuration, the harness compares the report's policy answer with a rule
 table built independently of the robots parser. It also checks whether
 `ai.llms-coverage` recognized a present or absent `llms.txt`.
 
-Independent test requests sent each user-agent string to the loopback server.
+In the archived version 2 comparison, independent test requests sent each user-agent string to the loopback server.
 In 48 cases robots allowed the path and the server returned 403. Those
 responses came from a synthetic HTTP rule, outside the report's policy
 evaluation. Neither build independently measured that HTTP barrier. A
 successful robots result says nothing about whether a real assistant fetched,
 indexed or cited a page. No live WAF, public bot traffic or vendor identity
 was tested.
+
+### Version 3 response reconciliation
+
+The harness now supplies each observed status, crawler token, loopback URL and fixture timestamp to builds that accept `responseSample`. The engine reads the fixture policy independently. A second pass checks the classified observations against the fixture rules. Each origin has 18 GET responses, covering three distinct paths for six crawler names. Across all 20 origins the fixture expects 288 successes and 72 denials, 48 of them on allowed paths.
+
+Inspect `T4.httpComparison` before comparing builds. An older release with no sample input has zero classified responses and null for `httpAllowedButDeniedFromEngine`. A zero there would falsely imply it tested for conflicts. A supported build must return all 360 individual decisions. The verifier rejects swapped paths, changed timestamps, missing classifications and altered counts even if a grand total still matches. See [how to interpret a response sample](crawler-responses.md). These rows are controlled HTTP observations. The experiment tests reconciliation and cannot verify real crawler identity.
+
+The archived version 2 file remains useful for policy-only comparisons. The `--require-http` option rejects that older evidence for a current test.
 
 ## T5. Which crawler claims held up?
 
@@ -208,7 +216,7 @@ Use the local @getwickedgrowth/seo source checkout. Review scripts/benchmark
 and docs/benchmark.md. Run the fixture harness against my built candidate,
 with a separate trusted local GWG SEO baseline only if I provide one. Save
 the new JSON to a fresh file and run scripts/benchmark/verify.mjs against it
-with --require-observations. Explain any failed reconciliation before scoring.
+with --require-observations --require-http. Explain any failed reconciliation before scoring.
 Report missed cases and false positives by report code, the measured CLI
 times and any missing browser coverage. Separate policy from HTTP behavior.
 Do not call paid APIs, connect accounts, modify production or publish results.

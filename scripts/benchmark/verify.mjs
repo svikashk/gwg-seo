@@ -110,7 +110,47 @@ function audit(t, full) {
       'T1 reported fewer findings than unique outcomes',
     )
 }
-function access(t, full) {
+// Rebuild expected outcomes using the independent fixture matrix below,
+// including blocked paths that returned 403. Those are HTTP denials but
+// cannot be counted as contradictions with a policy allowance.
+function verifyHttpSummary(result, rows) {
+  const denied = rows.filter((row) => row.status === 403)
+  const conflicts = denied.filter((row) => row.allowed)
+  assert.equal(result.httpSource, 'fixture')
+  assert.deepEqual(
+    result.httpSummary,
+    {
+      observations: rows.length,
+      pairs: rows.length,
+      denied: denied.length,
+      allowedButDenied: conflicts.length,
+      allowedButDeniedPairs: conflicts.length,
+      mixedPairs: 0,
+      unknownPolicy: 0,
+      success: rows.length - denied.length,
+      redirect: 0,
+      rateLimited: 0,
+      other: 0,
+    },
+    'T4 returned HTTP summary',
+  )
+}
+function access(t, full, hasHttp, label, fixtureTime) {
+  const compared = hasHttp && t.httpComparison === 'fixture'
+  if (hasHttp) {
+    if (label === 'candidate')
+      assert(compared, 'Missing T4 candidate HTTP evidence')
+    else
+      assert(
+        compared || t.httpComparison === 'unsupported',
+        'Invalid baseline T4 HTTP scope',
+      )
+  } else {
+    assert(
+      !('httpComparison' in t) && !('httpAllowedButDeniedFromEngine' in t),
+      'Unexpected T4 HTTP evidence before version 3',
+    )
+  }
   const blocked = [],
     matrix = []
   for (let origin = 0; origin < 20; origin++) {
@@ -121,7 +161,15 @@ function access(t, full) {
         const allowed =
           scope !== 0 && !(scope === 1 && path === '/members/data')
         const status = (i * 3 + origin) % 5 === 0 ? 403 : 200
-        matrix.push({ key, origin, agent, allowed, status })
+        matrix.push({
+          key,
+          origin,
+          agent,
+          path,
+          allowed,
+          status,
+          index: i * paths.length + paths.indexOf(path),
+        })
         if (!allowed) blocked.push(key)
       }
     }
@@ -147,6 +195,32 @@ function access(t, full) {
     if (full) {
       assert([true, false, null].includes(observations[row.key].allowed))
       assert.equal(observations[row.key].status, row.status, 'T4 HTTP probe')
+      if (compared) {
+        const denied = row.status === 403
+        assert.deepEqual(
+          observations[row.key].http,
+          {
+            index: row.index,
+            agent: row.agent,
+            path: row.path,
+            status: row.status,
+            observedAt: fixtureTime,
+            allowed: row.allowed,
+            allowedButDenied: row.allowed && denied,
+            outcome: denied ? 'denied' : 'success',
+          },
+          `T4 engine response ${row.key}`,
+        )
+        assert.equal(
+          observations[row.key].allowed,
+          row.allowed,
+          'T4 policy and response must agree',
+        )
+      } else
+        assert(
+          !('http' in observations[row.key]),
+          'Unexpected T4 engine response',
+        )
     }
     row.correct =
       !unknown.has(row.key) && row.allowed === !reported.has(row.key)
@@ -158,7 +232,17 @@ function access(t, full) {
   assert.equal(t.decisions, matrix.length)
   assert.equal(t.allowedButDenied, denied(matrix))
   assert.equal(t.correct, right(matrix))
-  assert.equal(t.httpVerdictsFromEngine, 0)
+  assert.equal(
+    t.httpVerdictsFromEngine,
+    compared ? matrix.length : 0,
+    'T4 classified responses',
+  )
+  if (hasHttp)
+    assert.equal(
+      t.httpAllowedButDeniedFromEngine,
+      compared ? denied(matrix) : null,
+      'T4 classified denials on allowed paths',
+    )
   sameKeys(Object.keys(t.byAgent), bots, 'T4 bots')
   for (const agent of bots) {
     const rows = matrix.filter((r) => r.agent === agent)
@@ -168,6 +252,12 @@ function access(t, full) {
         decisions: rows.length,
         correct: right(rows),
         allowedButDenied: denied(rows),
+        ...(compared
+          ? {
+              httpVerdictsFromEngine: rows.length,
+              httpAllowedButDeniedFromEngine: denied(rows),
+            }
+          : {}),
       },
       `T4 ${agent}`,
     )
@@ -179,6 +269,16 @@ function access(t, full) {
   )
   for (const r of t.results) {
     assert.equal(r.llms, r.origin % 2 === 0)
+    if (compared)
+      verifyHttpSummary(
+        r,
+        matrix.filter((x) => x.origin === r.origin),
+      )
+    else
+      assert(
+        !('httpSummary' in r || 'httpSource' in r),
+        'Unexpected T4 summary',
+      )
     assert.equal(
       r.policyCorrect,
       right(matrix.filter((o) => o.origin === r.origin)),
@@ -272,8 +372,15 @@ function onboarding(t, full) {
     assert.equal(t.lastBytes, t.observations.at(-1).bytes)
   }
 }
-export function verify(recorded, requireObservations = false) {
-  const full = recorded.evidenceVersion === 2
+export function verify(
+  recorded,
+  requireObservations = false,
+  requireHttp = false,
+) {
+  const hasHttp = recorded.evidenceVersion === 3
+  if (requireHttp)
+    assert(hasHttp, 'Expected evidenceVersion 3 HTTP observations')
+  const full = recorded.evidenceVersion === 2 || hasHttp
   if (!full)
     for (const e of recorded.engines) {
       assert(
@@ -284,7 +391,7 @@ export function verify(recorded, requireObservations = false) {
       )
     }
   if (requireObservations || recorded.evidenceVersion !== undefined)
-    assert(full, 'Expected evidenceVersion 2 observations')
+    assert(full, 'Expected evidenceVersion 2 or 3 observations')
   assert.equal(recorded.providerCostUsd, 0)
   assert.equal(recorded.fixtureTime, '2026-12-13T12:00:00Z')
   assert.deepEqual(
@@ -295,7 +402,7 @@ export function verify(recorded, requireObservations = false) {
     assert.match(e.digest, /^[a-f0-9]{64}$/)
     for (const key of ['T1', 'T4', 'T5', 'T11']) count(e[key].ms, key)
     audit(e.T1, full)
-    access(e.T4, full)
+    access(e.T4, full, hasHttp, e.label, recorded.fixtureTime)
     logs(e.T5)
     schema(e.T11)
     onboarding(e.T12, full)
@@ -324,6 +431,7 @@ if (import.meta.main) {
   const { values, positionals } = parseArgs({
     options: {
       'require-observations': { type: 'boolean' },
+      'require-http': { type: 'boolean' },
       'candidate-dist': { type: 'string' },
       'baseline-dist': { type: 'string' },
     },
@@ -334,7 +442,17 @@ if (import.meta.main) {
     positionals[0] ??
     resolve(import.meta.dirname, '../../docs/benchmark-results.json')
   const recorded = JSON.parse(await readFile(file, 'utf8'))
-  const full = verify(recorded, values['require-observations'])
+  const full = verify(
+    recorded,
+    values['require-observations'],
+    values['require-http'],
+  )
+  if (recorded.evidenceVersion === 3) {
+    const t = recorded.engines.at(-1).T4
+    console.log(
+      `Verified ${t.httpVerdictsFromEngine} candidate fixture responses, including ${t.httpAllowedButDeniedFromEngine} HTTP denials on allowed paths.`,
+    )
+  }
   for (const label of ['baseline', 'candidate']) {
     const folder = values[`${label}-dist`]
     if (folder !== undefined) {
