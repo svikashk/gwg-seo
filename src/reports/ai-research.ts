@@ -340,6 +340,41 @@ export function generatePrompts(category: string, competitors: Entity[]) {
 }
 export const pageKey = citationAddress
 
+// Only provider annotations with unambiguous, successful brand checks can
+// establish a final address. Never rely on a stored matchesPage verdict.
+export function checkedDestinations(answer: Answer, domain: string) {
+  const evidence = answer.evidence
+  if (
+    !Array.isArray(evidence?.verifiedCitations) ||
+    !Array.isArray(evidence.citedSources) ||
+    evidence.citedSources.some((s) => !s || !pageKey(s.url)) ||
+    !citationEvidence(answer)
+  )
+    return
+  const candidates = new Set(
+    evidence.citedSources
+      .filter((s) => onDomain(sourceDomain(s), domain))
+      .map((s) => s.url),
+  )
+  const resolved = new Map<string, string>()
+  for (const v of evidence.verifiedCitations) {
+    const final = pageKey(v?.finalUrl)
+    if (
+      !v ||
+      !candidates.has(v.url) ||
+      !final ||
+      !onDomain(hostOf(final), domain) ||
+      !Number.isInteger(v.status) ||
+      v.status < 200 ||
+      v.status >= 300 ||
+      resolved.has(v.url)
+    )
+      return
+    resolved.set(v.url, final)
+  }
+  return { resolved, complete: resolved.size === candidates.size }
+}
+
 // Recompute from the attached citation and its resolved address. Older
 // snapshots may have compared only host and path, or lacked final URLs.
 function reviewPage(r: Research) {
@@ -373,41 +408,12 @@ function reviewPage(r: Research) {
       !searching.includes(answer.provider)
     )
       continue
-    if (
-      !Array.isArray(evidence.citedSources) ||
-      evidence.citedSources.some((s) => !s || !pageKey(s.url))
-    )
-      continue
-    const eligible = citationEvidence(answer)
-    const candidates = new Set(
-      evidence.citedSources
-        .filter((s) => onDomain(sourceDomain(s), domain))
-        .map((s) => s.url),
-    )
-    const resolved = new Map<string, string>()
-    const conflict = new Set<string>()
-    for (const v of verified) {
-      const final = pageKey(v.finalUrl)
-      if (
-        !eligible ||
-        !candidates.has(v.url) ||
-        !pageKey(v.url) ||
-        !final ||
-        !onDomain(hostOf(final), domain) ||
-        !Number.isInteger(v.status) ||
-        v.status < 200 ||
-        v.status >= 300 ||
-        resolved.has(v.url)
-      ) {
-        conflict.add(v.url)
-        continue
-      }
-      resolved.set(v.url, final)
-    }
-    if (!eligible || conflict.size) continue
+    const checked = checkedDestinations(answer, domain)
+    if (!checked) continue
+    const { resolved, complete } = checked
     for (const v of verified) v.matchesPage = resolved.get(v.url) === target
     if (verified.some((v) => v.matchesPage)) matched++
-    else if (resolved.size === candidates.size) other++
+    else if (complete) other++
   }
   const unresolved = expected - matched - other
   r.pageVerification = {

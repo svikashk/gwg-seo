@@ -132,7 +132,12 @@ Pick reports by question:
   out of chat and shared reports. No label establishes who searched.
 - For `ai.citations`, compare expected and eligible samples, then check
   `summary.trendsComparable`. Count annotations and successful URL checks
-  separately. A missing GA4 row leaves the session count unknown.
+  separately. Read `pathTrend` as host and path context. For a product ask
+  for a public `targetPage` on the brand domain, omit `fresh`, and compare
+  `targetVerification.perRun` with the expected answers. Any unresolved
+  answer prevents a trend. Ask before reading GA4. Keep `referrals.withheld`
+  separate from missing rows and explicit zeros. Never credit a product
+  with path sessions or share URL parameters.
 - With permission, discover events via local `analytics.conversions`. Ask
   which event fires on completed success. Preview the exact case-sensitive
   event with `summaryOnly: true`. Show organic and all-channel occurrences.

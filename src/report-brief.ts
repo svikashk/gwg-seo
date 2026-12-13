@@ -300,6 +300,44 @@ export function briefReport(report: Report) {
         )
     }
   }
+  if (report.id === 'ai.citations') {
+    const check = data.targetVerification as Record<string, unknown> | undefined
+    if (check && Array.isArray(check.perRun)) {
+      append(
+        brief.evidence,
+        { ref: '/data/targetVerification/trend', value: check.trend },
+        140,
+      )
+      for (
+        let i = Math.max(0, check.perRun.length - 2);
+        i < check.perRun.length;
+        i++
+      )
+        append(
+          brief.evidence,
+          {
+            ref: `/data/targetVerification/perRun/${i}`,
+            value: check.perRun[i],
+          },
+          300,
+        )
+    }
+    const join = data.referrals as Record<string, unknown> | null
+    if (join && Array.isArray(join.withheld)) {
+      for (const field of ['limited', 'withheldCount', 'citedAndReferred'])
+        append(
+          brief.evidence,
+          { ref: `/data/referrals/${field}`, value: join[field] },
+          140,
+        )
+      for (const [i, row] of join.withheld.slice(0, 2).entries())
+        append(
+          brief.evidence,
+          { ref: `/data/referrals/withheld/${i}`, value: row },
+          950,
+        )
+    }
+  }
   if (report.id === 'ai.bing-citations') {
     for (const field of ['comparable', 'incomplete']) {
       if (

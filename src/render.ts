@@ -21,6 +21,30 @@ function mainTable(r: Report): {
   columns?: string[]
 } {
   const d = fields(r)
+  if (r.id === 'ai.citations' && rows(d.pages) && d.pages[0]?.matchScope) {
+    const items = d.pages.map(
+      ({
+        key,
+        timesCited,
+        verifiedAnswers,
+        ambiguousQuery,
+        pathTrend,
+        trend,
+        aiReferralSessions,
+        ...rest
+      }) => ({
+        key,
+        timesCited,
+        verifiedAnswers,
+        ambiguousQuery,
+        pathTrend,
+        trend,
+        aiReferralSessions,
+        ...rest,
+      }),
+    )
+    return { key: 'Citations by host and path', items }
+  }
   if (r.id === 'site.hreflang' && d.crawlId && rows(d.pages))
     return { key: 'Saved alternate declarations', items: d.pages }
   if (r.id === 'site.canonicals' && d.crawlId && rows(d.pages))
@@ -609,6 +633,37 @@ function highlights(value: Report) {
     const v = d[key]
     if ((typeof v === 'string' && v.trim()) || typeof v === 'number')
       items.push(`${title(key)}: ${v}`)
+  }
+  if (value.id === 'ai.citations') {
+    const check = d.targetVerification
+    if (record(check) && rows(check.perRun)) {
+      items.push(`Verified exact target trend · ${text(check.trend)}`)
+      for (const [i, run] of check.perRun.slice(-2).entries()) {
+        items.push(
+          'Run ' +
+            text(Math.max(0, check.perRun.length - 2) + i + 1) +
+            ' · ' +
+            text(run.matched) +
+            ' matched · ' +
+            text(run.other) +
+            ' other · ' +
+            text(run.unresolved) +
+            ' unresolved of ' +
+            text(run.expected),
+        )
+      }
+    }
+    const join = d.referrals
+    if (record(join) && rows(join.withheld))
+      for (const entry of join.withheld.slice(0, 3))
+        items.push(
+          'Withheld GA4 path · ' +
+            text(entry.key) +
+            ' · ' +
+            text(entry.observedPathSessions) +
+            ' observed sessions · ' +
+            text(entry.reason),
+        )
   }
   if (value.id === 'crm.organic-pipeline' && record(d.exposureReview)) {
     const e = d.exposureReview
