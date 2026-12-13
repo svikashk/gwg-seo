@@ -761,9 +761,15 @@ export const ISSUES: Entry[] = [
 
 export async function explainIssue(input: { code?: string }) {
   if (!input.code)
-    return report('site.finding-guide', { issues: ISSUES }, [
-      'This reference explains checks. Verify the original observation and coverage before making a change.',
-    ])
+    return report(
+      'site.finding-guide',
+      { issues: ISSUES },
+      [],
+      [],
+      [
+        'This reference explains checks. Verify the original observation and coverage before making a change.',
+      ],
+    )
   const entry = ISSUES.find((i) => i.code === input.code)
   if (!entry)
     throw new GwgError(

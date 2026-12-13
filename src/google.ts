@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { GoogleAuth, OAuth2Client } from 'google-auth-library'
-import { GwgError, integer, report } from './model.js'
+import { coverageGaps, GwgError, integer, report } from './model.js'
 import { LocalStore } from './store.js'
 
 const scopes = [
@@ -295,6 +295,20 @@ export type SearchFilter = {
     | 'excludingRegex'
   expression: string
 }
+function validateFilterBounds(filters?: { expression: string }[]) {
+  if (
+    (filters?.length ?? 0) > 10 ||
+    filters?.some(
+      (filter) =>
+        typeof filter?.expression !== 'string' ||
+        filter.expression.length > 4096,
+    )
+  )
+    throw new GwgError(
+      'INVALID_FILTERS',
+      'Use up to 10 Search Console filters with at most 4096 characters per expression.',
+    )
+}
 export async function searchConsole(
   options: SearchOptions,
   context: GoogleContext = {},
@@ -322,8 +336,10 @@ export async function searchConsole(
       'INVALID_DIMENSIONS',
       'Choose unique query, page, date, country, or device dimensions.',
     )
+  validateFilterBounds(options.filters)
   const rows: SearchRow[] = [],
-    reasons = [
+    reasons: string[] = [],
+    notes = [
       'Search Console returns top rows and can omit anonymized queries. This is not an exhaustive search log.',
       'Dates use the Search Console reporting calendar; recent dates can be incomplete.',
     ]
@@ -343,10 +359,10 @@ export async function searchConsole(
               dimensionFilterGroups: [
                 {
                   groupType: 'and',
-                  filters: options.filters.slice(0, 10).map((f) => ({
+                  filters: options.filters.map((f) => ({
                     dimension: f.dimension,
                     operator: f.operator,
-                    expression: f.expression.slice(0, 4096),
+                    expression: f.expression,
                   })),
                 },
               ],
@@ -394,6 +410,10 @@ export async function searchConsole(
     }
     if (page.length < requested) break
   }
+  if (!rows.length)
+    reasons.push('No Search Console rows were returned for this request.')
+  if (options.dataState === 'all')
+    reasons.push('This request includes preliminary data that can change.')
   if (rows.length === maxRows)
     reasons.push('Row limit reached; additional rows may exist.')
   return report(
@@ -409,6 +429,8 @@ export async function searchConsole(
       rows,
     },
     reasons,
+    [],
+    notes,
   )
 }
 /** Earliest date Search Console serves generative AI feature data (Google, Dec 2026). */
@@ -634,7 +656,16 @@ export async function analytics(
         'Analytics returned an incomplete landing page or invalid metric. Check the property and retry.',
       )
   }
-  const reasons = [
+  const reasons: string[] = []
+  if (!rows.length)
+    reasons.push('No organic landing page rows were returned for this request.')
+  if (
+    typeof data.rowCount !== 'number' ||
+    !Number.isSafeInteger(data.rowCount) ||
+    data.rowCount < rows.length
+  )
+    reasons.push('GA4 did not return a reliable total row count.')
+  const notes = [
     'Organic Search landing pages only. Analytics attribution and Search Console clicks measure different events.',
   ]
   if (typeof data.rowCount === 'number' && data.rowCount > rows.length)
@@ -661,6 +692,8 @@ export async function analytics(
       metadata: data.metadata,
     },
     reasons,
+    [],
+    notes,
   )
 }
 export function searchOpportunities(
@@ -684,8 +717,10 @@ export function searchOpportunities(
       criteria: { minImpressions, averagePosition: [4, 20] },
       rows,
     },
+    coverageGaps(input.coverage),
+    [],
     [
-      ...input.coverage.reasons,
+      ...(input.coverage.notes ?? []),
       'This is a prioritization heuristic, not a forecast. Average position can hide variation across queries, countries, and devices.',
     ],
   )
@@ -932,6 +967,7 @@ export async function searchAnalytics(
   if (!ANALYTICS_TYPES.includes(searchType))
     throw new GwgError('INVALID_INPUT', 'Unknown Search Analytics type.')
   const maxRows = integer(options.maxRows, 1000, 25000, 'maxRows')
+  validateFilterBounds(options.filters)
   const rows: AnalyticsRow[] = []
   let requests = 0
   while (rows.length < maxRows) {
@@ -949,10 +985,10 @@ export async function searchAnalytics(
               dimensionFilterGroups: [
                 {
                   groupType: 'and',
-                  filters: options.filters.slice(0, 10).map((f) => ({
+                  filters: options.filters.map((f) => ({
                     dimension: f.dimension,
                     operator: f.operator,
-                    expression: f.expression.slice(0, 4096),
+                    expression: f.expression,
                   })),
                 },
               ],

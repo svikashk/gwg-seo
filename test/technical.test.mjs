@@ -155,7 +155,7 @@ test('link-check separates broken, redirected, and blocked targets', async () =>
   assert.equal(r.coverage.status, 'partial')
 })
 
-test('internal-links finds orphans, depth, and generic anchors', async () => {
+test('internal-links keeps candidates tentative when robots hid a possible linking page', async () => {
   const r = await runReport(
     'site.internal-links',
     { url: base, maxPages: 20 },
@@ -165,7 +165,10 @@ test('internal-links finds orphans, depth, and generic anchors', async () => {
   assert.ok(r.data.summary.genericAnchors >= 1)
   const home = r.data.pages.find((p) => p.url === `${base}/`)
   assert.equal(home.depth, 0)
-  assert.ok(r.findings.some((f) => f.code === 'orphan-page'))
+  assert.equal(r.data.orphansConfirmed, false)
+  assert.ok(!r.findings.some((f) => f.code === 'orphan-page'))
+  assert.match(r.coverage.reasons.join(' '), /could not be inspected/)
+  assert.ok(r.data.pages.length >= r.data.summary.sitemapUrls)
 })
 
 test('site.broken-url-redirects suggests a live page for a broken URL, including Search Console pages', async () => {

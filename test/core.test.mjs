@@ -135,7 +135,8 @@ test('page observations preserve intentional directives and do not invent validi
     r.findings.find((f) => f.code === 'canonical-target').severity,
     'review',
   )
-  assert.equal(r.coverage.status, 'partial')
+  assert.equal(r.coverage.status, 'complete')
+  assert.match(r.coverage.notes.join(' '), /JavaScript/)
 })
 test('crawl follows bounded same-origin links, respects robots and nofollow, and reports failures', async () => {
   requests.length = 0

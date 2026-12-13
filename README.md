@@ -88,6 +88,29 @@ Bulk crawls retain per-URL failures in a partial or unavailable report. Exit 0
 means a report was produced; inspect its coverage before treating acquisition
 as successful.
 
+### Read coverage before prioritizing work
+
+A complete result means the report finished its stated scope without a known
+gap. One raw HTML response can be complete even if it contains a broken link.
+A complete sitemap parse says nothing about whether Google indexed its URLs.
+Search Console can omit anonymized queries even below the row limit. With
+`maxRows: 100`, a response containing exactly 100 rows stays partial because
+more rows may exist. A missing row never establishes zero clicks.
+
+In schema v1, `coverage.reasons` keeps all messages for existing clients.
+Where available, `coverage.notes` identifies the subset that explains the
+method, such as reading raw HTML. Use `coverageGaps(result.coverage)` from
+the Node library for the remaining messages. On older reports this returns
+all reasons. Always read `coverage.status` first. A partial result can still
+support individual findings. An unavailable result cannot support an all-clear.
+HTML and Markdown separate these messages. CSV remains a data table, so keep
+the JSON with it for coverage and provenance.
+
+For `site.internal-links`, look at `orphansConfirmed` before acting on
+`orphans`. A list of 40 crawled pages can still miss one of 40 sitemap
+entries. Restore blocked or failed reads, check limits, and verify the graph
+again. Even a complete raw crawl misses links inserted by JavaScript.
+
 Save a reusable project and a baseline:
 
 ```sh

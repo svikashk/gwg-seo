@@ -47,7 +47,14 @@ export {
 export { diffLarge, loadIndex, pageRank } from './large-graph.js'
 export { FpTable, fingerprint } from './large-store.js'
 export type { Coverage, Finding, Report } from './model.js'
-export { encoded, failure, GwgError, report, webUrl } from './model.js'
+export {
+  coverageGaps,
+  encoded,
+  failure,
+  GwgError,
+  report,
+  webUrl,
+} from './model.js'
 export type { NetworkOptions, ResponseData } from './network.js'
 export { Network, resolvePublic } from './network.js'
 export { PRICE_TABLE, PRICES_CHECKED } from './providers/cost.js'

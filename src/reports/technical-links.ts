@@ -2,7 +2,14 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { CrawlSession, crawlCore } from '../crawl.js'
 import { searchConsole } from '../google.js'
 import type { Page } from '../html.js'
-import { type Finding, failure, GwgError, report, webUrl } from '../model.js'
+import {
+  coverageGaps,
+  type Finding,
+  failure,
+  GwgError,
+  report,
+  webUrl,
+} from '../model.js'
 import type { NetworkOptions } from '../network.js'
 import { googleNoindex } from '../robots-directives.js'
 import { type RunContext, resolveWindow } from './shared.js'
@@ -136,7 +143,7 @@ export async function linkCheck(
   })
   const data = crawl.result.data as { start: string; pages: Page[] }
   const start = data.start,
-    reasons = [...crawl.result.coverage.reasons]
+    reasons = coverageGaps(crawl.result.coverage)
   const known = new Map<string, number>()
   for (const p of data.pages)
     if (!p.redirects.length) known.set(p.url, p.status)
@@ -265,6 +272,7 @@ export async function linkCheck(
     },
     reasons,
     findings,
+    crawl.result.coverage.notes,
   )
   if (!data.pages.length) result.coverage.status = 'unavailable'
   return result
@@ -286,7 +294,7 @@ export async function internalLinks(
     pages: Page[]
     remaining: number
   }
-  const reasons = [...crawl.result.coverage.reasons]
+  const reasons = coverageGaps(crawl.result.coverage)
   const alias = aliasMap(data.pages)
   const resolve = (u: string) => alias.get(u) ?? u
   const inlinks = new Map<string, Set<string>>(),
@@ -342,21 +350,32 @@ export async function internalLinks(
     }))
     .sort((a, b) => b.inlinks - a.inlinks || a.url.localeCompare(b.url))
   const orphanSet = new Set<string>()
+  const dead = new Set(
+    data.pages
+      .filter((page) => page.status === 404 || page.status === 410)
+      .map((page) => page.url),
+  )
   for (const s of crawl.sitemapUrls) {
     const u = resolve(s)
-    if (u !== startFinal && !inlinks.get(u)?.size) orphanSet.add(u)
+    if (u !== startFinal && !dead.has(u) && !inlinks.get(u)?.size)
+      orphanSet.add(u)
   }
   for (const r of rows)
-    if (r.url !== startFinal && r.inlinks === 0) orphanSet.add(r.url)
+    if (r.url !== startFinal && !dead.has(r.url) && r.inlinks === 0)
+      orphanSet.add(r.url)
   const orphans = [...orphanSet].sort()
   const findings: Finding[] = []
   // Zero inlinks only means "orphan" when every discovered page was crawled;
   // in a sampled crawl the linking page may simply not have been visited.
   const exhaustive =
-    data.remaining === 0 && data.pages.length >= crawl.sitemapUrls.length
+    crawl.result.coverage.status === 'complete' &&
+    data.remaining === 0 &&
+    crawl.sitemapUrls.every((url) => crawled.has(resolve(url)))
+  if (orphans.length > 500)
+    reasons.push('Only the first 500 URLs without observed inlinks are shown.')
   if (!exhaustive && orphans.length)
     reasons.push(
-      'Crawl was not exhaustive, so URLs without observed inlinks are listed as orphan candidates without findings. Raise maxPages to cover the whole site before treating them as orphans.',
+      'Crawl was not exhaustive, so URLs without observed inlinks are listed as orphan candidates without findings. Check missing sitemap URLs, failed requests, and depth or page limits before retrying.',
     )
   for (const u of exhaustive ? orphans.slice(0, 500) : [])
     findings.push({
@@ -388,7 +407,7 @@ export async function internalLinks(
           'Check the rendered page; add related links if readers have nowhere to go.',
       })
   }
-  if (crawl.sitemapUrls.length && data.pages.length < crawl.sitemapUrls.length)
+  if (crawl.sitemapUrls.some((url) => !crawled.has(resolve(url))))
     reasons.push(
       'Not every sitemap URL was crawled; inlink counts only include links found on crawled pages.',
     )
@@ -417,6 +436,7 @@ export async function internalLinks(
     },
     reasons,
     findings,
+    crawl.result.coverage.notes,
   )
   if (!data.pages.length) result.coverage.status = 'unavailable'
   return result
@@ -458,7 +478,8 @@ export async function linkRecovery(
     pages: Page[]
     failures: { url: string; code: string }[]
   }
-  const reasons = [...crawl.result.coverage.reasons]
+  const reasons = coverageGaps(crawl.result.coverage)
+  const notes = [...(crawl.result.coverage.notes ?? [])]
   const live = data.pages.filter(
     (p) => p.status === 200 && !googleNoindex(p.robots),
   )
@@ -511,7 +532,8 @@ export async function linkRecovery(
         },
         ctx.google,
       )
-      reasons.push(...sc.coverage.reasons)
+      reasons.push(...coverageGaps(sc.coverage))
+      notes.push(...(sc.coverage.notes ?? []))
       for (const r of sc.data.rows) {
         const u = r.keys[0] ?? ''
         try {
@@ -622,11 +644,12 @@ export async function linkRecovery(
       broken: broken.slice(0, 500),
       unresolved: unresolved.slice(0, 500),
     },
+    reasons,
+    findings,
     [
-      ...reasons,
+      ...notes,
       'Suggestions use URL and title word overlap only. They are leads, not verified equivalents.',
     ],
-    findings,
   )
 }
 

@@ -247,7 +247,8 @@ const dataForSeoReports: ReportDefinition[] = [
         limit,
         context,
       )
-      const reasons = [ESTIMATE]
+      const reasons: string[] = []
+      if (!rows.length) reasons.push('No keyword ideas were returned.')
       if (totalCount !== null && totalCount > rows.length)
         reasons.push(`Showing ${rows.length} of ${totalCount} ideas.`)
       else if (totalCount === null && rows.length >= limit)
@@ -261,6 +262,8 @@ const dataForSeoReports: ReportDefinition[] = [
           keywords: rows.sort(byVolume),
         },
         reasons,
+        [],
+        [ESTIMATE],
       )
       if (!rows.length) result.coverage.status = 'unavailable'
       return result
@@ -321,10 +324,15 @@ const dataForSeoReports: ReportDefinition[] = [
         )
       const returned = new Set(rows.map((r) => r.keyword.toLowerCase()))
       const missing = keywords.filter((k) => !returned.has(k.toLowerCase()))
-      const reasons = [
+      const reasons: string[] = []
+      const notes = [
         'Google Ads volumes are rounded monthly averages and group close variants.',
         ESTIMATE,
       ]
+      if (rows.some((row) => row.searchVolume === null))
+        reasons.push(
+          'The provider omitted monthly search volume for some returned keywords.',
+        )
       if (missing.length)
         reasons.push(
           `${missing.length} keywords returned no data (not the same as zero searches).`,
@@ -333,6 +341,8 @@ const dataForSeoReports: ReportDefinition[] = [
         'keywords.volume',
         { ...paidMeta(cost, input), keywords: rows, missing },
         reasons,
+        [],
+        notes,
       )
     },
   }),

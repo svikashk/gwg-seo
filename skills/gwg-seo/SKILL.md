@@ -106,7 +106,11 @@ missing, explain how to run `gwg-seo auth login --client <desktop-client.json>`
 or configure a service-account file. Never request tokens in the conversation.
 Do not treat authentication failures or empty rows as zero traffic.
 
-Read `coverage`, `data`, and `findings` together. Cite the observed URL, response,
+Read `coverage`, `data`, and `findings` together. Start with `coverage.status`.
+Complete applies only to the stated scope. When `coverage.notes` exists, those
+method notes are already in `coverage.reasons`. Report the remaining messages
+as coverage limits. Keep orphan candidates tentative unless `orphansConfirmed`
+is true. Even then, verify navigation in rendered HTML. Cite the observed URL, response,
 date range, and relevant metric. Preserve partial or unavailable status. Fetched
 HTML does not prove what a JavaScript-rendered page contains. A canonical or
 noindex observation can be intentional. Position-based opportunities are

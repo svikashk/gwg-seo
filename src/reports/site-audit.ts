@@ -1,7 +1,13 @@
 import { z } from 'zod'
 import { crawlCore, inspectSitemap, SitemapHttpError } from '../crawl.js'
 import type { Page } from '../html.js'
-import { type Finding, GwgError, report, webUrl } from '../model.js'
+import {
+  coverageGaps,
+  type Finding,
+  GwgError,
+  report,
+  webUrl,
+} from '../model.js'
 import { googleNoindex } from '../robots-directives.js'
 import { define, type RunContext } from './shared.js'
 import { crawlerRules } from './technical-site.js'
@@ -484,8 +490,9 @@ export async function seoAudit(
   const maxPages = input.maxPages ?? 10
   const reasons = [
     `Checked a sample of up to ${maxPages} pages reached from the start URL, not the whole site.`,
-    'Fetched HTML only; JavaScript was not executed, which is also how most AI crawlers read pages.',
-    'Scoring uses GWG’s fixed rubric (each check has a fixed weight); it measures technical and on-page hygiene, not rankings.',
+  ]
+  const notes = [
+    'Scoring uses a fixed weight per check. The score measures technical and on-page hygiene. It cannot predict rankings.',
   ]
   const crawl = await crawlCore({
     ...ctx.network,
@@ -494,7 +501,8 @@ export async function seoAudit(
     maxDepth: 2,
   })
   const { pages, attempted, failures } = crawl.result.data
-  reasons.push(...crawl.result.coverage.reasons)
+  reasons.push(...coverageGaps(crawl.result.coverage))
+  notes.push(...(crawl.result.coverage.notes ?? []))
   const startUrl = pages[0]?.url ?? start
   let crawlers: SeoAuditInput['crawlers'] = []
   let robotsFound = false
@@ -508,7 +516,8 @@ export async function seoAudit(
       reasons.push(
         'The robots response did not establish the published policy. Access checks were skipped.',
       )
-    reasons.push(...rules.coverage.reasons)
+    reasons.push(...coverageGaps(rules.coverage))
+    notes.push(...(rules.coverage.notes ?? []))
     declared = rules.data.sitemaps
     crawlers = rules.data.crawlers.map((c) => ({
       agent: c.agent,
@@ -533,7 +542,8 @@ export async function seoAudit(
     sitemap.kind = s.data.type
     sitemap.invalid = s.data.invalidLocations > 0
     if (sitemap.invalid || sitemap.retained < sitemap.urls)
-      reasons.push(...s.coverage.reasons)
+      reasons.push(...coverageGaps(s.coverage))
+    notes.push(...(s.coverage.notes ?? []))
   } catch (e) {
     const absent =
       e instanceof SitemapHttpError && [404, 410].includes(e.status)
@@ -599,6 +609,7 @@ export async function seoAudit(
     },
     reasons,
     a.findings,
+    notes,
   )
   if (a.score === null) {
     r.coverage.status = 'unavailable'

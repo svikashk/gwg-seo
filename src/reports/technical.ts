@@ -2,7 +2,13 @@ import { z } from 'zod'
 import { crawlSite } from '../crawl.js'
 import { openLargeCrawl } from '../large-crawl.js'
 import { diffLarge } from '../large-graph.js'
-import { GwgError, type Report, report, webUrl } from '../model.js'
+import {
+  coverageGaps,
+  GwgError,
+  type Report,
+  report,
+  webUrl,
+} from '../model.js'
 import { largeId } from './crawl-large.js'
 import { define, type RunContext, url } from './shared.js'
 import {
@@ -169,12 +175,13 @@ async function crawlSnapshot(
     'site.crawl-save',
     { savedAs: id, ...summary(record) },
     id
-      ? crawl.coverage.reasons
+      ? coverageGaps(crawl.coverage)
       : [
-          ...crawl.coverage.reasons,
+          ...coverageGaps(crawl.coverage),
           'Nothing was crawled, so no snapshot was saved.',
         ],
     crawl.findings,
+    crawl.coverage.notes,
   )
   result.coverage.status = crawl.coverage.status
   return result
@@ -186,10 +193,16 @@ async function technicalWatch(
 ): Promise<Report> {
   const { crawl, record } = await crawlAndRecord(input, ctx)
   const previousId = (await recordIds(ctx, 'crawl', record.start))[0]
-  const reasons = [...crawl.coverage.reasons]
+  const reasons = [...coverageGaps(crawl.coverage)]
   let diff: ReturnType<typeof diffCrawls> | null = null
-  if (previousId) diff = diffCrawls(await loadCrawl(ctx, previousId), record)
-  else
+  if (previousId) {
+    const previous = await loadCrawl(ctx, previousId)
+    if (previous.coverage.status !== 'complete')
+      reasons.push(
+        'The previous crawl was incomplete. Check its scope before interpreting changes.',
+      )
+    diff = diffCrawls(previous, record)
+  } else
     reasons.push(
       'No previous crawl for this start URL; this run is the baseline.',
     )
@@ -211,6 +224,7 @@ async function technicalWatch(
           ...crawl.findings.filter((f) => f.severity === 'error'),
         ]
       : crawl.findings,
+    crawl.coverage.notes,
   )
   if (!record.pages.length) result.coverage.status = 'unavailable'
   return result
@@ -433,6 +447,7 @@ export const reports = [
         severity: string
       }[]
       let source: string
+      let notes: string[] | undefined
       const reasons: string[] = []
       if (input.snapshot) {
         const r = await loadCrawl(ctx, input.snapshot)
@@ -441,6 +456,7 @@ export const reports = [
             'SCOPE_MISMATCH',
             'The saved crawl has a different start URL. Check site.crawl-list before choosing a snapshot.',
           )
+        notes = r.coverage.notes
         findings = r.findings
         source = input.snapshot
         if (r.coverage.status !== 'complete')
@@ -453,9 +469,10 @@ export const reports = [
           seedSitemaps: input.seedSitemaps,
           ...ctx.network,
         })
+        notes = crawl.coverage.notes
         findings = crawl.findings
         source = 'fresh crawl'
-        reasons.push(...crawl.coverage.reasons)
+        reasons.push(...coverageGaps(crawl.coverage))
       } else throw new GwgError('INVALID_INPUT', 'Provide snapshot or url.')
       const urls = findings
         .filter((f) => f.code === input.code)
@@ -475,6 +492,8 @@ export const reports = [
           urls: urls.slice(0, 2000),
         },
         reasons,
+        [],
+        notes,
       )
     },
   }),

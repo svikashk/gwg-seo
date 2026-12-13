@@ -480,7 +480,9 @@ const linkReports: ReportDefinition[] = [
               (b.rank ?? -1) - (a.rank ?? -1) ||
               a.domain.localeCompare(b.domain),
           )
-        const reasons = [
+        const reasons: string[] = []
+        if (!rows.length) reasons.push('No referring domains were returned.')
+        const notes = [
           AHREFS_ESTIMATE,
           'rank is Ahrefs Domain Rating (0 to 100), not DataForSEO rank; spamScore is not provided by Ahrefs (see spam).',
           'Ahrefs nofollow share counts every link without dofollow (nofollow, ugc, sponsored) as nofollow.',
@@ -498,6 +500,8 @@ const linkReports: ReportDefinition[] = [
             domains: rows,
           },
           reasons,
+          [],
+          notes,
         )
       }
       const r = await dataForSeo(
@@ -537,13 +541,18 @@ const linkReports: ReportDefinition[] = [
             (b.rank ?? -1) - (a.rank ?? -1) || a.domain.localeCompare(b.domain),
         )
       const total = num(r.result[0]?.total_count)
-      const reasons = [ESTIMATE]
+      const reasons: string[] = []
+      if (!rows.length) reasons.push('No referring domains were returned.')
+      if (total === null && rows.length >= n)
+        reasons.push('Row limit reached. More referring domains may exist.')
       if (total !== null && total > rows.length)
         reasons.push(`Showing ${rows.length} of ${total} referring domains.`)
       return report(
         'links.referring-domains',
         { target: domain, ...meta(r.cost), total, domains: rows },
         reasons,
+        [],
+        [ESTIMATE],
       )
     },
   }),

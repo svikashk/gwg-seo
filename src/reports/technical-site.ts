@@ -1,7 +1,19 @@
 import { createRequire } from 'node:module'
-import { CrawlSession, crawlCore, robotsUnavailable } from '../crawl.js'
+import {
+  CrawlSession,
+  crawlCore,
+  incompleteResponse,
+  robotsUnavailable,
+} from '../crawl.js'
 import type { Page } from '../html.js'
-import { type Finding, failure, GwgError, report, webUrl } from '../model.js'
+import {
+  coverageGaps,
+  type Finding,
+  failure,
+  GwgError,
+  report,
+  webUrl,
+} from '../model.js'
 import { Network } from '../network.js'
 import { pagespeedKey } from '../providers/google-key.js'
 import { providerJson } from '../providers/http.js'
@@ -21,16 +33,22 @@ export async function auditUrls(input: { urls: string[] }, ctx: RunContext) {
   const pages: ReturnType<typeof compactPage>[] = [],
     failures: { url: string; code: string; message: string }[] = [],
     findings: Finding[] = []
+  const gaps = new Set<string>()
   for (const url of urls) {
     try {
       const page = await session.page(url, new URL(url).origin)
+      if (incompleteResponse(page.status))
+        gaps.add(
+          'Some HTTP responses may not contain the requested content. Inspect page status codes.',
+        )
+      for (const gap of page.truncated) gaps.add(gap)
       pages.push(compactPage(page))
       findings.push(...page.findings)
     } catch (error) {
       failures.push({ url, ...failure(error) })
     }
   }
-  const reasons = ['Fetched HTML only; JavaScript was not executed.']
+  const reasons = [...session.policyNotes, ...gaps]
   if (failures.length)
     reasons.push('Some URLs could not be inspected; see failures.')
   const result = report(
@@ -38,6 +56,7 @@ export async function auditUrls(input: { urls: string[] }, ctx: RunContext) {
     { pages, failures },
     reasons,
     findings,
+    ['Fetched HTML only; JavaScript was not executed.'],
   )
   if (!pages.length) result.coverage.status = 'unavailable'
   return result
@@ -128,9 +147,11 @@ export async function crawlerRules(
           verify:
             'Confirm the intended policy for this path. Check actual fetches, indexing and citations separately.',
         })
-  reasons.push(
+  if (policy.getSitemaps().length > 50)
+    reasons.push('Only the first 50 declared sitemaps are shown.')
+  const notes = [
     'robots.txt is advisory. User-agent tokens are evaluated as published; real crawler behaviour and CDN/WAF blocks are not observed here.',
-  )
+  ]
   return report(
     'site.bot-access',
     {
@@ -142,6 +163,7 @@ export async function crawlerRules(
     },
     reasons,
     findings,
+    notes,
   )
 }
 
@@ -185,7 +207,7 @@ export async function pseoAudit(
     ...ctx.network,
   })
   const data = crawl.result.data as { start: string; pages: Page[] }
-  const reasons = [...crawl.result.coverage.reasons]
+  const reasons = coverageGaps(crawl.result.coverage)
   const minGroup = input.minGroup ?? 3,
     thin = input.thinWords ?? 200
   const groups = new Map<string, Page[]>()
@@ -280,14 +302,16 @@ export async function pseoAudit(
     reasons.push(
       `No URL pattern had ${minGroup} or more crawled pages. Increase maxPages or seed from sitemaps.`,
     )
-  reasons.push(
+  const notes = [
+    ...(crawl.result.coverage.notes ?? []),
     'Templates are inferred from URL paths. Similarity uses fetched HTML text, including shared navigation and footer text.',
-  )
+  ]
   const result = report(
     'site.template-audit',
     { start: data.start, pagesCrawled: data.pages.length, templates },
     reasons,
     findings,
+    notes,
   )
   if (!data.pages.length) result.coverage.status = 'unavailable'
   return result

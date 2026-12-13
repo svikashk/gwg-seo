@@ -118,6 +118,9 @@ export class CrawlSession {
     return response
   }
 }
+export function incompleteResponse(status: number) {
+  return status >= 500 || [206, 401, 403, 408, 425, 429].includes(status)
+}
 export async function auditPage(options: CrawlOptions) {
   const url = webUrl(options.url)
   const session = new CrawlSession(options)
@@ -126,11 +129,14 @@ export async function auditPage(options: CrawlOptions) {
     'page.audit',
     page,
     [
-      'Fetched HTML only; JavaScript was not executed.',
       ...session.policyNotes,
       ...page.truncated,
+      ...(incompleteResponse(page.status)
+        ? ['The HTTP response may not contain the requested content.']
+        : []),
     ],
     page.findings,
+    ['Fetched HTML only; JavaScript was not executed.'],
   )
 }
 export async function crawlSite(options: CrawlOptions) {
@@ -156,8 +162,11 @@ export async function crawlCore(options: CrawlOptions) {
     completed = new Set<string>()
   const pages: Page[] = [],
     failures: { url: string; code: string; message: string }[] = []
-  const reasons = [
-    'Discovery uses fetched HTML links only; JavaScript, external URLs, and unlinked pages are excluded.',
+  const reasons: string[] = []
+  const notes = [
+    options.seedSitemaps
+      ? 'Discovery uses same-origin sitemap seeds and fetched HTML links. JavaScript was not executed.'
+      : 'Discovery uses same-origin links in fetched HTML. Unlinked pages and links added by JavaScript can be missed.',
   ]
   let attempted = 0,
     depthExcluded = 0,
@@ -184,6 +193,10 @@ export async function crawlCore(options: CrawlOptions) {
       if (completed.has(page.url) && item.url !== page.url) continue
       completed.add(page.url)
       pages.push(page)
+      if (incompleteResponse(page.status))
+        reasons.push(
+          'Some HTTP responses may not contain the requested content. Inspect page status codes.',
+        )
       if (page.truncated.length)
         reasons.push('Some page evidence was truncated.')
       for (const link of page.links) {
@@ -258,6 +271,7 @@ export async function crawlCore(options: CrawlOptions) {
     },
     reasons,
     findings,
+    notes,
   )
   if (!pages.length) result.coverage.status = 'unavailable'
   return { result, sitemapUrls: sitemapSeeds.urls, session }
@@ -276,6 +290,12 @@ export async function inspectRobots(options: CrawlOptions) {
     },
     [
       ...session.policyNotes,
+      ...(policy.getSitemaps().length > 50
+        ? ['Only the first 50 declared sitemaps are shown.']
+        : []),
+    ],
+    [],
+    [
       'Rules were evaluated for GWG-SEO; other crawlers can receive different rules.',
     ],
   )
@@ -300,13 +320,15 @@ export async function inspectSitemap(
   )
   if (total > maxUrls)
     reasons.push(`Retained at most ${maxUrls} of ${total} entries.`)
+  const notes = ['Listed URLs were not fetched or checked for indexing.']
   if (root === 'sitemapindex')
-    reasons.push('Child sitemaps are listed, not recursively fetched.')
-  reasons.push('Listed URLs were not fetched or checked for indexing.')
+    notes.push('Child sitemaps are listed, not recursively fetched.')
   return report(
     'site.sitemap',
     { url: response.url, type: root, total, entries, invalidLocations },
     reasons,
+    [],
+    notes,
   )
 }
 

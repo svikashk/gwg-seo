@@ -93,6 +93,8 @@ test('scores a small fixture site and names the failing checks', async () => {
   assert.ok(r.findings.every((f) => f.code.startsWith('audit-')))
   assert.ok(r.findings.every((f) => f.verify.length > 20))
   assert.ok(r.coverage.reasons.some((x) => /sample of up to 10/.test(x)))
+  assert.ok(r.coverage.notes.some((x) => /fixed weight/.test(x)))
+  assert.ok(r.coverage.notes.some((x) => /JavaScript/.test(x)))
 })
 
 test('an error document is not evidence of a homepage indexing directive or missing identity markup', () => {
