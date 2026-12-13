@@ -70,7 +70,7 @@ for (const id of ['crm.organic-pipeline', 'crm.ai-referral-pipeline']) {
 }
 ```
 
-For this fictional example you can also run `gwg-seo reports run crm.organic-pipeline --params "$(cat cohort.json)"`. Keep real exports out of command arguments, shared terminals, agent transcripts and version control. Prefer local Node execution for private inputs. The tool does not transmit offline data to a CRM or Google. Any agent or remote server you send your inputs to can still read them.
+For this fictional example you can also run `GWG_SEO_TELEMETRY=0 gwg-seo reports run crm.organic-pipeline --params-stdin < cohort.json`. Keep real exports out of command arguments, shared terminals, agent transcripts and version control. Prefer local Node execution for private inputs. The tool does not transmit offline data to a CRM or Google. Any agent or remote server you send your inputs to can still read them.
 
 **Copy this prompt**
 

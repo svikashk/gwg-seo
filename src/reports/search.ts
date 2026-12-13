@@ -436,27 +436,35 @@ export function classifyIntent(q: string) {
 }
 export function toPrompt(q: string, intent: string) {
   const clean = q.trim().replace(/\s+/g, ' ')
+  // Price and comparison vocabulary can determine the intent even when
+  // the query is already a complete question. Preserve its constraints.
+  if (
+    intent === 'question' ||
+    clean.endsWith('?') ||
+    /^(how|what|why|when|where|who|which|can|does|do|is|are|should|could|would|will)\b/i.test(
+      clean,
+    )
+  ) {
+    const sentence = clean.replace(/[.?!]+$/, '').replace(/\bi\b/g, 'I')
+    return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}?`
+  }
   switch (intent) {
     case 'comparison': {
-      const [a, b] = clean.split(/\s+(?:vs\.?|versus)\s+/i)
-      return b
-        ? `Compare ${a} and ${b}. Which should I choose for my situation, and why?`
-        : `Compare the options for ${clean} and explain the trade-offs.`
+      const choices = clean.split(/\s+(?:vs\.?|versus)\s+/i)
+      if (choices.length < 2 || choices.some((choice) => !choice))
+        return `Compare the options for ${clean} and explain the trade-offs.`
+      const options =
+        choices.length === 2
+          ? choices.join(' and ')
+          : `${choices.slice(0, -1).join(', ')}, and ${choices.at(-1)}`
+      return `Compare ${options}. Which should I choose for my situation, and why?`
     }
     case 'shortlist':
-      return `What are the ${clean} options right now? Give me a short list with pros, cons, and who each is for.`
-    case 'commercial': {
-      const topic =
-        clean
-          .replace(/\b(price|pricing|cost|costs)\b/gi, '')
-          .replace(/\s+/g, ' ')
-          .trim() || clean
-      return `How much does ${topic} cost, and what should I check before paying?`
-    }
-    case 'question':
-      return `${clean.charAt(0).toUpperCase()}${clean.slice(1)}${clean.endsWith('?') ? '' : '?'}`
+      return `Which options fit my search for “${clean}”? Give me a short list with pros, cons, and who each is for.`
+    case 'commercial':
+      return `I'm looking into “${clean}”. What should I expect to pay, and which fees or terms should I check?`
     case 'how-to':
-      return `Walk me through ${clean}, step by step, with an example.`
+      return `Show me a practical example for “${clean}” and walk me through it step by step.`
     default:
       return `I'm researching ${clean}. What should I know, and which sources do you trust on it?`
   }

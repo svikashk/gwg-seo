@@ -6,6 +6,7 @@ import {
   type Report,
   report,
 } from '../model.js'
+import { analyzeCapture, captureField } from './ai-capture.js'
 import {
   commercialRun,
   coverageOf,
@@ -61,9 +62,10 @@ const mentionResearch = define({
   category: 'ai',
   requires: ['llm'],
   description:
-    'Sample up to 25 prompts with OpenAI, Anthropic, Gemini and Perplexity. Set mode to search for web tools. Separate generated links, retrieval, citations, URL verification and query fan-out. Use estimateOnly before paid calls.',
+    'Analyze captured answer text offline, or sample up to 25 prompts with OpenAI, Anthropic, Gemini and Perplexity. Set mode to search for web tools. Separate generated links, retrieval, citations, URL verification and query fan-out. Use estimateOnly before paid calls.',
   schema: z.strictObject({
     ...researchFields,
+    capture: captureField,
     estimateOnly: z
       .boolean()
       .optional()
@@ -72,6 +74,20 @@ const mentionResearch = define({
       ),
   }),
   run: async (input, ctx) => {
+    if (input.capture) {
+      const { research, reasons } = analyzeCapture(
+        { ...input, capture: input.capture },
+        ctx.now ?? new Date(),
+      )
+      const result = report(
+        'ai.prompt-run',
+        { ...research, evidenceCoverage: coverageOf(research) },
+        [SAMPLE_NOTE, ...reasons],
+      )
+      if (!research.answers.some(countableAnswer))
+        result.coverage.status = 'unavailable'
+      return result
+    }
     if (input.estimateOnly) {
       const plan = planResearch(input, ctx, true)
       return report(
@@ -126,8 +142,9 @@ const promptObservations = define({
     )
       throw new GwgError('INVALID_INPUT', 'Choose a deployment in the past.')
     const { research, reasons, generatedAt } = await obtain(input, ctx)
-    const cutoff = Date.parse(input.changedAt ?? generatedAt)
-    if (cutoff > Date.parse(generatedAt))
+    const observedAt = research.capture?.observedAt ?? generatedAt
+    const cutoff = Date.parse(input.changedAt ?? observedAt)
+    if (cutoff > Date.parse(observedAt))
       throw new GwgError(
         'INVALID_INPUT',
         'The deployment must precede the selected run.',
@@ -152,7 +169,7 @@ const promptObservations = define({
         saved.data.promptSetKey !== research.promptSetKey
       )
         continue
-      const at = Date.parse(saved.generatedAt)
+      const at = Date.parse(saved.data.capture?.observedAt ?? saved.generatedAt)
       if (
         at < cutoff &&
         at > latest &&
@@ -398,6 +415,7 @@ const scorecard = define({
       {
         brand: research.brand,
         promptSetKey: research.promptSetKey,
+        ...(research.capture ? { capture: research.capture } : {}),
         savedSnapshot,
         failures: research.failures,
         estimatedCost: input.snapshot ? undefined : research.estimatedCost,
@@ -451,7 +469,7 @@ const geoGaps = define({
           .map(([name, m]) => ({
             name,
             mentioned: m.mentioned,
-            cited: citationEvidence(a) && m.cited,
+            cited: research.capture ? null : citationEvidence(a) && m.cited,
             position: m.position,
           }))
         return {
@@ -499,6 +517,7 @@ const geoGaps = define({
       {
         brand: research.brand,
         promptSetKey: research.promptSetKey,
+        ...(research.capture ? { capture: research.capture } : {}),
         savedSnapshot,
         failures: research.failures,
         estimatedCost: input.snapshot ? undefined : research.estimatedCost,
@@ -550,8 +569,13 @@ const factCheck = define({
       .max(20),
   }),
   run: async (input, ctx) => {
-    const { data: r, generatedAt } = await loadSnapshot(input.snapshot, ctx)
+    const {
+      data: r,
+      generatedAt,
+      coverage,
+    } = await loadSnapshot(input.snapshot, ctx)
     const reasons = [
+      ...(r.capture ? coverage.reasons : []),
       'Checks compare your supplied values with up to ten captured brand sentences per complete answer. Keywords select candidate sentences. Review quoted context, currency, units, negation, time and plans. A mismatch is a lead for review. It does not prove a hallucination.',
     ]
     const answers = r.answers.filter((a) => !a.incomplete)
@@ -608,6 +632,7 @@ const factCheck = define({
         snapshot: input.snapshot,
         generatedAt,
         brand: r.brand,
+        ...(r.capture ? { capture: r.capture } : {}),
         answers: answers.length,
         rows,
       },

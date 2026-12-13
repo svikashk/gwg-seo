@@ -84,7 +84,7 @@ export const EMPTY_METRICS: Metrics = {
 export function brandTermsRegex(terms: string[]) {
   const parts = terms
     .map((t) => t.trim().toLowerCase())
-    .filter(Boolean)
+    .filter((t) => /[^\s-]/.test(t))
     .map((t) =>
       t
         .split(/[\s-]+/)
@@ -94,10 +94,11 @@ export function brandTermsRegex(terms: string[]) {
   return parts.length ? new RegExp(parts.join('|'), 'i') : null
 }
 
+type Classified = { branded: Metrics | null; nonBranded: Metrics | null }
 export type BrandedSplitInput = {
   site: string
-  current: { branded: Metrics; nonBranded: Metrics }
-  previous: { branded: Metrics; nonBranded: Metrics } | null
+  current: Classified
+  previous: Classified | null
   nonBrandedQueries: {
     current: KeyedMetrics[]
     previous: KeyedMetrics[] | null
@@ -110,12 +111,15 @@ export type BrandedSplitInput = {
 export function analyzeBrandedSplit(input: BrandedSplitInput) {
   const limit = input.limit ?? 25
   const { current, previous } = input
-  const share = (s: { branded: Metrics; nonBranded: Metrics }) =>
-    round(ratio(s.branded.clicks, s.branded.clicks + s.nonBranded.clicks), 4)
+  const share = ({ branded, nonBranded }: Classified) => {
+    if (!branded || !nonBranded) return null
+    const total = branded.clicks + nonBranded.clicks
+    return total ? round(branded.clicks / total, 4) : null
+  }
   const side = (k: 'branded' | 'nonBranded') => ({
     current: current[k],
     previous: previous?.[k] ?? null,
-    change: delta(previous?.[k] ?? null, current[k]),
+    change: current[k] ? delta(previous?.[k] ?? null, current[k]) : null,
   })
   const totals = {
     branded: side('branded'),
@@ -192,7 +196,10 @@ export function analyzeBrandedSplit(input: BrandedSplitInput) {
   const nb = totals.nonBranded.change
   const b = totals.branded.change
   if (
-    previous &&
+    previous?.branded &&
+    previous.nonBranded &&
+    current.branded &&
+    current.nonBranded &&
     nb &&
     previous.nonBranded.clicks >= 20 &&
     nb.clicksPct !== null &&
@@ -205,17 +212,22 @@ export function analyzeBrandedSplit(input: BrandedSplitInput) {
       finding(
         'non-branded-decline',
         input.site,
-        `Non-branded clicks fell ${Math.abs(nb.clicksPct)}% (${previous.nonBranded.clicks} to ${current.nonBranded.clicks}) while branded clicks held steady (${b?.clicksPct ?? 0}%). Discovery traffic is shrinking even though brand demand is not.`,
+        `Non-branded clicks fell ${Math.abs(nb.clicksPct)}% (${previous.nonBranded.clicks} to ${current.nonBranded.clicks}) while branded clicks held steady (${b?.clicksPct ?? 0}%). Inspect the queries and page mix before inferring a change in demand.`,
         'In Search Console Performance, add the Query filter for non-branded queries, compare the two date ranges, then sort the Pages tab by click difference to find the pages and queries that lost non-branded clicks.',
       ),
     )
-  const totalClicks = current.branded.clicks + current.nonBranded.clicks
-  if (totalClicks >= 50 && totals.brandedShareOfClicks.current >= 0.8)
+  const totalClicks =
+    (current.branded?.clicks ?? 0) + (current.nonBranded?.clicks ?? 0)
+  if (
+    totalClicks >= 50 &&
+    totals.brandedShareOfClicks.current !== null &&
+    totals.brandedShareOfClicks.current >= 0.8
+  )
     findings.push(
       finding(
         'brand-dependent-clicks',
         input.site,
-        `${pct(totals.brandedShareOfClicks.current)} of Search clicks come from branded queries, so organic search mostly serves people who already know the brand.`,
+        `${pct(totals.brandedShareOfClicks.current)} of classified clicks came from branded queries. The share describes the query mix. Prior awareness remains unknown.`,
         'In Search Console Performance, apply the branded query filter and then the non-branded one for the same dates; check which non-branded queries earn impressions without clicks and whether pages exist for them.',
       ),
     )
@@ -229,7 +241,10 @@ export function analyzeBrandedSplit(input: BrandedSplitInput) {
 }
 
 export type HourInput = { hour: string; clicks: number; impressions: number }
-const HOUR_KEY = /^(\d{4}-\d{2}-\d{2})T(\d{2})/
+// Accept whole clock hours only. Date.parse normalizes impossible dates and
+// 24:00 into the next day, which could silently replace missing observations.
+const HOUR_KEY =
+  /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3])(?::00(?::00(?:\.0+)?)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/
 
 /**
  * Hourly profile and latest 24 hours versus the same hours a week earlier.
@@ -242,7 +257,11 @@ export function analyzeHourly(rows: HourInput[], site = '') {
       const m = HOUR_KEY.exec(r.hour)
       if (!m) return null
       const t = Date.parse(`${m[1]}T${m[2]}:00:00Z`)
-      if (!Number.isFinite(t)) return null
+      if (
+        !Number.isFinite(t) ||
+        new Date(t).toISOString().slice(0, 10) !== m[1]
+      )
+        return null
       return { ...r, date: m[1] as string, hh: Number(m[2]), t }
     })
     .filter((r): r is NonNullable<typeof r> => r !== null)

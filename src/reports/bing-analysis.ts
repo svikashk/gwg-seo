@@ -1,6 +1,6 @@
 import { GwgError } from '../model.js'
 import { bingDate } from '../providers/bing.js'
-import { pctChange, ratio, round } from './shared.js'
+import { addDays, pctChange, ratio, round } from './shared.js'
 
 /**
  * Pure shaping for Bing Webmaster responses. No IO here, so a server or a
@@ -65,13 +65,13 @@ export function bingDay(value: unknown): string | null {
 
 export type BingKeywordWeek = {
   date: string
-  impressions: number
-  broadImpressions: number
+  impressions: number | null
+  broadImpressions: number | null
 }
 export type BingRelatedKeyword = {
   keyword: string
-  impressions: number
-  broadImpressions: number
+  impressions: number | null
+  broadImpressions: number | null
 }
 export type BingKeywordSummary = {
   keyword: string
@@ -87,10 +87,31 @@ export type BingKeywordSummary = {
   relatedTotal: number
 }
 
+// A provider may return broad match alone. Keep omissions distinct from
+// measured zeroes in both the public history and related-keyword results.
+function keywordCounts(row: Record<string, unknown>, method: string) {
+  const impressions = optionalNumber(row, 'Impressions', method)
+  const broadImpressions = optionalNumber(row, 'BroadImpressions', method)
+  if (impressions === null && broadImpressions === null)
+    throw malformed(method, 'a row has no impressions')
+  for (const value of [impressions, broadImpressions])
+    if (value !== null && (!Number.isSafeInteger(value) || value < 0))
+      throw malformed(method, 'expected nonnegative whole impression counts')
+  return { impressions, broadImpressions }
+}
+
+function byImpressions(a: BingRelatedKeyword, b: BingRelatedKeyword) {
+  return (
+    (b.impressions ?? -1) - (a.impressions ?? -1) ||
+    (b.broadImpressions ?? -1) - (a.broadImpressions ?? -1) ||
+    a.keyword.localeCompare(b.keyword)
+  )
+}
+
 /**
  * Shape raw GetKeywordStats and GetRelatedKeywords rows per keyword. Trend
- * compares exact-match impressions in the first six of the latest twelve
- * weeks with the last six; it needs at least four weeks of history.
+ * compares equal halves of four to twelve consecutive weeks with observed
+ * exact counts. For odd lengths the middle observation stays out of both halves.
  */
 export function summarizeBingKeywords(
   statsByKeyword: Record<string, unknown>,
@@ -108,30 +129,35 @@ export function summarizeBingKeywords(
     const weeks = bingRows(statsByKeyword[keyword], 'GetKeywordStats')
       .map((row) => {
         const date = bingDay(row.Date)
-        if (!date) throw malformed('GetKeywordStats', 'a row has no valid Date')
-        const impressions = optionalNumber(
-          row,
-          'Impressions',
-          'GetKeywordStats',
+        if (
+          !date ||
+          !Number.isFinite(Date.parse(date)) ||
+          addDays(date, 0) !== date
         )
-        const broad = optionalNumber(row, 'BroadImpressions', 'GetKeywordStats')
-        if (impressions === null && broad === null)
-          throw malformed('GetKeywordStats', 'a row has no impressions')
-        return {
-          date,
-          impressions: impressions ?? 0,
-          broadImpressions: broad ?? 0,
-        }
+          throw malformed('GetKeywordStats', 'a row has no valid Date')
+        return { date, ...keywordCounts(row, 'GetKeywordStats') }
       })
       .sort((a, b) => a.date.localeCompare(b.date))
     const last12 = weeks.slice(-12)
     let trend: BingKeywordSummary['trend12Weeks'] = null
-    if (last12.length >= 4) {
-      const half = Math.floor(last12.length / 2)
-      const sum = (list: BingKeywordWeek[]) =>
-        list.reduce((t, w) => t + w.impressions, 0)
-      const first = sum(last12.slice(0, half))
-      const second = sum(last12.slice(last12.length - half))
+    const exact = last12.flatMap((w) =>
+      w.impressions === null ? [] : [w.impressions],
+    )
+    const consecutive = last12.every((w, i) => {
+      const prev = last12[i - 1]
+      return !prev || addDays(prev.date, 7) === w.date
+    })
+    // A duplicate that straddles the cut-off also makes the first bucket ambiguous.
+    if (
+      exact.length >= 4 &&
+      exact.length === last12.length &&
+      consecutive &&
+      weeks.at(-13)?.date !== last12[0]?.date
+    ) {
+      const half = Math.floor(exact.length / 2)
+      const sum = (list: number[]) => list.reduce((total, n) => total + n, 0)
+      const first = sum(exact.slice(0, half))
+      const second = sum(exact.slice(-half))
       trend = {
         firstHalfImpressions: first,
         secondHalfImpressions: second,
@@ -146,26 +172,15 @@ export function summarizeBingKeywords(
       const query = row.Query
       if (typeof query !== 'string' || !query.trim())
         throw malformed('GetRelatedKeywords', 'a row has no Query')
-      const impressions =
-        optionalNumber(row, 'Impressions', 'GetRelatedKeywords') ?? 0
-      const broad =
-        optionalNumber(row, 'BroadImpressions', 'GetRelatedKeywords') ?? 0
+      const counts = keywordCounts(row, 'GetRelatedKeywords')
       const key = query.trim().toLowerCase().slice(0, 200)
       if (key === keyword.toLowerCase()) continue
       const prev = relatedMap.get(key)
-      if (!prev || impressions > prev.impressions)
-        relatedMap.set(key, {
-          keyword: key,
-          impressions,
-          broadImpressions: broad,
-        })
+      const candidate = { keyword: key, ...counts }
+      if (!prev || byImpressions(candidate, prev) < 0)
+        relatedMap.set(key, candidate)
     }
-    const related = [...relatedMap.values()].sort(
-      (a, b) =>
-        b.impressions - a.impressions ||
-        b.broadImpressions - a.broadImpressions ||
-        a.keyword.localeCompare(b.keyword),
-    )
+    const related = [...relatedMap.values()].sort(byImpressions)
     return {
       keyword,
       weeks: weeks.length,

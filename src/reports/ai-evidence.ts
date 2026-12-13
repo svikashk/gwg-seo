@@ -35,7 +35,7 @@ export type Mention = {
   /** Order of first mention among tracked entities in the answer text (1 = first). */
   position: number | null
   /** Domain is in citedSources (provider attached it to an answer span). */
-  cited: boolean
+  cited: boolean | null
   /** Domain is in retrievedSources. */
   retrieved?: boolean
   /** Domain appears only as a URL written in the answer text. */
@@ -60,11 +60,22 @@ export type AnswerEvidence = {
   /** null when verification was not requested or citation evidence is insufficient. */
   verifiedCitations: VerifiedCitation[] | null
 }
+export type CaptureSurface =
+  | 'chatgpt'
+  | 'claude'
+  | 'gemini'
+  | 'perplexity'
+  | 'google-ai-overview'
+  | 'google-ai-mode'
+  | 'copilot'
+export type AnswerProvider =
+  | LlmProvider
+  | `${'manual' | 'fixture'}:${CaptureSurface}`
 export type Answer = {
   prompt: string
-  provider: LlmProvider
+  provider: AnswerProvider
   model: string
-  mode?: LlmMode
+  mode?: LlmMode | 'manual'
   /** 1-based sample number for repeated runs of the same prompt and provider. */
   sample?: number
   brand: Mention
@@ -85,9 +96,9 @@ export type Answer = {
 }
 
 export type AnswerInput = {
-  provider: LlmProvider
+  provider: AnswerProvider
   model: string
-  mode: LlmMode
+  mode: LlmMode | 'manual'
   text: string
   generatedUrls: string[]
   retrievedSources: Source[]
@@ -310,7 +321,7 @@ export function rates(ms: Mention[], answers: Answer[], domain: string): Rates {
 
 export type SamplingRow = {
   prompt: string
-  provider: LlmProvider
+  provider: AnswerProvider
   samples: number
   brand: Rates
   competitors: Record<string, Rates>

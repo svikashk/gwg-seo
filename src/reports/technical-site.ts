@@ -68,6 +68,14 @@ export async function crawlerRules(
   ctx: RunContext,
 ) {
   const origin = new URL(webUrl(input.url)).origin
+  const paths = (input.paths?.length ? input.paths : ['/']).map((p) =>
+    webUrl(p, origin),
+  )
+  if (paths.some((p) => new URL(p).origin !== origin))
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Each path must share the robots.txt origin. Run site.bot-access separately for another scheme, host or port.',
+    )
   const endpoint = `${origin}/robots.txt`
   const network = new Network({ ...ctx.network, maxRequests: 10 })
   const response = await network.get(
@@ -94,9 +102,6 @@ export async function crawlerRules(
     [...body.matchAll(/^\s*user-agent\s*:\s*(\S+)/gim)].map((m) =>
       (m[1] ?? '').toLowerCase(),
     ),
-  )
-  const paths = (input.paths?.length ? input.paths : ['/']).map((p) =>
-    webUrl(p, origin),
   )
   const crawlers = CRAWLERS.map(([agent, purpose]) => ({
     agent,

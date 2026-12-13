@@ -6,7 +6,7 @@ The examples below use fictional answers from `test/ai-commercial.test.mjs`. The
 
 ## Start with the evidence
 
-Use an existing `ai.prompt-run` or `ai.prompt-changes` snapshot. Replace `snapshot-123-example` below with its ID. Snapshot analysis makes no provider requests. If you have no baseline, estimate the cost first.
+Use an existing `ai.prompt-run` or `ai.prompt-changes` snapshot. Replace `snapshot-123-example` below with its ID. Snapshot analysis makes no provider requests. If you have no baseline, you can [analyze your own captured text locally](manual-answers.md). This path measures mentions only. For new provider calls, estimate the cost first.
 
 ```sh
 gwg-seo reports run ai.prompt-run --params '{"brand":"Acme","domain":"acme.example","competitors":[{"name":"Rival","domain":"rival.example"}],"prompts":["Explain project tracking.","Compare project tracking vendors for procurement."],"providers":["openai"],"samples":2,"mode":"search","estimateOnly":true}'

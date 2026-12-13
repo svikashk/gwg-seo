@@ -97,6 +97,7 @@ export function coverageOf(r: Research) {
     searchObserved: included.filter((a) => a.mode === 'search').length,
     modelOnly: included.filter((a) => a.mode === 'model-only').length,
     modeUnknown: included.filter((a) => !a.mode).length,
+    ...(r.capture ? { suppliedText: included.length } : {}),
     citationAnswers: included.filter(citationEvidence).length,
   }
 }

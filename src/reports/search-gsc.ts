@@ -54,6 +54,7 @@ const keyed = (rows: AnalyticsRow[], index = 0): KeyedMetrics[] =>
     position: r.position,
   }))
 
+const surfaceDay = z.iso.date()
 const SURFACES: AnalyticsSearchType[] = [
   'web',
   'image',
@@ -142,7 +143,10 @@ async function brandedRun(
   ])
   requests += clsNow.requests + (clsBefore?.requests ?? 0)
   const classOf = (rows: AnalyticsRow[]) => {
-    const pick = (v: string) => sumMetrics(rows.filter((r) => r.keys[0] === v))
+    const pick = (v: string) => {
+      const selected = rows.filter((r) => r.keys[0] === v)
+      return selected.length ? sumMetrics(selected) : null
+    }
     return { branded: pick('BRANDED'), nonBranded: pick('NON_BRANDED') }
   }
   const native = clsNow.rows.some((r) =>
@@ -207,13 +211,17 @@ async function brandedRun(
     requests += now.requests + (before?.requests ?? 0)
     truncated = now.truncated || !!before?.truncated
     const split = (rows: AnalyticsRow[]) => {
-      const branded = rows.filter((r) => matcher.test(r.keys[0] ?? ''))
-      const non = rows.filter((r) => !matcher.test(r.keys[0] ?? ''))
+      const observed = rows.filter((r) => r.keys[0]?.trim())
+      const branded = observed.filter((r) => matcher.test(r.keys[0] ?? ''))
+      const non = observed.filter((r) => !matcher.test(r.keys[0] ?? ''))
       return {
-        totals: { branded: sumMetrics(branded), nonBranded: sumMetrics(non) },
+        totals: {
+          branded: branded.length ? sumMetrics(branded) : null,
+          nonBranded: non.length ? sumMetrics(non) : null,
+        },
         nbQueries: keyed(non, 0),
         nbPages: keyed(non, 1),
-        allPages: keyed(rows, 1),
+        allPages: keyed(observed, 1),
       }
     }
     const a = split(now.rows)
@@ -253,13 +261,23 @@ async function brandedRun(
   }
   if (truncated)
     reasons.push('Row limit reached; queries and pages beyond it are left out.')
+  for (const period of ['current', 'previous'] as const) {
+    const pair = analysisInput[period]
+    if (pair && (!pair.branded || !pair.nonBranded))
+      reasons.push(
+        `Missing classification rows in the ${period} window. The absent group and its change and share remain unknown.`,
+      )
+  }
   const { findings, ...result } = analyzeBrandedSplit(analysisInput)
-  return report(
+  const splitReport = report(
     'search.branded-split',
     { site: input.site, method, ...windows, ...result, requests },
     reasons,
     findings,
   )
+  if (!analysisInput.current.branded && !analysisInput.current.nonBranded)
+    splitReport.coverage.status = 'unavailable'
+  return splitReport
 }
 
 export const reports = [
@@ -351,10 +369,38 @@ export const reports = [
               maxRows: top,
             },
             g,
-          )
+          ).catch((error) => {
+            if (googleErrorStatus(error) !== 400 || surface === 'web')
+              throw error
+            reasons.push(
+              `${surface}: Google rejected the top-page breakdown (HTTP 400). Daily rows are retained.`,
+            )
+            return { requests: 1, rows: [] }
+          })
           requests += daily.requests + pages.requests
+          // Keep unambiguous dates. A duplicate would inflate sums and can
+          // conceal a missing date even when the row count looks complete.
+          const uniqueDays = new Map<string, AnalyticsRow | null>()
+          for (const row of daily.rows) {
+            const date = row.keys[0]
+            if (
+              !date ||
+              date < p.startDate ||
+              date > w.endDate ||
+              !surfaceDay.safeParse(date).success
+            )
+              continue
+            uniqueDays.set(date, uniqueDays.has(date) ? null : row)
+          }
+          const validDays = [...uniqueDays.values()].filter(
+            (row) => row !== null,
+          )
+          if (validDays.length !== daily.rows.length)
+            reasons.push(
+              `${surface}: Excluded repeated, invalid or out-of-range dates from the daily totals.`,
+            )
           const inWin = (from: string, to: string) =>
-            daily.rows.filter(
+            validDays.filter(
               (r) => (r.keys[0] ?? '') >= from && (r.keys[0] ?? '') <= to,
             )
           const currentRows = inWin(w.startDate, w.endDate),

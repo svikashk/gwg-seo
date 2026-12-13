@@ -125,6 +125,15 @@ is not proof of a fix if acquisition coverage changed. Use `--format html` with
 
 ## Sample AI answers
 
+Offer the local text exercise first when keys or spending approval are unavailable.
+For `ai.prompt-run` supply brand, optional competitors, the planned prompts and samples,
+and capture with kind (manual or fixture), surface, observedAt, context and answers.
+Each answer needs prompt, sample, text and complete. Keep private text on the user's
+machine. Use the CLI with `--params-stdin` for a local JSON file and obtain permission
+before saving or sending any material to a model. Keep fictional exercises labeled.
+No provider options belong in capture mode. Mentions can be counted. A pasted URL
+cannot establish a search, a retrieved source, a citation or a visit.
+
 Use `ai.prompt-run` with explicit providers, `mode: "search"`, `samples: 3` and
 `estimateOnly: true` to preview a buyer question. Show the planned calls, cost
 scenarios, data recipients and model overrides. Wait for approval before paid

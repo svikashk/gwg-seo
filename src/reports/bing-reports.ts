@@ -128,17 +128,22 @@ const keywordsReport = define({
     const reasons = [
       'These are Bing impressions (exact and broad match), not Google search volume or a cross-engine estimate.',
       'Bing reports keyword impressions in weekly buckets; low-volume keywords may return no history.',
-      'Trend compares exact-match impressions in the first and second half of the latest 12 weeks.',
+      'Trend compares equal halves of the latest 4 to 12 consecutive weeks with exact counts, excluding the middle week when the count is odd. Missing exact or broad counts remain null.',
     ]
     if (withRelated)
       reasons.push(
         `Related keywords cover ${relatedWindow.startDate} to ${relatedWindow.endDate}.`,
       )
-    for (const s of summaries)
+    for (const s of summaries) {
+      if (s.weeks && !s.trend12Weeks)
+        reasons.push(
+          `No comparable trend for "${s.keyword}". Check for fewer than four weeks, missing exact counts, gaps or duplicate dates.`,
+        )
       if (s.relatedTotal > limit)
         reasons.push(
           `Kept ${limit} of ${s.relatedTotal} related keywords for "${s.keyword}".`,
         )
+    }
     if (failures.length)
       reasons.push(
         `${failures.length} keyword(s) failed at Bing; see failures.`,
@@ -605,7 +610,10 @@ const queryPages = define({
         continue
       }
       const s = summarizeQueryPages(r.value)
-      const major = s.pages.filter((p) => p.share >= 0.2)
+      // Compare raw counts. A 19.999% share displays as 20% after rounding.
+      const major = s.pages.filter(
+        (p) => s.impressions > 0 && p.impressions * 5 >= s.impressions,
+      )
       const split = major.length >= 2
       if (split && major[0])
         findings.push(

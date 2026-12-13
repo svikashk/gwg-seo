@@ -36,6 +36,15 @@ export function parseSitemapDetailed(body: string, maxUrls: number) {
     stack.push(tag.local)
     text = ''
     if (stack.length === 1) root = tag.local
+    if (
+      stack.length === 2 &&
+      ((root === 'urlset' && tag.local === 'sitemap') ||
+        (root === 'sitemapindex' && tag.local === 'url'))
+    )
+      throw new GwgError(
+        'SITEMAP_FORMAT',
+        `Unexpected <${tag.local}> under <${root}>. Use url entries inside urlset and sitemap entries inside sitemapindex.`,
+      )
     if (stack.length === 2 && (tag.local === 'url' || tag.local === 'sitemap'))
       current = { loc: '', lastmod: '', alternates: [] }
     if (

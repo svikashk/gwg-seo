@@ -17,6 +17,10 @@ Omitting that flag enables the Search Console property check. An existing author
 service account can handle private reads. A listed property still needs a recognized
 role and a successful read for the operation you want. Check GA4 separately.
 
+For a provider-free exercise, [analyze saved answer text](docs/manual-answers.md).
+The CLI accepts report JSON through `--params-stdin`. This keeps private inputs
+out of process arguments and shell history. It does not authorize sharing the output.
+
 ## Install
 
 Install the latest published npm release in the project where you want to use the CLI, library, or MCP server. Check the installed version before following a version-specific example. The [installation guide](https://www.getwickedgrowth.com/seo/installation/) covers the public package. This checkout contains unreleased changes.
@@ -222,7 +226,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `site.schema-validate` | web | Check JSON-LD against Google rich-result required and recommended properties for common types (Article, FAQPage, HowTo, Product/Offer, BreadcrumbList, Organization, LocalBusiness, Person, Event, Recipe, VideoObject, SoftwareApplication, Review/AggregateRating). Presence and format checks, not eligibility. |
 | `site.seo-audit` | web | A scored SEO audit of a site from one URL: crawls a small sample of pages and checks indexing, titles and descriptions, headings, thin pages, status codes, redirects, structured data, the sitemap, and search and AI crawler access, with a 0 to 100 score, a score per area, and the fixes worth the most points. |
 | `site.sitemap` | web | Parse a single XML sitemap or index with bounded entries. Does not fetch listed URLs. |
-| `site.sitemap-generate` | web | Crawl a site and build an XML sitemap of its 200 OK, indexable, self-canonical HTML pages, with lastmod only where a page declares a modified date, plus every excluded URL and why. |
+| `site.sitemap-generate` | web | Build an XML sitemap from crawled HTTP 200 HTML pages with no detected noindex and either no canonical or a single self-canonical. Include declared modification dates and explain exclusions. |
 | `site.template-audit` | web | Audit programmatic (templated) pages: group by URL template, detect near-duplicate text, thin pages, duplicate descriptions, and missing canonicals. |
 | `site.tls` | web | Inspect a host’s TLS certificate with one handshake: issuer, names covered and whether the host matches, validity dates and days to expiry, chain trust, protocol and cipher, plus whether http:// redirects to https://. |
 | `site.url-batch` | web | Audit a list of up to 100 URLs (titles, canonicals, directives, headings, images, JSON-LD) with robots and per-host pacing. Fetched HTML only. |
@@ -317,7 +321,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `ai.llms-txt-check` | web | Fetch /llms.txt and /llms-full.txt, check the proposed structure (H1 title, blockquote summary, H2 sections of markdown link lists), and verify the HTTP status of up to N linked URLs. llms.txt is optional; absence is an observation. |
 | `ai.llms-txt-draft` | web | Draft an llms.txt from sitemap (or homepage link) titles and descriptions, grouped by top-level path section. A draft for human editing, not a finished file. |
 | `ai.prompt-changes` | llm, snapshots | Compare mention and citation rates against the nearest earlier matching prompt run. Save a fresh run or inspect a snapshot offline. Optionally label a deployment date for a before/after comparison. |
-| `ai.prompt-run` | llm | Sample up to 25 prompts with OpenAI, Anthropic, Gemini and Perplexity. Set mode to search for web tools. Separate generated links, retrieval, citations, URL verification and query fan-out. Use estimateOnly before paid calls. |
+| `ai.prompt-run` | llm | Analyze captured answer text offline, or sample up to 25 prompts with OpenAI, Anthropic, Gemini and Perplexity. Set mode to search for web tools. Separate generated links, retrieval, citations, URL verification and query fan-out. Use estimateOnly before paid calls. |
 | `ai.query-coverage` | web, google-search-console | Compare one page with the Search Console queries it already appears for: which query terms are missing from the title, H1, subheadings, or body text. Term coverage is a review aid, not a ranking formula. |
 | `ai.visibility-score` | llm, snapshots | Share-of-voice scorecard from an ai.prompt-run run (new or saved): mention rate, citation rate, and mention and citation positions per provider. Supply promptValues for business priorities. |
 | `search.ai-features` | google-search-console | Clicks, impressions and CTR from Google AI Overviews and AI Mode (combined) per page, from Search Console’s generative AI data: which pages earn AI clicks, which are shown in AI answers but rarely clicked, and which are declining, with each page’s AI share of its Search impressions. Data starts May 18, 2026; Google gives no query breakdown or position for AI features. |

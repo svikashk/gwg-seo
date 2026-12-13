@@ -103,7 +103,7 @@ try {
   const names = packed.files.map((f) => f.path)
   for (const path of names)
     assert(
-      /^(dist\/|docs\/(?:[a-z0-9-]+\.md|(?:large-crawl-benchmark|benchmark-results)\.json)$|skills\/gwg-seo\/SKILL\.md$|package\.json$|README\.md$|PRIVACY\.md$|RELEASING\.md$|LICENSE$)/.test(
+      /^(dist\/|docs\/(?:[a-z0-9-]+\.md|(?:large-crawl-benchmark|benchmark-results|captured-answers)\.json)$|skills\/gwg-seo\/SKILL\.md$|package\.json$|README\.md$|PRIVACY\.md$|RELEASING\.md$|LICENSE$)/.test(
         path,
       ),
       `Unexpected package file: ${path}`,
@@ -113,6 +113,8 @@ try {
     'dist/index.d.ts',
     'dist/cli.js',
     'dist/mcp.js',
+    'docs/manual-answers.md',
+    'docs/captured-answers.json',
     'skills/gwg-seo/SKILL.md',
     'LICENSE',
     'README.md',
@@ -166,6 +168,20 @@ try {
     (await run(process.execPath, [cli, '--help'], consumer)).stdout,
     /reports list/,
   )
+  const exercise = await readFile(
+    join(dirname(cli), '../docs/captured-answers.json'),
+    'utf8',
+  )
+  assert.equal(JSON.parse(exercise).capture.kind, 'fixture')
+  const demo = exec(
+    process.execPath,
+    [cli, 'reports', 'run', 'ai.prompt-run', '--params-stdin'],
+    { cwd: consumer, env, timeout: 30000 },
+  )
+  demo.child.stdin.end(exercise)
+  const sample = JSON.parse((await demo).stdout).data
+  assert.equal(sample.samplingStats[0].brand.mentionRate, 0.5)
+  assert.equal(sample.samplingStats[0].brand.citationRate, null)
   const config = JSON.parse(
     (await run(process.execPath, [cli, 'mcp', 'config'], consumer)).stdout,
   )

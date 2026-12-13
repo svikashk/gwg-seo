@@ -28,6 +28,9 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 
 ## 03 / Search, competitive and AI intelligence
 
+- [x] Support an offline ai.prompt-run capture for seven surfaces. Reconcile the fictional two-sample exercise across Node, CLI and MCP, with no provider requests. Keep manual text separate from live observations and citation metadata. See docs/manual-answers.md.
+- [x] Check blocked redirect destinations, robots origin, sitemap root types, HTML and sitemap hreflang targets, missing Bing periods and incomplete Search Console groups with local fixtures.
+
 - [x] Exercise segments, decay, CTR, overlap, anomalies, update windows, surfaces, seasonality, weighted decisions and forecasts. See docs/search-analysis.md.
 - [x] Implement and test provider adapters, estimate previews, competitor history and monitoring, gaps, clusters, briefs, questions, mentions, link opportunities and local comparisons with fixtures. See docs/competitive-research.md.
 - [x] Separate generated text, observed retrieval, queries, citations, URL verification and referral conversions. Test repeated observations, fact review, answer changes, outreach and commercial priority. See docs/ai-commercial.md.

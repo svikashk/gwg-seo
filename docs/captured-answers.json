@@ -1,0 +1,17 @@
+{
+  "brand":"Acme",
+  "domain":"acme.example",
+  "competitors":[{"name":"Rival","domain":"rival.example"}],
+  "prompts":["Which scheduler supports teams?"],
+  "samples":2,
+  "capture":{
+    "kind":"fixture",
+    "surface":"copilot",
+    "observedAt":"2026-01-20T10:00:00Z",
+    "context":"English, US, signed out, fictional example",
+    "answers":[
+      {"prompt":"Which scheduler supports teams?","sample":1,"complete":true,"text":"Acme costs 39 USD per month. Rival also offers shared calendars."},
+      {"prompt":"Which scheduler supports teams?","sample":2,"complete":true,"text":"Rival supports teams. See https://rival.example/team."}
+    ]
+  }
+}

@@ -212,8 +212,13 @@ const citations = define({
         `Included a fresh paid run (${freshSnapshot ?? 'not saved'}).`,
       )
     }
+    if (runs.some((r) => r.report.data.capture))
+      reasons.push(
+        'Excluded manual and fictional answer captures because they provide no citation metadata.',
+      )
     const candidates = runs.filter(
       (r) =>
+        !r.report.data.capture &&
         Array.isArray(r.report.data.answers) &&
         (!requested ||
           !r.report.data.brand?.domain ||
@@ -296,7 +301,7 @@ const citations = define({
               .map((u) => [urlKey(u), u]),
           ).values(),
         ]
-        let brandCited = a.brand.cited && data.brand.domain === domain
+        let brandCited = a.brand.cited === true && data.brand.domain === domain
         if (brandCited && !urls.some((u) => onDomain(u, domain))) {
           unresolvedBrandCitations++
           incompleteSeries = true
@@ -644,7 +649,7 @@ const shareOfVoice = define({
       rankByWeek.set(w, m)
     }
     const aiRuns = (await savedReports<Research>(store, AI_RUN_IDS)).filter(
-      (r) => Array.isArray(r.report.data.answers),
+      (r) => !r.report.data.capture && Array.isArray(r.report.data.answers),
     )
     const aiByWeek = new Map<string, Answer[]>()
     for (const r of aiRuns) {

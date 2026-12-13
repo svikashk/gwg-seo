@@ -118,7 +118,7 @@ export const reports = [
     id: 'site.sitemap-generate',
     category: 'site',
     description:
-      'Crawl a site and build an XML sitemap of its 200 OK, indexable, self-canonical HTML pages, with lastmod only where a page declares a modified date, plus every excluded URL and why.',
+      'Build an XML sitemap from crawled HTTP 200 HTML pages with no detected noindex and either no canonical or a single self-canonical. Include declared modification dates and explain exclusions.',
     requires: ['web'],
     schema: z.strictObject({
       url,

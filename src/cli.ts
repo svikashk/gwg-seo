@@ -53,6 +53,7 @@ const help = `GWG SEO: local website audits and search reports
 
 Report options:
   --project <name>  --params <json>  --url <url>
+  --params-stdin    Read report JSON from standard input instead of command arguments
   --site <Search Console property>  --property <GA4 property ID>
   --start-date YYYY-MM-DD  --end-date YYYY-MM-DD
   --max-pages <1..500>  --max-depth <0..10>  --max-rows <1..10000>
@@ -76,6 +77,7 @@ async function main() {
       help: { type: 'boolean', short: 'h' },
       version: { type: 'boolean', short: 'v' },
       params: { type: 'string' },
+      'params-stdin': { type: 'boolean' },
       url: { type: 'string' },
       site: { type: 'string' },
       property: { type: 'string' },
@@ -152,9 +154,29 @@ async function main() {
   }
   async function run(id: string, url?: string) {
     let params: Record<string, unknown> = {}
-    if (flags.params) {
+    let raw = flags.params
+    if (flags['params-stdin']) {
+      if (raw !== undefined || process.stdin.isTTY)
+        throw new GwgError(
+          'PARAMS_JSON',
+          'Pipe one JSON object to --params-stdin and omit --params.',
+        )
+      const chunks: Buffer[] = []
+      let size = 0
+      for await (const chunk of process.stdin) {
+        size += chunk.length
+        if (size > 10000000)
+          throw new GwgError(
+            'INPUT_LIMIT',
+            'Keep the report input under 10 MB.',
+          )
+        chunks.push(chunk)
+      }
+      raw = Buffer.concat(chunks).toString('utf8')
+    }
+    if (raw !== undefined) {
       try {
-        const parsed: unknown = JSON.parse(flags.params)
+        const parsed: unknown = JSON.parse(raw)
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
           throw new Error()
         params = parsed as Record<string, unknown>

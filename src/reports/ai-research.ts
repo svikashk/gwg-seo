@@ -25,6 +25,7 @@ import {
 import {
   type Answer,
   analyzeAnswer,
+  type CaptureSurface,
   citationEvidence,
   type Entity,
   mentionIndex,
@@ -228,7 +229,13 @@ export type GoogleAiResult = {
 export type Research = {
   brand: Entity
   competitors: Entity[]
-  providers: LlmProvider[]
+  providers: Answer['provider'][]
+  capture?: {
+    kind: 'fixture' | 'manual'
+    surface: CaptureSurface
+    observedAt: string
+    context: string
+  }
   prompts: { text: string; generated: boolean }[]
   promptSetKey: string
   answers: Answer[]
@@ -238,7 +245,7 @@ export type Research = {
     code: string
     sample?: number
   }[]
-  mode?: LlmMode | 'provider-default'
+  mode?: LlmMode | 'provider-default' | 'manual'
   samples?: number
   models?: Partial<Record<LlmProvider, string>>
   page?: string
@@ -968,7 +975,7 @@ export async function loadSnapshot(
       'Snapshot was not found or is not an AI mention research result.',
     )
   for (const a of saved.data.answers)
-    if (!a.evidence) {
+    if (!a.evidence && !saved.data.capture) {
       a.citations = []
       a.citedDomains = []
       a.brand.cited = false
@@ -989,7 +996,7 @@ export async function obtain(
       generatedAt: saved.generatedAt,
       reasons: [
         ...saved.coverage.reasons,
-        ...(saved.data.answers.some((a) => !a.evidence)
+        ...(!saved.data.capture && saved.data.answers.some((a) => !a.evidence)
           ? [
               'Older snapshots may combine generated, retrieved and cited URLs. Omitted untyped citation evidence.',
             ]

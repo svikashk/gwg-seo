@@ -681,12 +681,9 @@ export async function redirectTrace(
         seen.add(current)
         const p = await prober.hop(current)
         status = p.status
-        if (
-          p.outcome === 'unverified' ||
-          (p.outcome === 'blocked' && !p.status)
-        ) {
+        if (p.outcome === 'unverified' || p.outcome === 'blocked') {
           outcome = p.outcome === 'blocked' ? 'blocked' : 'error'
-          reason = p.reason
+          reason = p.reason || `HTTP_${p.status}`
           break
         }
         if (p.outcome !== 'redirect') {

@@ -9,7 +9,7 @@ import {
   sortFindings,
 } from './deep-site-lib.js'
 import type { RunContext } from './shared.js'
-import { Prober } from './technical-links.js'
+import { classify, Prober } from './technical-links.js'
 
 const languageNames = new Intl.DisplayNames('en', {
   type: 'language',
@@ -61,19 +61,33 @@ export async function hreflangReport(
   const byUrl = aliases(pages)
   const findings: Finding[] = []
   const sitemapAlternates = new Map<string, Map<string, string>>()
-  if (input.url) {
+  if (input.url || input.sitemap) {
     const sm = await readSitemaps(
       acquired.session,
-      acquired.start || input.url,
+      acquired.start,
       reasons,
       input.sitemap,
     )
-    for (const e of sm.entries)
-      if (e.alternates.length)
-        sitemapAlternates.set(
-          e.loc,
-          new Map(e.alternates.map((a) => [norm(a.hreflang), a.href])),
-        )
+    for (const e of sm.entries) {
+      if (!e.alternates.length) continue
+      const alts = sitemapAlternates.get(e.loc) ?? new Map<string, string>()
+      for (const item of e.alternates) {
+        const code = norm(item.hreflang)
+        const prior = alts.get(code)
+        if (prior && prior !== item.href)
+          findings.push(
+            finding(
+              'hreflang-conflict',
+              e.loc,
+              `Sitemap hreflang "${code}" points to both ${prior} and ${item.href}.`,
+              'Keep one target per language-region value.',
+              'error',
+            ),
+          )
+        alts.set(code, item.href)
+      }
+      sitemapAlternates.set(e.loc, alts)
+    }
   }
   const annotated = pages.filter((p) => p.hreflang.length)
   const targets = new Set<string>()
@@ -90,6 +104,70 @@ export async function hreflangReport(
   const probes = new Map(
     (await prober.all(external.slice(0, maxTargets))).map((p) => [p.target, p]),
   )
+  const unverified = new Set<string>()
+  const checkTarget = (source: string, code: string, target: string) => {
+    const crawled = byUrl.get(target)
+    const probe = probes.get(target)
+    const outcome = crawled ? classify(crawled.status) : probe?.outcome
+    const status = crawled?.status ?? probe?.status
+    if (crawled && crawled.url !== target)
+      findings.push(
+        finding(
+          'hreflang-target-redirect',
+          source,
+          `hreflang ${code} target ${target} redirects to ${crawled.url}.`,
+          'Point hreflang at the final URL.',
+          'error',
+        ),
+      )
+    if (!outcome || outcome === 'blocked' || outcome === 'unverified') {
+      unverified.add(target)
+      return
+    }
+    if (outcome === 'redirect')
+      findings.push(
+        finding(
+          'hreflang-target-redirect',
+          source,
+          `hreflang ${code} target ${target} returned HTTP ${status}.`,
+          'Point hreflang at the final URL.',
+          'error',
+        ),
+      )
+    else if (outcome === 'broken' || outcome === 'error')
+      findings.push(
+        finding(
+          'hreflang-target-error',
+          source,
+          `hreflang ${code} target ${target} returned HTTP ${status}.`,
+          'Confirm the status, then fix or remove the alternate.',
+          'error',
+        ),
+      )
+    if (!crawled || outcome !== 'ok') return
+    if (isNoindex(crawled))
+      findings.push(
+        finding(
+          'hreflang-target-noindex',
+          source,
+          `hreflang ${code} target ${target} is noindex.`,
+          'Alternates must be indexable. Fix the directive or the annotation.',
+          'error',
+        ),
+      )
+    const canonical = crawled.canonicals[0]
+    if (canonical && canonical !== crawled.url)
+      findings.push(
+        finding(
+          'hreflang-target-canonicalized',
+          source,
+          `hreflang ${code} target ${target} declares canonical ${canonical}.`,
+          'Annotate the canonical URL, or make the target self-canonical.',
+          'error',
+        ),
+      )
+    return crawled
+  }
   const pageRows = []
   for (const p of annotated) {
     const set = new Map<string, string>()
@@ -139,77 +217,21 @@ export async function hreflangReport(
         ),
       )
     for (const [code, target] of set) {
-      if (target === p.url) continue
-      const crawled = byUrl.get(target)
-      if (crawled) {
-        if (crawled.url !== target)
-          findings.push(
-            finding(
-              'hreflang-target-redirect',
-              p.url,
-              `hreflang ${code} target ${target} redirects to ${crawled.url}.`,
-              'Point hreflang at the final URL.',
-              'error',
-            ),
-          )
-        if (isNoindex(crawled))
-          findings.push(
-            finding(
-              'hreflang-target-noindex',
-              p.url,
-              `hreflang ${code} target ${target} is noindex.`,
-              'Alternates must be indexable; fix the directive or the annotation.',
-              'error',
-            ),
-          )
-        const canonical = crawled.canonicals[0]
-        if (canonical && canonical !== crawled.url)
-          findings.push(
-            finding(
-              'hreflang-target-canonicalized',
-              p.url,
-              `hreflang ${code} target ${target} declares canonical ${canonical}.`,
-              'Annotate the canonical URL, or make the target self-canonical.',
-              'error',
-            ),
-          )
-        const back = crawled.hreflang.some(
-          (h) => h.url === p.url || byUrl.get(h.url) === p,
+      const crawled = checkTarget(p.url, code, target)
+      if (!crawled || target === p.url) continue
+      const back = crawled.hreflang.some(
+        (h) => h.url === p.url || byUrl.get(h.url) === p,
+      )
+      if (!back)
+        findings.push(
+          finding(
+            'hreflang-no-return',
+            p.url,
+            `${target} (${code}) does not link back with hreflang.`,
+            'Check the return annotation on the fetched alternate.',
+            'error',
+          ),
         )
-        if (!back)
-          findings.push(
-            finding(
-              'hreflang-no-return',
-              p.url,
-              `${target} (${code}) does not link back with hreflang.`,
-              'Every alternate must list every other alternate, including this page.',
-              'error',
-            ),
-          )
-      } else {
-        const probe = probes.get(target)
-        if (!probe) continue
-        if (probe.outcome === 'redirect')
-          findings.push(
-            finding(
-              'hreflang-target-redirect',
-              p.url,
-              `hreflang ${code} target ${target} returned HTTP ${probe.status}.`,
-              'Point hreflang at the final URL.',
-              'error',
-            ),
-          )
-        else if (probe.outcome === 'broken' || probe.outcome === 'error')
-          findings.push(
-            finding(
-              'hreflang-target-error',
-              p.url,
-              `hreflang ${code} target ${target} returned HTTP ${probe.status}.`,
-              'Fix or remove the alternate.',
-              'error',
-            ),
-          )
-      }
     }
     const fromSitemap = sitemapAlternates.get(p.url)
     if (fromSitemap) {
@@ -232,8 +254,33 @@ export async function hreflangReport(
         .sort((x, y) => x.language.localeCompare(y.language)),
     })
   }
-  for (const [loc, alts] of sitemapAlternates)
-    for (const [code] of alts) {
+  for (const [loc, alts] of sitemapAlternates) {
+    if (![...alts.values()].includes(loc))
+      findings.push(
+        finding(
+          'hreflang-no-self',
+          loc,
+          'The sitemap alternate set omits its own URL.',
+          'Add the URL and its language to the same sitemap entry.',
+        ),
+      )
+    for (const [code, target] of alts) {
+      checkTarget(loc, code, target)
+      const reciprocal = sitemapAlternates.get(target)
+      if (
+        loc !== target &&
+        reciprocal &&
+        ![...reciprocal.values()].includes(loc)
+      )
+        findings.push(
+          finding(
+            'hreflang-no-return',
+            loc,
+            `The sitemap entry for ${target} (${code}) omits the return link to ${loc}.`,
+            'Compare both sitemap entries and include the reciprocal alternate.',
+            'error',
+          ),
+        )
       const problem = hreflangProblem(code)
       if (problem)
         findings.push(
@@ -246,12 +293,17 @@ export async function hreflangReport(
           ),
         )
     }
+  }
+  if (unverified.size)
+    reasons.push(
+      `${unverified.size} alternate targets were blocked, outside the probe budget or otherwise unverified. Their status and return annotations remain unknown.`,
+    )
   if (!annotated.length && !sitemapAlternates.size)
     reasons.push(
       'No hreflang annotations were found on fetched pages or sitemaps.',
     )
   reasons.push(
-    'Return links are only checked between fetched pages; probed external targets are checked for status only.',
+    'HTML return links require a successful target fetch. Sitemap return links require both annotated entries. Additional probes check status only.',
   )
   const unique = [
     ...new Map(
@@ -266,12 +318,17 @@ export async function hreflangReport(
       pagesAnnotated: annotated.length,
       sitemapUrlsAnnotated: sitemapAlternates.size,
       targetsProbed: probes.size,
+      targetsUnverified: unverified.size,
+      unverifiedSample: [...unverified].slice(0, 100),
       pages: pageRows.slice(0, 300),
       failures: acquired.failures.slice(0, 100),
     },
     reasons,
     sortFindings(unique).slice(0, 1000),
   )
-  if (!pages.length) result.coverage.status = 'unavailable'
+  if (unique.length > 1000)
+    result.coverage.reasons.push(`Showing 1000 of ${unique.length} findings.`)
+  if (!pages.length && !sitemapAlternates.size)
+    result.coverage.status = 'unavailable'
   return result
 }
