@@ -96,6 +96,11 @@ as successful.
 
 ### Read coverage before prioritizing work
 
+[Check the topic map and FAQ examples](docs/search-analysis.md#should-i-act-on-the-topic-map)
+before proposing a new page. A missing landing page can reverse the recommendation.
+The examples separate query limits, hidden groups and skipped page checks.
+
+
 A complete result means the report finished its stated scope without a known
 gap. One raw HTML response can be complete even if it contains a broken link.
 A complete sitemap parse says nothing about whether Google indexed its URLs.

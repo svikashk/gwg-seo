@@ -13,7 +13,7 @@ const fields = `
   totalRows observed remembered summaryOnly truncated thresholded sampled groupedOther
   basis currency attribution qualifiedStage confidence sample limits
   mentionRule previousMentionRule status score points allowed actionable counts pageVerification evidenceCoverage previousCoverage controlSummary
-  oldCount newCount sampleOnly observedRows hidden unreadable samples samplingStats providers models trafficScope
+  oldCount newCount sampleOnly observedRows hidden hiddenQuestions flagsWithheld omittedQueries unreadable samples samplingStats providers models trafficScope
   contactsRead contactsAnalyzed exposureReview evidence totals customerFit conversionGoal learning commercial today next
   summary triggerCheck nextCheck nextStep interpretation criteria requests attempted
   discovered remaining bytes total count clicks impressions ctr position wordCount

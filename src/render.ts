@@ -62,6 +62,8 @@ function mainTable(r: Report): {
   const d = fields(r)
   if (
     [
+      'search.topic-map',
+      'search.faq-brief',
       'search.quick-wins',
       'search.ctr-gaps',
       'search.cannibalization',
@@ -73,12 +75,29 @@ function mainTable(r: Report): {
     ].includes(r.id) &&
     typeof d.sampleOnly === 'boolean'
   ) {
-    const key = r.id === 'search.prompt-drafts' ? 'byIntent' : 'rows'
+    const key =
+      r.id === 'search.prompt-drafts'
+        ? 'byIntent'
+        : r.id === 'search.topic-map'
+          ? 'topics'
+          : r.id === 'search.faq-brief'
+            ? 'pages'
+            : 'rows'
     const context = {
       coverage: r.coverage.status,
       sampleOnly: d.sampleOnly,
       observedRows: d.observedRows,
       hidden: d.hidden,
+      ...(key === 'topics'
+        ? {
+            flagsWithheld: d.flagsWithheld,
+            omittedQueries: d.omittedQueries,
+            unclustered: record(d.summary) ? d.summary.unclustered : undefined,
+          }
+        : {}),
+      ...(key === 'pages'
+        ? { hiddenQuestionsOnShownPages: d.hiddenQuestions }
+        : {}),
     }
     const items = d[key]
     if (rows(items))
@@ -1216,6 +1235,15 @@ function highlights(value: Report) {
       )
     for (const line of [e.scope, e.triggerCheck])
       if (typeof line === 'string') items.push(line)
+  }
+  if (
+    (value.id === 'search.topic-map' || value.id === 'search.faq-brief') &&
+    typeof d.sampleOnly === 'boolean'
+  ) {
+    const topics = value.id === 'search.topic-map'
+    items.push(
+      `Observed query and page pairs: ${text(d.observedRows)} / Sample only: ${text(d.sampleOnly)} / Hidden ${topics ? 'topics' : 'pages'}: ${text(d.hidden)} / ${topics ? 'Queries beyond the clustering cap: ' + text(d.omittedQueries) : 'Hidden questions on shown pages: ' + text(d.hiddenQuestions)}`,
+    )
   }
   if (typeof d.summary === 'string')
     for (const line of d.summary.split(/\n+/)) if (line) items.push(line)

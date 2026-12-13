@@ -375,8 +375,22 @@ const topicMap = define({
       minImpressions: input.minImpressions ?? 100,
     })
     const top = input.limit ?? 100
+    // A missing query or landing page can reverse share, fit and average position.
+    // A short display or one opaque URL does not remove other observations.
+    const sampleOnly =
+      gaps.length > 0 ||
+      built.omittedQueries > 0 ||
+      built.summary.unclustered > 0 ||
+      !built.topics.length
+    const topics = built.topics
+      .slice(0, top)
+      .map((t) => (sampleOnly ? { ...t, flags: [] } : t))
+    if (sampleOnly)
+      gaps.push(
+        'Topic flags and findings were withheld because the query or page mix is incomplete. Check row quality and unclustered queries, narrow the dates or raise maxRows or maxQueries. A larger display limit alone cannot recover missing inputs.',
+      )
     const findings: Finding[] = []
-    for (const t of built.topics.slice(0, top)) {
+    for (const t of topics) {
       const url = t.pages[0]?.page ?? input.site
       if (t.flags.includes('thin'))
         findings.push(
@@ -413,15 +427,22 @@ const topicMap = define({
         startDate: w.startDate,
         endDate: w.endDate,
         method: built.method,
-        summary: built.summary,
-        topics: built.topics.slice(0, top),
+        sampleOnly,
+        observedRows: usable.length,
+        hidden: built.topics.length - topics.length,
+        omittedQueries: built.omittedQueries,
+        flagsWithheld: sampleOnly,
+        summary: sampleOnly
+          ? { ...built.summary, thin: null, split: null, noDedicatedPage: null }
+          : built.summary,
+        topics,
       },
       [
         ...gaps,
         ...built.reasons,
         ...(built.topics.length > top
           ? [
-              `Showing ${top} of ${built.topics.length} topics with associated findings. Summary counts cover all clustered topics.`,
+              `Showing ${top} of ${built.topics.length} topics. Summary counts cover all clustered topics.`,
             ]
           : []),
         ...(findings.length > 300

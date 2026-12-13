@@ -287,6 +287,7 @@ export function buildTopics(
         split: '2+ pages each with 20%+ of topic impressions',
       },
     },
+    omittedQueries: all.length - queries.length,
     summary: {
       topics: withIds.length,
       queriesClustered: queries.length - unclustered,

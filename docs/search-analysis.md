@@ -313,6 +313,22 @@ I tried a fictional export with ten query and page pairs. I limited the provider
 
 To replay the two-page example offline, run `node --test test/query-scope.test.mjs` in a built checkout. For keyword lists, consult the [local recovery guide](local-recovery.md) before using an incomplete inventory. Rank tracking and share of voice check the saved terms before reading Google.
 
+## Should I act on the topic map?
+
+I checked a fictional bike shop with one query, “how to adjust a bike seat”. The first page earned 120 impressions at position 14. It would qualify for a thin topic flag on its own. The second page earned 900 impressions at position 2. The weighted position across both was 3.41. The shares were 11.8% and 88.2%, so the pair also fell short of the two 20% shares needed to flag a split.
+
+| What I saw | My next check |
+| --- | --- |
+| `sampleOnly=true` in `search.topic-map` | I kept the observed rows for review. I treated the empty flags and null summary counts as withheld judgments. I inspected incomplete pairs and checked the read cap before proposing work. |
+| `omittedQueries` above zero | I raised `maxQueries` within the 3,000 limit or narrowed the window. A larger `limit` only displays more groups. |
+| `summary.unclustered` above zero | I checked the original wording. A query can lose all its meaningful terms after stopword removal. |
+| Unknown page fit on an opaque path | I opened the page. A URL like /p/123 supplies no useful words for the fit check. Share and position can still support a separate observation. |
+| `hidden` above zero | I increased the display limit. Summary counts cover every clustered topic. Findings cover displayed topics, up to 300 findings. Each topic shows up to ten queries and ten pages. |
+
+In `search.faq-brief`, I used a second fictional example. I gave one page two different questions with 210 and 110 impressions, and a second page one question with 90. With `pages=1` and `questionsPerPage=1`, I saw one question with 210 impressions. The page total was 320. One page was hidden and one question was hidden on the displayed page. I left `unanswered` unknown because I had not requested a page fetch.
+
+Read `observedRows` as usable query and page pairs. The FAQ CSV keeps one row per displayed page with its eligible and hidden question counts. `hiddenQuestionsOnShownPages` repeats the overall hidden question count for those pages. Do not sum that column. A checked page counts only displayed misses. A failed or clipped check can leave the count unknown. Confirm a real answer by reading the text before changing a page. The same fixture test above covers both reports.
+
 ## Copy this prompt into an agent
 
 ```text

@@ -121,13 +121,22 @@ export const reports = [
     run: async (input, ctx) => {
       const w = resolveWindow(input, ctx)
       const high = input.highImpressions ?? 20
-      const { rows, gaps, notes } = await fetchRows(ctx, {
+      const {
+        rows: fetched,
+        gaps,
+        notes,
+      } = await fetchRows(ctx, {
         site: input.site,
         window: w,
         dimensions: ['query', 'page'],
         maxRows: input.maxRows,
         searchType: input.searchType,
       })
+      const rows = fetched.filter((r) => r.impressions > 0 && r.position >= 1)
+      if (rows.length !== fetched.length)
+        gaps.push(
+          'Rows without positive impressions or a usable position were excluded. Check the source metrics before drafting answers.',
+        )
       const brief = buildFaqBrief(
         rows.map((r) => ({
           query: r.query ?? '',
@@ -143,7 +152,7 @@ export const reports = [
           overlap: input.overlap,
         },
       )
-      const sampleOnly = gaps.length > 0
+      const sampleOnly = !rows.length || gaps.length > 0
       const out = [...gaps]
       if (sampleOnly && rows.length)
         out.push(
@@ -238,6 +247,18 @@ export const reports = [
         out.push(
           'No question-shaped, long or agent-like queries met the impression minimum in this window.',
         )
+      const hiddenQuestions = pages.reduce(
+        (sum, p) => sum + p.hiddenQuestions,
+        0,
+      )
+      const hidden = brief.pagesWithQuestions - pages.length
+      method.push(
+        'Unanswered counts apply only to displayed questions on checked pages. Question impressions include all eligible groups on each page. A wording match cannot establish answer quality.',
+      )
+      if (hidden || hiddenQuestions)
+        method.push(
+          `Display limits hid ${hidden} eligible pages and ${hiddenQuestions} questions on the displayed pages. Raise pages or questionsPerPage to review them.`,
+        )
       const result = report(
         'search.faq-brief',
         {
@@ -245,6 +266,9 @@ export const reports = [
           startDate: w.startDate,
           endDate: w.endDate,
           sampleOnly,
+          observedRows: rows.length,
+          hidden,
+          hiddenQuestions,
           queries: brief.queries,
           candidateQueries: brief.candidateQueries,
           pagesWithQuestions: brief.pagesWithQuestions,
@@ -258,7 +282,7 @@ export const reports = [
       if (!rows.length) {
         result.coverage.status = 'unavailable'
         result.coverage.reasons.push(
-          'Search Console returned no rows for this request. That is not proof of zero traffic; check the property, dates, and permissions.',
+          'No usable Search Console rows were available for this request. That is not proof of zero traffic; check the property, dates, and permissions.',
         )
       }
       return result

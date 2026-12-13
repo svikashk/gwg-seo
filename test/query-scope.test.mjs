@@ -237,3 +237,182 @@ test('CTR, split pages and clusters keep provider gaps distinct from display cut
     }
   }
 })
+
+test('topic flags wait for the landing page that can reverse the weighted position', async () => {
+  const term = 'how to adjust a bike seat'
+  const rows = [
+    [term, 'saddles', 3, 120, 14],
+    [term, 'guide', 2, 900, 2],
+  ]
+  const sample = await run('topic-map', rows, { maxRows: 1 })
+  const full = await run('topic-map', rows)
+  const single = await run('topic-map', rows.slice(0, 1))
+  assert.deepEqual(
+    single.findings.map((f) => f.code),
+    ['topic-thin'],
+  )
+  assert.equal(full.data.topics[0].position, 3.41)
+  assert.equal(full.data.summary.thin, 0)
+  assert.deepEqual(full.findings, [])
+  assert.equal(sample.data.topics[0].position, 14)
+  assert.deepEqual(sample.data.topics[0].flags, [])
+  assert.deepEqual(sample.findings, [])
+  assert.deepEqual(
+    [
+      sample.data.summary.thin,
+      sample.data.summary.split,
+      sample.data.summary.noDedicatedPage,
+    ],
+    [null, null, null],
+  )
+  const csv = table(sample)[0]
+  assert.deepEqual(
+    [
+      csv.coverage,
+      csv.observedRows,
+      csv.sampleOnly,
+      csv.flagsWithheld,
+      csv.omittedQueries,
+      csv.hidden,
+    ],
+    ['partial', '1', 'true', 'true', '0', '0'],
+  )
+  for (const format of ['markdown', 'html'])
+    assert.match(
+      renderReport(sample, format),
+      /Observed query and page pairs: 1/,
+    )
+})
+
+test('topic map separates unclustered and omitted inputs, missing page fit and display limits', async () => {
+  const base = ['winter helmet', 'helmet', 2, 210, 12]
+  const cap = await run(
+    'topic-map',
+    [
+      base,
+      ...Array.from({ length: 10 }, (_, i) => [
+        'crank bolt ' + i,
+        'bolt',
+        1,
+        100,
+        6,
+      ]),
+    ],
+    { maxQueries: 10 },
+  )
+  const skipped = await run('topic-map', [base, ['the', 'road', 0, 20, 4]])
+  const duplicate = await run('topic-map', [base, sample[0], sample[0]])
+  for (const [r, extra, skips] of [
+    [cap, 1, 0],
+    [skipped, 0, 1],
+    [duplicate, 0, 0],
+  ]) {
+    assert.equal(r.data.flagsWithheld, true)
+    assert.equal(r.data.omittedQueries, extra)
+    assert.equal(r.data.summary.unclustered, skips)
+    assert.deepEqual(r.findings, [])
+    assert.ok(r.data.topics.every((t) => !t.flags.length))
+    assert.ok(
+      table(r).every(
+        (t) =>
+          t.unclustered === String(skips) && t.omittedQueries === String(extra),
+      ),
+    )
+  }
+  const opaque = await run('topic-map', [[base[0], 'p/123', 2, 210, 12]])
+  assert.equal(opaque.coverage.status, 'partial')
+  assert.equal(opaque.data.flagsWithheld, false)
+  assert.equal(opaque.data.topics[0].bestPageFit, null)
+  assert.deepEqual(
+    opaque.findings.map((f) => f.code),
+    ['topic-thin'],
+  )
+  const display = await run(
+    'topic-map',
+    [base, ['violet vase', 'ceramics', 0, 100, 3]],
+    { limit: 1 },
+  )
+  assert.equal(display.data.hidden, 1)
+  assert.equal(display.data.flagsWithheld, false)
+  assert.deepEqual(
+    display.findings.map((f) => f.code),
+    ['topic-thin'],
+  )
+})
+
+test('FAQ page totals cover eligible questions while unknown answer checks and hidden groups remain separate', async () => {
+  const rows = [
+    ['how to adjust the saddle', 'guide', 2, 210, 12],
+    ['how to replace a battery', 'guide', 1, 110, 8],
+    ['where to order wheels', 'shop', 1, 90, 7],
+  ]
+  const result = await run('faq-brief', rows, { pages: 1, questionsPerPage: 1 })
+  assert.deepEqual(
+    [
+      result.data.hidden,
+      result.data.hiddenQuestions,
+      result.data.observedRows,
+      result.data.sampleOnly,
+    ],
+    [1, 1, 3, false],
+  )
+  const page = result.data.pages[0]
+  assert.deepEqual(
+    [
+      page.eligibleQuestions,
+      page.hiddenQuestions,
+      page.questions.length,
+      page.questionImpressions,
+      page.unanswered,
+    ],
+    [2, 1, 1, 320, null],
+  )
+  const csv = table(result)[0]
+  assert.deepEqual(
+    [
+      csv.hidden,
+      csv.hiddenQuestions,
+      csv.hiddenQuestionsOnShownPages,
+      csv.unanswered,
+    ],
+    ['1', '1', '1', ''],
+  )
+  const invalid = await run('faq-brief', [
+    ...rows,
+    ['how to change tires', 'guide', 3, 300, 0],
+  ])
+  assert.equal(invalid.data.observedRows, 3)
+  assert.equal(invalid.data.sampleOnly, true)
+  assert.equal(invalid.data.pages[0].questionImpressions, 320)
+  const below = await run('faq-brief', rows, { minImpressions: 1000 })
+  assert.equal(below.data.sampleOnly, false)
+  assert.equal(table(below)[0].shown, '0')
+})
+test('FAQ and topic evidence survives agent summaries and empty downloads', async () => {
+  for (const name of ['topic-map', 'faq-brief']) {
+    for (const rows of [[], [['how to choose tires', 'tires', 2, 125, 4]]]) {
+      const r = await run(name, rows)
+      const brief = briefReport(r).evidence
+      const csv = table(r)
+      assert.equal(csv.length, 1)
+      assert.equal(csv[0].observedRows, String(rows.length))
+      assert.equal(csv[0].sampleOnly, String(!rows.length))
+      if (!rows.length)
+        assert.deepEqual([csv[0].coverage, csv[0].shown], ['unavailable', '0'])
+      for (const k of [
+        'sampleOnly',
+        'observedRows',
+        'hidden',
+        ...(name === 'topic-map'
+          ? ['flagsWithheld', 'omittedQueries']
+          : ['hiddenQuestions']),
+      ]) {
+        assert.equal(
+          brief.find((x) => x.ref === '/data/' + k)?.value,
+          r.data[k],
+          k,
+        )
+      }
+    }
+  }
+})

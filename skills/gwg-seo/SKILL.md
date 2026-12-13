@@ -51,6 +51,11 @@ Pick reports by question:
   and AI Mode clicks and impressions per page from Search Console); prompt tests
   via `ai.prompt-run` (OpenAI, Anthropic, Perplexity, Gemini). FAQ questions a
   page should answer, from its question and agent queries: `search.faq-brief`.
+  Review `search.topic-map` with `search.faq-brief`. Check observedRows,
+  sampleOnly and hidden before prioritizing changes. If flagsWithheld is true,
+  leave topic gaps unknown. Check omittedQueries and unclustered terms before
+  raising limits. Count only displayed FAQ checks and request permission to
+  fetch pages before enabling checkPages.
   Answer-engine (AEO) checks: `ai.citation-readiness`,
   `ai.answer-compare`, `ai.llms-coverage`, `site.schema-match`, and
   `ai.bing-citations` (from a Bing AI Performance CSV export).

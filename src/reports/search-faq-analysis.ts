@@ -116,6 +116,8 @@ export type FaqPage = {
   page: string
   impressions: number
   questionImpressions: number
+  eligibleQuestions: number
+  hiddenQuestions: number
   questions: FaqQuestion[]
 }
 
@@ -203,6 +205,8 @@ export function buildFaqBrief(rows: FaqRow[], options: FaqOptions = {}) {
       questionImpressions: round(
         questions.reduce((s, q) => s + q.impressions, 0),
       ),
+      eligibleQuestions: questions.length,
+      hiddenQuestions: Math.max(0, questions.length - perPage),
       questions: questions.slice(0, perPage),
     })
   }
