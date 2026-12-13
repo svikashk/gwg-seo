@@ -38,21 +38,15 @@ export { geminiAnswer } from './providers/llm.js'
 export type { ReportId, RunContext } from './registry.js'
 export { describeReport, listReports, runReport } from './registry.js'
 export { renderReport } from './render.js'
-<<<<<<< HEAD
 export type { BingCitationsOptions } from './reports/aeo-bing-analysis.js'
 export { analyzeBingCitations } from './reports/aeo-bing-analysis.js'
-=======
 export type {
   BingKeywordSummary,
   BingKeywordWeek,
   BingRelatedKeyword,
 } from './reports/bing-analysis.js'
 export { summarizeBingKeywords } from './reports/bing-analysis.js'
->>>>>>> feat/0.5-bing
 export { classifyQuery } from './reports/deep-search-classify.js'
-<<<<<<< HEAD
-export { AI_CHANNEL, reconcileAiChannel } from './reports/search.js'
-=======
 export type {
   CruxHistorySummary,
   CwvMetricSummary,
@@ -63,11 +57,10 @@ export {
   summarizeCruxHistory,
   summarizeEntities,
 } from './reports/google-key-analysis.js'
->>>>>>> feat/0.5-gapi
+export { AI_CHANNEL, reconcileAiChannel } from './reports/search.js'
 export type { AiFeaturesInput } from './reports/search-ai-analysis.js'
 export { analyzeAiFeatures } from './reports/search-ai-analysis.js'
 export type {
-<<<<<<< HEAD
   AnswerCheck,
   FaqOptions,
   FaqRow,
@@ -79,12 +72,7 @@ export {
   questionKinds,
   suggestFaqQuestion,
 } from './reports/search-faq-analysis.js'
-export {
-  type AuditCheck,
-  type SeoAuditInput,
-  scoreSeoAudit,
-} from './reports/site-audit.js'
-=======
+export type {
   BrandedSplitInput,
   HourInput,
 } from './reports/search-gsc-analysis.js'
@@ -93,6 +81,10 @@ export {
   analyzeHourly,
   brandTermsRegex,
 } from './reports/search-gsc-analysis.js'
->>>>>>> feat/0.5-gsc
+export {
+  type AuditCheck,
+  type SeoAuditInput,
+  scoreSeoAudit,
+} from './reports/site-audit.js'
 export type { Project } from './store.js'
 export { compareReports, LocalStore } from './store.js'

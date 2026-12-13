@@ -719,11 +719,8 @@ export const ISSUES: Entry[] = [
   ...deepSite,
   ...deepOffsite,
   ...deepRender,
-<<<<<<< HEAD
   ...aeo,
-=======
   ...googleKey,
->>>>>>> feat/0.5-gapi
 ].sort((a, b) => a.code.localeCompare(b.code))
 
 export async function explainIssue(input: { code?: string }) {

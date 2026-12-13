@@ -33,7 +33,7 @@ package automatically edits your agent configuration or installs a global link.
 
 ## Build from source
 
-For the 0.4.0 source version described below, build from this repository:
+For the 0.5.0 source version described below, build from this repository:
 
 ```sh
 npm ci
@@ -45,7 +45,7 @@ npm pack
 Install the resulting archive in another project:
 
 ```sh
-npm install /absolute/path/to/getwickedgrowth-seo-0.4.0.tgz
+npm install /absolute/path/to/getwickedgrowth-seo-0.5.0.tgz
 npx --no-install gwg-seo --help
 npx --no-install gwg-seo audit https://www.example.com/
 ```
@@ -88,25 +88,13 @@ is not proof of a fix when the set of acquired pages changed.
 
 ## Implemented reports
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-<<<<<<< HEAD
-94 reports in six groups. `Needs` lists what a report uses: `web` (public
-=======
->>>>>>> feat/0.5-gsc
-98 reports in six groups. `Needs` lists what a report uses: `web` (public
-=======
-97 reports in six groups. `Needs` lists what a report uses: `web` (public
->>>>>>> feat/0.5-bing
-=======
-95 reports in six groups. `Needs` lists what a report uses: `web` (public
->>>>>>> feat/0.5-gapi
+111 reports in six groups. `Needs` lists what a report uses: `web` (public
 HTTP fetches, no key), `google-search-console` / `google-analytics` (your Google
 identity), `bing-webmaster`, `dataforseo`, `llm`, `pagespeed` and `google-api-key` (your own provider
 keys), `snapshots` (local storage) and `local-file` (operator-approved file reads).
 `gwg-seo reports list` prints the same catalog as JSON.
 
-### Site and crawl (29)
+### Site and crawl (31)
 
 | ID | Needs | What it does |
 | --- | --- | --- |
@@ -129,13 +117,9 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `site.link-check` | web | Verify every internal and external link and image target found in a crawl. Separates broken (404/410) from redirected, erroring, and blocked or unverifiable targets. |
 | `site.broken-url-redirects` | web | Find broken internal URLs (from a crawl and, optionally, Search Console pages with impressions) and suggest redirect targets among live pages. |
 | `site.link-suggestions` | web, google-search-console | Suggest internal links (source page, target page, anchor text) from TF-IDF content similarity across a crawl, skipping pairs already linked. Optional Search Console demand boosts targets with impressions. Search Console is optional. |
-<<<<<<< HEAD
 | `site.seo-audit` | web | A scored SEO audit from one URL: crawls a small sample and checks indexing, titles, descriptions, headings, thin pages, status codes, redirects, structured data, the sitemap and search and AI crawler access, with a 0 to 100 score per area and the fixes worth the most points. |
-| `site.pagespeed` | pagespeed | PageSpeed Insights lab metrics and Chrome UX Report field Core Web Vitals for up to 5 URLs, mobile and desktop. Optional PAGESPEED_API_KEY. |
-=======
 | `site.pagespeed` | pagespeed | PageSpeed Insights lab metrics and Chrome UX Report field Core Web Vitals for up to 5 URLs, mobile and desktop. Optional PAGESPEED_API_KEY (falls back to GOOGLE_API_KEY). |
 | `site.cwv-history` | google-api-key | Field Core Web Vitals over time for an origin or URL from the Chrome UX Report History API: weekly p75 series for LCP, INP, CLS, FCP and TTFB, the latest good/needs-improvement/poor split, status against Google thresholds, and regressions. Free API; needs GOOGLE_API_KEY. |
->>>>>>> feat/0.5-gapi
 | `site.template-audit` | web | Audit programmatic (templated) pages: group by URL template, detect near-duplicate text, thin pages, duplicate descriptions, and missing canonicals. |
 | `site.redirects` | web | Trace redirect chains for URLs and their http/https, www/non-www, and trailing-slash variants. Flags loops, long chains, temporary redirects, and unconsolidated variants. |
 | `site.render-compare` | web | Compare raw HTML with the browser-rendered DOM (optional Playwright): title, description, canonical, robots, H1, word count, internal links and JSON-LD. Flags content and links that only exist after JavaScript runs. |
@@ -146,11 +130,7 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `site.sitemap` | web | Parse a single XML sitemap or index with bounded entries. Does not fetch listed URLs. |
 | `site.crawl-watch` | web, snapshots | Crawl, compare with the latest saved crawl of the same start URL (status regressions, new noindex, canonical changes, new findings), and save the new crawl. |
 
-<<<<<<< HEAD
-### Index (URL Inspection and sitemaps) (4)
-=======
-### Index (URL Inspection) (4)
->>>>>>> feat/0.5-bing
+### Index (URL Inspection and sitemaps) (5)
 
 | ID | Needs | What it does |
 | --- | --- | --- |
@@ -160,15 +140,7 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `index.changes` | google-search-console, snapshots | Inspect URLs, save the results locally, and report verdict, coverage, and canonical changes since the previous run for the same property. |
 | `search.sitemaps` | google-search-console | Every sitemap submitted in Search Console: last submitted and downloaded, pending or index, warnings, errors, and submitted URL counts by type (the API no longer returns indexed counts). Flags errors, pending sitemaps and sitemaps Google has not downloaded in 30+ days. Optional `fetchSitemaps` counts the entries each sitemap lists today. |
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-### Search Console, GA4 and Bing (30)
-=======
-### Search Console, GA4 and Bing (33)
->>>>>>> feat/0.5-gsc
-=======
-### Search Console, GA4 and Bing (30)
->>>>>>> feat/0.5-bing
+### Search Console, GA4 and Bing (35)
 
 | ID | Needs | What it does |
 | --- | --- | --- |
@@ -218,11 +190,7 @@ keys), `snapshots` (local storage) and `local-file` (operator-approved file read
 | `reporting.share-of-voice` | snapshots | Weekly share-of-voice trend per topic group, combining saved rank snapshots (search.rank-tracking, keywords.live-rank), saved AI mention runs, and optionally Search Console clicks. Uses whichever sources are saved and names the missing ones. The score formula is in the output. |
 | `reporting.action-list` | google-search-console | One ranked action list combining quick wins, CTR gaps, decaying pages, and cannibalization, each with its evidence and a verification step. Optional audience filter separates human from AI-agent queries. |
 
-<<<<<<< HEAD
-### AI visibility (16)
-=======
-### AI visibility (13)
->>>>>>> feat/0.5-gapi
+### AI visibility (17)
 
 | ID | Needs | What it does |
 | --- | --- | --- |
@@ -272,7 +240,7 @@ Use `reports describe <id>` for the exact input schema. `reports run <id>
 
 ## Google data
 
-Google integrations, including URL Inspection, remain a preview in 0.4.0. Automated fixtures verify requests,
+Google integrations, including URL Inspection, remain a preview in 0.5.0. Automated fixtures verify requests,
 pagination, errors, and OAuth callback handling; a live Google-account smoke test
 has not been completed for this release. Verify access against your own property
 before relying on these reports.
@@ -330,12 +298,8 @@ written into reports. `setup.status` shows which keys are present without printi
 | Variable | Provider | Reports | Cost |
 | --- | --- | --- | --- |
 | `PAGESPEED_API_KEY` | Google PageSpeed Insights | `site.pagespeed` | Free; the keyless quota is often exhausted, so set a key |
-<<<<<<< HEAD
 | `BING_WEBMASTER_API_KEY` | Bing Webmaster Tools | `bing.*` | Free |
-=======
 | `GOOGLE_API_KEY` | Google Cloud API key with the Chrome UX Report API and Knowledge Graph Search API enabled | `site.cwv-history`, `ai.entity-graph`; fallback for `site.pagespeed` | Free within Google's quotas |
-| `BING_WEBMASTER_API_KEY` | Bing Webmaster Tools | `bing.overview` | Free |
->>>>>>> feat/0.5-gapi
 | `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD` | DataForSEO | `keywords.*` (except `keywords.lists`) and `links.*` | Paid per request |
 | `INDEXNOW_KEY` | IndexNow | `site.indexnow` | Free; key file must be hosted on your site |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `PERPLEXITY_API_KEY` | AI assistants | `ai.prompt-run`, `ai.prompt-changes`, `ai.visibility-score`, `ai.competitor-gaps` | Paid per request |
