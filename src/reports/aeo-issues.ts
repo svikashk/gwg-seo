@@ -58,10 +58,11 @@ export const issues: IssueEntry[] = [
   {
     code: 'llms-dead-link',
     meaning:
-      'A URL linked from llms.txt or llms-full.txt returned HTTP 4xx/5xx.',
+      'A URL linked from llms.txt or llms-full.txt returned HTTP 404 or 410.',
     whyItMatters: 'Agents following the file hit errors instead of content.',
-    verify: 'Open the URL and fix the page or the link.',
-    falsePositives: 'Pages that block automated clients with 403.',
+    verify:
+      'Follow redirects and confirm the final status. Restore the intended page or replace the URL and check again.',
+    falsePositives: 'A restricted site may return 404 to signed-out visitors.',
   },
   {
     code: 'llms-section-missing',

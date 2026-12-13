@@ -108,3 +108,9 @@ The [captured run](large-crawl-benchmark.json) on Node 26.8.1, macOS arm64, prod
 ## Copy this prompt
 
 > Use @getwickedgrowth/seo locally to investigate [start URL]. Discover site.crawl-large, site.crawl-list, site.link-equity and site.crawl-budget. First inspect the latest saved run. If needed, start with 100 records at two requests per second and show the estimated transfer and runtime before expanding. Keep the crawl ID. For [important URLs], compare incoming links and internal PageRank with the URLs seen in [approved single-origin log file]. Skip logs if unavailable. Show important.fetched alongside important.successfulGet. Break out 3xx, 4xx and 5xx GETs, flag missing methods and distinguish verified requests from user-agent claims. Check indexing separately. Return three changes with source URLs and verification steps. Do not deploy changes.
+
+## Keep the comparison tied to the release
+
+Record both IDs when you take the baseline and the follow-up. A later monitoring job can change which two records count as the latest pair. To reproduce a decision, pass both IDs under `before` and `after` in `site.crawl-compare`. To check the latest pair, pass the start URL alone and choose `large: true` for disk-backed crawls. One ID is ambiguous and the report rejects it. If you supply the start URL with both IDs it must match both saved starts. The same scope check applies to a compact snapshot and URL in `site.finding-urls`.
+
+Suppose the baseline began at /store/ and the next run began at the homepage. Even if both discovered a product, the different starting points can change its depth and incoming link counts. Use `site.crawl-list` for the exact start URL and inspect coverage before attributing a difference to a release.

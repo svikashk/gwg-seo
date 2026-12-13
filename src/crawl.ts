@@ -395,6 +395,10 @@ export async function seedFromSitemaps(
       'robots.txt was unavailable, so declared sitemaps were not read.',
     )
   }
+  if (declared.length > 10)
+    reasons.push(
+      `Only the first 10 of ${declared.length} declared sitemaps were queued.`,
+    )
   const queue = (declared.length ? declared : [`${origin}/sitemap.xml`])
       .slice(0, 10)
       .map((u) => ({ url: u, level: 0 })),
@@ -418,6 +422,8 @@ export async function seedFromSitemaps(
         continue
       }
       const parsed = parseSitemap(response.body, 5000)
+      for (const reason of new Set(parsed.reasons))
+        reasons.push(`Sitemap ${target}: ${reason}`)
       for (const entry of parsed.entries) {
         if (entry.kind === 'sitemap') {
           if (item.level === 0) queue.push({ url: entry.url, level: 1 })
@@ -438,7 +444,8 @@ export async function seedFromSitemaps(
       )
     }
   }
-  if (queue.length) reasons.push('Sitemap seeding stopped at 10 documents.')
+  if (queue.length && fetched.length >= 10)
+    reasons.push('Sitemap seeding stopped at 10 documents.')
   if (urls.size >= 2000) reasons.push('Sitemap seeding stopped at 2000 URLs.')
   return { sitemaps: fetched, urls: [...urls] }
 }

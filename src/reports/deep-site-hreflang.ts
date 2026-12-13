@@ -11,14 +11,18 @@ import {
 import type { RunContext } from './shared.js'
 import { classify, Prober } from './technical-links.js'
 
-const languageNames = new Intl.DisplayNames('en', {
-  type: 'language',
-  fallback: 'none',
-})
-const regionNames = new Intl.DisplayNames('en', {
-  type: 'region',
-  fallback: 'none',
-})
+// Intl.DisplayNames also accepts aliases, pseudo-locales and retired regions.
+// Share the browser generator's explicit ISO 639-1 and ISO 3166-1 lists.
+const languageCodes = new Set(
+  'aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv cy da de dv dz ee el en eo es et eu fa ff fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id ie ig ii ik io is it iu ja jv ka kg ki kj kk kl km kn ko kr ks ku kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my na nb nd ne ng nl nn no nr nv ny oc oj om or os pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg si sk sl sm sn so sq sr ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw ty ug uk ur uz ve vi vo wa wo xh yi yo za zh zu'.split(
+    ' ',
+  ),
+)
+const regionCodes = new Set(
+  'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'.split(
+    ' ',
+  ),
+)
 const scriptNames = new Intl.DisplayNames('en', {
   type: 'script',
   fallback: 'none',
@@ -35,7 +39,7 @@ export function hreflangProblem(value: string): string {
     /^([a-zA-Z]{2,3})(?:-([a-zA-Z]{4}))?(?:-([a-zA-Z]{2}|\d{3}))?$/.exec(v)
   if (!m) return `"${v}" is not language[-Script][-REGION]`
   const [, lang = '', script, region] = m
-  if (lang.length !== 2 || !languageNames.of(lang.toLowerCase()))
+  if (lang.length !== 2 || !languageCodes.has(lang.toLowerCase()))
     return `"${lang}" is not an ISO 639-1 language code`
   if (script && !scriptNames.of(script)) return `"${script}" is not a script`
   if (region) {
@@ -44,7 +48,7 @@ export function hreflangProblem(value: string): string {
     if (region.toUpperCase() === 'UK') return '"UK" should be "GB"'
     if (region.toUpperCase() === 'EU')
       return '"EU" is not a country; use specific regions'
-    if (!regionNames.of(region.toUpperCase()))
+    if (!regionCodes.has(region.toUpperCase()))
       return `"${region}" is not an ISO 3166-1 region`
   }
   return ''
@@ -168,6 +172,36 @@ export async function hreflangReport(
       )
     return crawled
   }
+  // A page may explicitly serve several markets. Require evidence of a
+  // discrepancy, without inferring language from the path or x-default.
+  const checkLabels = (
+    source: string,
+    target: string,
+    declared: string[],
+    returned: string[],
+    channel: 'HTML' | 'Sitemap',
+  ) => {
+    if (!declared.length || !returned.length) return
+    if (returned.some((label) => declared.includes(label))) return
+    findings.push(
+      finding(
+        'hreflang-return-mismatch',
+        source,
+        `${channel} return link from ${target} uses ${returned.join(', ')}. This URL labels itself ${declared.join(', ')}.`,
+        'Confirm the intended markets and compare both sets of language and region labels before editing either URL.',
+      ),
+    )
+  }
+  const selfLabels = (
+    entries: Map<string, string>,
+    own: (href: string) => boolean,
+  ) =>
+    [...entries]
+      .filter(
+        ([label, href]) =>
+          own(href) && label !== 'x-default' && !hreflangProblem(label),
+      )
+      .map(([label]) => label)
   const pageRows = []
   for (const p of annotated) {
     const set = new Map<string, string>()
@@ -216,13 +250,16 @@ export async function hreflangReport(
           'Decide whether a fallback page (x-default) should serve unmatched languages.',
         ),
       )
+    const own = (href: string) => href === p.url || byUrl.get(href) === p
+    const declared = selfLabels(set, own)
     for (const [code, target] of set) {
       const crawled = checkTarget(p.url, code, target)
-      if (!crawled || target === p.url) continue
-      const back = crawled.hreflang.some(
-        (h) => h.url === p.url || byUrl.get(h.url) === p,
-      )
-      if (!back)
+      if (!crawled || own(target)) continue
+      const back = crawled.hreflang
+        .filter((h) => own(h.url))
+        .map((h) => norm(h.language))
+      checkLabels(p.url, target, declared, back, 'HTML')
+      if (!back.length)
         findings.push(
           finding(
             'hreflang-no-return',
@@ -264,14 +301,18 @@ export async function hreflangReport(
           'Add the URL and its language to the same sitemap entry.',
         ),
       )
+    const declared = selfLabels(alts, (href) => href === loc)
     for (const [code, target] of alts) {
       checkTarget(loc, code, target)
       const reciprocal = sitemapAlternates.get(target)
-      if (
-        loc !== target &&
-        reciprocal &&
-        ![...reciprocal.values()].includes(loc)
-      )
+      const back =
+        reciprocal && loc !== target
+          ? [...reciprocal]
+              .filter(([, url]) => url === loc)
+              .map(([label]) => label)
+          : undefined
+      if (back) checkLabels(loc, target, declared, back, 'Sitemap')
+      if (back && !back.length)
         findings.push(
           finding(
             'hreflang-no-return',

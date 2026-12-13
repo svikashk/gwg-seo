@@ -178,3 +178,159 @@ test('hourly parsing rejects impossible dates, incomplete timestamps, sub-hour r
   assert.equal(a.change, null)
   assert.deepEqual(a.findings, [])
 })
+
+test('surface shares reconcile on common dates without implying a missing day had zero traffic', async () => {
+  const read = (missing) =>
+    run(
+      'surfaces',
+      (b) => {
+        if (b.dimensions[0] === 'page') return []
+        const clicks = { web: 90, image: 12, discover: 10, webMultimodal: 3 }[
+          b.type
+        ]
+        return daily.flatMap((r) =>
+          r.keys[0] === '2026-11-21' && b.type === 'discover'
+            ? missing
+              ? []
+              : [row(r.keys[0], 0)]
+            : [row(r.keys[0], clicks)],
+        )
+      },
+      { surfaces: ['web', 'image', 'discover', 'webMultimodal'] },
+    )
+  const partial = await read(true)
+  const d = partial.data
+  assert.equal(d.totalClicks, 774)
+  assert.deepEqual(d.surfaces[2].gaps.current, {
+    missingCount: 1,
+    firstMissing: ['2026-11-21'],
+  })
+  assert.equal(d.surfaces[2].change, null)
+  assert.equal(d.commonDays.days, 6)
+  assert.equal(d.commonDays.totalClicks, 672)
+  assert.deepEqual(
+    d.commonDays.surfaces.map((x) => x.clicks),
+    [540, 72, 60],
+  )
+  assert.equal(d.commonDays.surfaces[0].shareOfClicks, 0.8036)
+  assert.equal(d.surfaces[0].shareOfClicks, 0.814)
+  const zero = await read(false)
+  assert.equal(zero.data.commonDays.days, 7)
+  assert.equal(zero.data.commonDays.totalClicks, 774)
+  assert.equal(zero.data.surfaces[2].change.clicks, -10)
+  assert.equal(zero.data.surfaces[2].change.clicksPct, -14.3)
+})
+
+test('service interruptions retain unaffected surfaces and page failures retain the daily read', async () => {
+  for (const problem of [
+    'HTTP 429',
+    'HTTP 503',
+    'GOOGLE_RESPONSE',
+    'CONNECTION',
+  ]) {
+    const report = await run(
+      'surfaces',
+      (b) => {
+        if (
+          b.type === 'image' ||
+          (b.type === 'web' && b.dimensions[0] === 'page')
+        ) {
+          if (problem === 'CONNECTION')
+            throw new TypeError('private error marker')
+          if (problem === 'GOOGLE_RESPONSE')
+            return [{ private: 'private error marker' }]
+          return new Response('private error marker', {
+            status: Number(problem.slice(5)),
+          })
+        }
+        return daily
+      },
+      { surfaces: ['image', 'web'] },
+    )
+    const d = report.data
+    assert.equal(d.requests, 3)
+    assert.deepEqual(
+      d.failures.map((x) => [x.surface, x.read, x.code]),
+      [
+        ['image', 'daily', problem],
+        ['web', 'pages', problem],
+      ],
+    )
+    assert.equal(d.surfaces[0].current, null)
+    assert.equal(d.surfaces[1].current.clicks, 7)
+    assert.equal(d.surfaces[1].topPagesAvailable, false)
+    assert.equal(d.commonDays.totalClicks, null)
+    assert.deepEqual(
+      d.commonDays.surfaces.map((s) => s.shareOfClicks),
+      [null, null],
+    )
+    assert.equal(report.coverage.status, 'partial')
+    assert.doesNotMatch(JSON.stringify(report), /private error marker/)
+  }
+  const empty = await run(
+    'surfaces',
+    () => new Response('{}', { status: 503 }),
+    { surfaces: ['web'] },
+  )
+  assert.equal(empty.coverage.status, 'unavailable')
+  const zeros = await run(
+    'surfaces',
+    (b) =>
+      b.dimensions[0] === 'date'
+        ? daily.map((r) => ({ ...r, clicks: 0, impressions: 0, ctr: 0 }))
+        : [],
+    { surfaces: ['web'] },
+  )
+  assert.equal(zeros.coverage.status, 'partial')
+  assert.equal(zeros.data.commonDays.totalClicks, 0)
+  assert.equal(zeros.data.commonDays.surfaces[0].shareOfClicks, null)
+})
+
+test('ambiguous hours cannot inflate totals or move the comparison endpoint', () => {
+  const rows = Array.from({ length: 24 * 8 }, (_, i) => ({
+    hour: new Date(Date.UTC(2026, 10, 2, i)).toISOString().slice(0, 13),
+    clicks: 1,
+    impressions: 5,
+  }))
+  const a = analyzeHourly([
+    ...rows,
+    { ...rows.at(-1), clicks: 800, impressions: 900 },
+  ])
+  assert.equal(a.change, null)
+  assert.equal(a.latest24h.to, '2026-11-09T23:00')
+  assert.equal(a.latest24h.clicks, 23)
+  assert.equal(a.daily.at(-1).hours, 23)
+  assert.deepEqual(a.repeatedHours, ['2026-11-09T23'])
+  assert.deepEqual(a.missingHours.latest24h, a.repeatedHours)
+  assert.equal(a.profile[23].days, 7)
+  assert.equal(a.profile[23].avgClicks, 1)
+  const b = analyzeHourly([...rows, rows[50]])
+  assert.equal(b.change.clicks, 0)
+  assert.deepEqual(b.missingHours.weekEarlier, [])
+})
+
+test('hourly rejects stale and unfinished clock labels with or without an offset', async () => {
+  const r = await runReport(
+    'search.hourly',
+    { site: window.site },
+    {
+      now: new Date('2026-12-09T00:15:00Z'),
+      google: {
+        accessToken: 'fixture',
+        fetch: async () =>
+          Response.json({
+            rows: [
+              '2026-11-01T01',
+              '2026-12-08T15',
+              '2026-12-08T16',
+              '2026-12-08T19',
+              '2026-12-09T00',
+            ].map((key) => row(key)),
+          }),
+      },
+    },
+  )
+  assert.equal(r.data.latestHour, '2026-12-08T15')
+  assert.equal(r.data.latest24h.hoursWithData, 1)
+  assert.match(r.coverage.reasons.join(' '), /outside the requested/)
+})

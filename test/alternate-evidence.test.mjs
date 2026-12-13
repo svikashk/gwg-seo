@@ -154,3 +154,27 @@ test('sitemap parsers reject crossed URL and index entry types', async () => {
     }
   }
 })
+
+test('sitemap seeding reports omitted declarations and invalid entries alongside usable URLs', async () => {
+  const { seedFromSitemaps } = await import('../dist/crawl.js')
+  const maps = Array.from({ length: 12 }, (_, i) => `${base}/${i}.xml`)
+  const reasons = []
+  const result = await seedFromSitemaps(
+    {
+      policy: async () => ({ getSitemaps: () => maps }),
+      network: {
+        get: async (url) => ({
+          status: 200,
+          body: `<urlset><url><loc>${url}/p</loc></url><url><loc>/invalid</loc></url></urlset>`,
+        }),
+      },
+    },
+    base,
+    base,
+    reasons,
+  )
+  assert.deepEqual(result.sitemaps, maps.slice(0, 10))
+  assert.equal(result.urls.length, 10)
+  assert.match(reasons.join(' '), /first 10 of 12/)
+  assert.match(reasons.join(' '), /Invalid URL entries/)
+})

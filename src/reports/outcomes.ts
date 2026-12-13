@@ -654,6 +654,17 @@ async function profileReport(
   )
 }
 
+function completeDays(
+  rows: { date?: string }[],
+  window: { startDate: string; days: number },
+) {
+  if (rows.length !== window.days) return false
+  const dates = new Set(rows.map((row) => row.date))
+  for (let i = 0; i < window.days; i++)
+    if (!dates.has(addDays(window.startDate, i))) return false
+  return true
+}
+
 async function baselineReport(
   input: {
     project: string
@@ -689,10 +700,10 @@ async function baselineReport(
           'NO_DATA',
           'No daily rows were returned. A missing baseline cannot be recorded as zero.',
         )
-      if (new Set(daily.rows.map((r) => r.date)).size !== w.days)
+      if (!completeDays(daily.rows, w))
         throw new GwgError(
           'ROW_MISSING',
-          'Some daily rows were omitted. No site total was inferred.',
+          'Expected one row for every date in the window. No site total was inferred.',
         )
       const t = totals(daily.rows)
       const rules = profile.conversionPages.map((r) => r.match)
@@ -727,7 +738,12 @@ async function baselineReport(
       reasons.push(...a.coverage.reasons)
       if (a.coverage.status !== 'unavailable') {
         const d = a.data as { url: string; score: number }
-        b.audit = { url: d.url, score: d.score }
+        b.audit = {
+          url: d.url,
+          score: d.score,
+          projectUrl: project.url,
+          maxPages: input.maxPages ?? 10,
+        }
       }
     } catch (e) {
       reasons.push(`Web audit baseline failed: ${failure(e).message}`)
@@ -741,7 +757,7 @@ async function baselineReport(
   }
   profile.baseline = b
   profile.baselines = [...(profile.baselines ?? []), b].slice(-20)
-  if (b.audit) profile.lastAudit = { at: b.capturedAt, score: b.audit.score }
+  if (b.audit) profile.lastAudit = { at: b.capturedAt, ...b.audit }
   await store.write(`profile-${input.project}`, profile)
   const summary = `Baseline for ${input.project} captured ${b.capturedAt.slice(0, 10)}: ${b.search ? `${b.search.totals.clicks} clicks and ${b.search.totals.impressions} impressions from ${b.search.window.startDate} to ${b.search.window.endDate}, ${b.search.conversionPages.length} conversion page rows` : 'no search data'}${b.audit ? `; audit score ${b.audit.score}` : ''}.`
   r.data = render(
@@ -876,7 +892,14 @@ async function syncReport(
     } else if (id === 'site.seo-audit')
       scope.set(id, (issue) => auditDeployment(r, issue).status === 'deployed')
     if (id === 'site.seo-audit') {
-      profile.lastAudit = { at, score: (r.data as { score: number }).score }
+      const audit = r.data as { score: number; url: string }
+      profile.lastAudit = {
+        at,
+        score: audit.score,
+        url: audit.url,
+        projectUrl: project.url,
+        maxPages: input.maxPages ?? 10,
+      }
       // Sitewide checks report the start URL; attach its own traffic.
     }
     if (id === 'reporting.action-list')
@@ -1744,6 +1767,11 @@ async function progressReport(
   let compare: Record<string, unknown> | null = null
   if (baseline?.search && project.searchConsoleSite) {
     try {
+      if (project.searchConsoleSite !== baseline.search.site)
+        throw new GwgError(
+          'PROPERTY_CHANGED',
+          'The saved property changed. Capture a new baseline.',
+        )
       const w = resolveWindow({}, ctx, baseline.search.window.days)
       const f = await fetchRows(ctx, {
         site: project.searchConsoleSite,
@@ -1756,19 +1784,19 @@ async function progressReport(
           'NO_DATA',
           'No daily rows were returned. This comparison is unavailable.',
         )
-      if (new Set(f.rows.map((r) => r.date)).size !== w.days)
+      if (!completeDays(f.rows, w))
         throw new GwgError(
           'ROW_MISSING',
-          'Some daily rows were omitted. No comparison was inferred.',
+          'Expected one row for every date in the window. No comparison was inferred.',
         )
-      if (project.searchConsoleSite !== baseline.search.site)
-        throw new GwgError(
-          'PROPERTY_CHANGED',
-          'The saved property changed. Capture a new baseline.',
+      const independent = w.startDate > baseline.search.window.endDate
+      if (!independent)
+        reasons.push(
+          'The current window overlaps or precedes the baseline. Compare again after a full later window.',
         )
       const t = totals(f.rows)
       const pct = (a: number, b: number) =>
-        b ? Math.round(((a - b) / b) * 1000) / 10 : null
+        independent && b ? Math.round(((a - b) / b) * 1000) / 10 : null
       compare = {
         kind: 'search',
         baseline: { window: baseline.search.window, ...baseline.search.totals },
@@ -1780,17 +1808,30 @@ async function progressReport(
       reasons.push(`Search Console comparison failed: ${failure(e).message}`)
     }
   } else if (baseline?.audit) {
+    const last = profile.lastAudit
+    const newer =
+      last &&
+      Date.parse(last.at) > Date.parse(baseline.capturedAt) &&
+      Date.parse(last.at) <= now.getTime()
+    const matched =
+      newer &&
+      baseline.audit.projectUrl === project.url &&
+      last.projectUrl === project.url &&
+      last.url === baseline.audit.url &&
+      last.maxPages === baseline.audit.maxPages
     compare = {
       kind: 'audit',
       baseline: { at: baseline.capturedAt, score: baseline.audit.score },
-      now: profile.lastAudit ?? null,
-      change: profile.lastAudit
-        ? profile.lastAudit.score - baseline.audit.score
-        : null,
+      now: matched ? { at: last.at, score: last.score } : null,
+      change: matched ? last.score - baseline.audit.score : null,
     }
-    if (!profile.lastAudit)
+    if (!newer)
       reasons.push(
-        'No audit since the baseline. Run issues.sync to refresh the score.',
+        'No later audit is available. Run issues.sync to refresh the score.',
+      )
+    else if (!matched)
+      reasons.push(
+        'Audit URLs or page limits differ or are unknown. Capture a baseline and sync with the same settings.',
       )
   } else
     reasons.push(
@@ -1858,8 +1899,10 @@ async function progressReport(
   const cmpText = !compare
     ? 'no baseline comparison'
     : compare.kind === 'search'
-      ? `clicks ${(compare.baseline as { clicks: number }).clicks} to ${(compare.now as { clicks: number }).clicks} (${compare.clicksPct ?? 'n/a'}%) versus baseline`
-      : `audit score ${(compare.baseline as { score: number }).score} to ${(compare.now as { score: number } | null)?.score ?? 'n/a'}`
+      ? `clicks ${(compare.baseline as { clicks: number }).clicks} to ${(compare.now as { clicks: number }).clicks} (${compare.clicksPct === null ? 'percentage unavailable' : `${String(compare.clicksPct)}%`}) versus baseline`
+      : !compare.now
+        ? 'no comparable follow-up audit'
+        : `audit score ${(compare.baseline as { score: number }).score} to ${(compare.now as { score: number } | null)?.score ?? 'n/a'}`
   const summary = [
     `Last ${days} days for ${input.project}: ${activity.opened} opened, ${activity.shipped} shipped, ${activity.verified} verified, ${activity.regressed} regressed, ${activity.resolvedObserved} no longer reported. ${outcomes.length} outcome checkpoints reached. ${open} actionable issues; ${cmpText}.`,
     ...(goalText ? [goalText] : []),

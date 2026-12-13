@@ -1,6 +1,6 @@
 import { setTimeout as pause } from 'node:timers/promises'
 import { parseHTML } from 'linkedom'
-import { CrawlSession } from '../crawl.js'
+import { CrawlSession, seedFromSitemaps } from '../crawl.js'
 import { failure, GwgError, webUrl } from '../model.js'
 import type { NetworkOptions, ResponseData } from '../network.js'
 
@@ -60,6 +60,70 @@ export function isHtml(response: ResponseData) {
   return /^(text\/html|application\/xhtml\+xml)(;|$)/i.test(
     response.headers['content-type'] ?? '',
   )
+}
+
+/** A successful response alone cannot establish a usable text file. */
+export function textEvidence(probe: Awaited<ReturnType<AiFetcher['probe']>>) {
+  const { url, status, error, response } = probe
+  const contentType = response?.headers['content-type'] ?? ''
+  const mime = contentType.split(';')[0]?.trim().toLowerCase()
+  const body = response?.body.trim() ?? ''
+  let state: 'text' | 'html' | 'empty' | 'absent' | 'unknown' = 'unknown'
+  if (status === 404 || status === 410) state = 'absent'
+  else if (status === 200 && response) {
+    if (!body) state = 'empty'
+    else if (
+      mime === 'text/html' ||
+      mime === 'application/xhtml+xml' ||
+      /^(?:<!doctype\s+html\b|<(?:html|head|body|title|main|div|h1|script)\b)/i.test(
+        body
+          .slice(0, 1500)
+          .replace(/<!--[\s\S]*?-->/g, '')
+          .trimStart(),
+      )
+    )
+      state = 'html'
+    else if (
+      (!mime ||
+        /^(?:text\/(?:plain|markdown|x-markdown)|application\/markdown)$/.test(
+          mime,
+        )) &&
+      !body.includes('\0')
+    )
+      state = 'text'
+  }
+  return {
+    url,
+    status,
+    error,
+    contentType,
+    bytes: response?.bytes ?? null,
+    state,
+    present: state === 'unknown' ? null : state === 'text',
+  }
+}
+
+export function linkState(status: number) {
+  if (status === 404 || status === 410) return 'dead'
+  return status >= 200 && status < 300 ? 'ok' : 'unknown'
+}
+
+// The crawl policy treats most 4xx responses as an empty ruleset. Only a
+// missing robots file justifies treating undeclared sitemaps as observed.
+export function unknownPolicy(session: CrawlSession) {
+  return [...session.policyNotes].some((note) => !/HTTP (404|410)\b/.test(note))
+}
+
+export async function llmsSeeds(
+  session: CrawlSession,
+  start: string,
+  home: string,
+  reasons: string[],
+) {
+  const gaps: string[] = []
+  const seeds = await seedFromSitemaps(session, start, home, gaps)
+  reasons.push(...session.policyNotes, ...gaps)
+  return { ...seeds, complete: !unknownPolicy(session) && !gaps.length }
 }
 
 export type JsonLdNode = Record<string, unknown> & { types: string[] }
@@ -199,8 +263,12 @@ export async function collectPages(
   const load = async (url: string) => {
     try {
       const { response, ms } = await fetcher.get(url)
-      if (!isHtml(response)) {
-        failures.push({ url, code: 'NOT_HTML' })
+      if (response.status !== 200 || !isHtml(response)) {
+        failures.push({
+          url,
+          code:
+            response.status === 200 ? 'NOT_HTML' : `HTTP_${response.status}`,
+        })
         return undefined
       }
       const page = { ...parsePage(response), ms }
@@ -219,7 +287,7 @@ export async function collectPages(
     reasons.push(`Only the first ${count} supplied URLs were inspected.`)
   if (failures.length)
     reasons.push('Some pages could not be fetched; see failures.')
-  return { pages, failures }
+  return { home, pages, failures }
 }
 
 export function hostOf(value: string) {

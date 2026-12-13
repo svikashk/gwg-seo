@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { LocalStore, listReports, runReport } from '../dist/index.js'
+import { Network } from '../dist/network.js'
 
 let server, base, dir
 const network = { network: { allowPrivate: true } }
@@ -554,4 +555,224 @@ test('Gemini model override, invalid model, and malformed responses', async () =
     ),
     (e) => e.code === 'CREDENTIAL_MISSING' && /GEMINI_API_KEY/.test(e.message),
   )
+})
+
+// Offline llms.txt status matrix. Endpoint fixtures never reach the network.
+const evidenceSite = 'https://docs.example'
+const evidenceText = '# Acme\n\n> Docs\n\n## Guides\n\n- [Start](/start)'
+const evidenceMap =
+  '<urlset><url><loc>https://docs.example/docs/page</loc></url></urlset>'
+function evidenceFixtures(t, fixtures) {
+  const seen = []
+  t.mock.method(Network.prototype, 'get', async (url) => {
+    const path = new URL(url).pathname
+    seen.push(path)
+    const [status, body = '', type = 'text/plain'] = fixtures[path] || [404]
+    if (status === 0) throw new Error('offline')
+    return {
+      url,
+      status,
+      body,
+      bytes: Buffer.byteLength(body),
+      headers: { 'content-type': type },
+      redirects: [],
+    }
+  })
+  return seen
+}
+
+test('llms.txt file status preserves missing, HTML fallback, empty, text and unknown separately', async (t) => {
+  const routes = {}
+  evidenceFixtures(t, routes)
+  for (const [fixture, state, present, code] of [
+    [[404], 'absent', false, 'llms-txt-absent'],
+    [[410], 'absent', false, 'llms-txt-absent'],
+    [[200, '   \n'], 'empty', false, 'llms-txt-empty'],
+    [
+      [200, '<!-- edge --><!doctype html><title>Fallback</title>'],
+      'html',
+      false,
+      'llms-txt-html',
+    ],
+    [
+      [200, 'Missing', 'text/html; charset=UTF-8'],
+      'html',
+      false,
+      'llms-txt-html',
+    ],
+    [[200, evidenceText, 'text/markdown'], 'text', true],
+    [[200, '{}', 'application/json'], 'unknown', null],
+    [[403], 'unknown', null],
+    [[429], 'unknown', null],
+    [[503], 'unknown', null],
+    [[0], 'unknown', null],
+  ]) {
+    routes['/llms.txt'] = fixture
+    const r = await runReport('ai.llms-txt-check', {
+      url: evidenceSite,
+      maxLinks: 0,
+    })
+    const file = r.data.files[0]
+    assert.equal(file.state, state)
+    assert.equal(file.present, present)
+    assert.equal(r.coverage.status === 'unavailable', present === null)
+    assert.equal(!!r.data.structure, present === true)
+    assert.deepEqual(
+      r.findings.map((f) => f.code),
+      code ? [code] : [],
+    )
+    if (fixture[0] === 0) assert.equal(file.bytes, null)
+  }
+})
+
+test('llms link findings require a final 404 or 410, and a failed sitemap cannot prove a gap', async (t) => {
+  const statuses = [403, 404, 410, 429, 500, 0, 200]
+  evidenceFixtures(t, {
+    '/llms.txt': [
+      200,
+      evidenceText +
+        '\n' +
+        statuses.map((n) => `- [Page](/page${n})`).join('\n'),
+    ],
+    '/sitemap.xml': [503],
+    '/start': [200, 'ok'],
+    ...Object.fromEntries(statuses.map((n) => [`/page${n}`, [n]])),
+  })
+  for (const id of ['ai.llms-txt-check', 'ai.llms-coverage']) {
+    const r = await runReport(id, { url: evidenceSite })
+    assert.deepEqual(
+      r.data.linkChecks.map((c) => c.state),
+      ['ok', 'unknown', 'dead', 'dead', 'unknown', 'unknown', 'unknown', 'ok'],
+    )
+    assert.deepEqual(
+      r.findings.map((f) => f.url),
+      [404, 410].map((n) => `${evidenceSite}/page${n}`),
+    )
+    if (id === 'ai.llms-coverage') {
+      assert.equal(r.data.sitemapUrls, null)
+      assert.equal(r.data.sitemapUrlsLinked, null)
+      assert.equal(r.data.coverage, null)
+      assert.equal(r.data.sitemapComplete, false)
+    }
+  }
+})
+
+test('llms coverage withholds gap claims across partial sitemap and full-file reads', async (t) => {
+  const routes = {
+    '/llms.txt': [200, evidenceText],
+    '/sitemap.xml': [
+      200,
+      '<sitemapindex><sitemap><loc>https://docs.example/one.xml</loc></sitemap><sitemap><loc>https://docs.example/two.xml</loc></sitemap></sitemapindex>',
+    ],
+    '/one.xml': [200, evidenceMap],
+    '/two.xml': [403],
+  }
+  evidenceFixtures(t, routes)
+  const compare = () =>
+    runReport('ai.llms-coverage', {
+      url: evidenceSite,
+      maxLinks: 0,
+      minSectionPages: 1,
+    })
+  const partial = await compare()
+  assert.equal(partial.data.sitemapUrls, 1)
+  assert.equal(partial.data.coverage, null)
+  assert.deepEqual(partial.data.notInSitemap, [])
+  assert.deepEqual(partial.findings, [])
+  routes['/two.xml'] = [200, evidenceMap]
+  routes['/llms-full.txt'] = [503]
+  const full = await compare()
+  assert.equal(full.data.sitemapComplete, true)
+  assert.equal(full.data.linksComplete, false)
+  assert.equal(full.data.coverage, null)
+  assert.deepEqual(full.data.sectionsWithoutCoverage, [])
+  assert.deepEqual(
+    full.findings.map((f) => f.code),
+    ['llms-not-in-sitemap'],
+  )
+  routes['/llms.txt'] = [403]
+  const unavailable = await compare()
+  assert.equal(unavailable.data.llmsLinks, null)
+  assert.equal(unavailable.coverage.status, 'unavailable')
+})
+
+test('draft excludes failed homepage links and titles, retaining usable sitemap entries', async (t) => {
+  const routes = {
+    '/': [
+      404,
+      '<html><title>Fallback error</title><body><a href="/trap">Trap</a></body></html>',
+      'text/html',
+    ],
+    '/docs/page': [
+      200,
+      '<html><title>Documentation</title></html>',
+      'text/html',
+    ],
+  }
+  const seen = evidenceFixtures(t, routes)
+  const draft = () => runReport('ai.llms-txt-draft', { url: evidenceSite })
+  const empty = await draft()
+  assert.equal(empty.data.llmsTxt, '')
+  assert.equal(empty.data.failures[0].code, 'HTTP_404')
+  assert.equal(empty.coverage.status, 'unavailable')
+  assert(!seen.includes('/trap'))
+  routes['/sitemap.xml'] = [200, evidenceMap]
+  const partial = await draft()
+  assert.match(partial.data.llmsTxt, /^# docs\.example/)
+  assert(!partial.data.llmsTxt.includes('Fallback error'))
+  assert.equal(partial.data.entries[0].title, 'Documentation')
+  routes['/'] = [
+    200,
+    '<html><title>Home</title><body><a href="/docs/page">Guide</a></body></html>',
+    'text/html',
+  ]
+  routes['/sitemap.xml'] = [200, evidenceMap.replace('/docs/page', '/')]
+  const fallback = await draft()
+  assert.equal(fallback.data.source, 'homepage-links')
+  assert.equal(fallback.data.pages, 1)
+})
+
+test('crawlability distinguishes unavailable robots and sitemap evidence from observed absence', async (t) => {
+  const routes = {
+    '/robots.txt': [403],
+    '/llms.txt': [503],
+    '/sitemap.xml': [404],
+    '/': [200, '<html><h1>Good page</h1></html>', 'text/html'],
+    '/index.md': [200, '<html>fallback</html>', 'text/html'],
+  }
+  evidenceFixtures(t, routes)
+  const audit = () =>
+    runReport('ai.crawlability', { url: evidenceSite, maxPages: 0 })
+  const denied = await audit()
+  assert(denied.data.crawlers.every((c) => c.homepageAllowed === null))
+  assert.equal(denied.data.llmsTxt.present, null)
+  assert.equal(denied.data.markdownHome.state, 'html')
+  assert(
+    !denied.findings.some((f) =>
+      ['llms-txt-absent', 'sitemap-missing'].includes(f.code),
+    ),
+  )
+  routes['/robots.txt'] = [404]
+  routes['/llms.txt'] = [410]
+  const missing = await audit()
+  assert(missing.findings.some((f) => f.code === 'sitemap-missing'))
+  assert(missing.findings.some((f) => f.code === 'llms-txt-absent'))
+  for (const [fixture, status] of [
+    [[403], 'unknown'],
+    [[200, '<html>oops</html>'], 'unknown'],
+    [[200, evidenceMap], 'pass'],
+  ]) {
+    routes['/sitemap.xml'] = fixture
+    const r = await audit()
+    assert.equal(
+      r.data.checks.find((c) => c.check === 'sitemap').status,
+      status,
+    )
+    assert(!r.findings.some((f) => f.code === 'sitemap-missing'))
+  }
+  routes['/robots.txt'] = [503]
+  const paused = await audit()
+  assert.equal(paused.coverage.status, 'unavailable')
+  assert(paused.data.checks.every((c) => c.status === 'unknown'))
+  assert.deepEqual(paused.findings, [])
 })

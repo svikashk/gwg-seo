@@ -252,7 +252,7 @@ const HOUR_KEY =
  * the clock time is compared as written, ignoring the offset.
  */
 export function analyzeHourly(rows: HourInput[], site = '') {
-  const parsed = rows
+  const candidates = rows
     .map((r) => {
       const m = HOUR_KEY.exec(r.hour)
       if (!m) return null
@@ -266,7 +266,16 @@ export function analyzeHourly(rows: HourInput[], site = '') {
     })
     .filter((r): r is NonNullable<typeof r> => r !== null)
     .sort((a, b) => a.t - b.t)
-  const skipped = rows.length - parsed.length
+  const skipped = rows.length - candidates.length
+  // The same clock label can represent two different instants at a daylight
+  // saving transition, or a duplicate row. Neither is comparable by clock.
+  const seen = new Set<number>()
+  const repeated = new Set<number>()
+  for (const r of candidates) {
+    if (seen.has(r.t)) repeated.add(r.t)
+    seen.add(r.t)
+  }
+  const parsed = candidates.filter((r) => !repeated.has(r.t))
   const profile = Array.from({ length: 24 }, (_, hh) => {
     const list = parsed.filter((r) => r.hh === hh)
     const clicks = list.reduce((s, r) => s + r.clicks, 0)
@@ -297,9 +306,14 @@ export function analyzeHourly(rows: HourInput[], site = '') {
     }
   })
   const H = 3_600_000
-  const last = parsed.at(-1)
-  const first = parsed[0]
+  // A repeated endpoint must leave a gap rather than move the comparison.
+  const last = candidates.at(-1)
+  const first = candidates[0]
   const label = (t: number) => new Date(t).toISOString().slice(0, 13)
+  const missing = (to: number) =>
+    Array.from({ length: 24 }, (_, i) => to - (23 - i) * H)
+      .filter((t) => !seen.has(t) || repeated.has(t))
+      .map(label)
   const span = (from: number, to: number) => {
     const list = parsed.filter((r) => r.t > from && r.t <= to)
     return {
@@ -326,8 +340,7 @@ export function analyzeHourly(rows: HourInput[], site = '') {
     latest24h &&
     weekEarlier &&
     latest24h.hoursWithData === 24 &&
-    weekEarlier.hoursWithData === 24 &&
-    new Set(parsed.map((r) => r.t)).size === parsed.length
+    weekEarlier.hoursWithData === 24
       ? {
           clicks: round(latest24h.clicks - weekEarlier.clicks, 2),
           impressions: round(
@@ -363,6 +376,11 @@ export function analyzeHourly(rows: HourInput[], site = '') {
   }
   return {
     latestHour: last?.hour ?? null,
+    repeatedHours: [...repeated].map(label),
+    missingHours: {
+      latest24h: last ? missing(last.t) : null,
+      weekEarlier: last && comparable ? missing(last.t - 7 * 24 * H) : null,
+    },
     latest24h,
     weekEarlier,
     change,

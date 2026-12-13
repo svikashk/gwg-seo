@@ -498,3 +498,138 @@ test('bing.query-pages: malformed rows and input limits', async () => {
     { code: 'INVALID_INPUT' },
   )
 })
+
+test('bing.keywords preserves history or suggestions when another method fails', async () => {
+  const series = weeks(
+    '2026-08-30',
+    [900, 20, 25, 30, 25, 30, 20, 30, 35, 40, 45, 50, 40],
+  )
+  const { ctx } = bing((method, { q }) => {
+    if (q === 'seed trays')
+      return method === 'GetKeywordStats'
+        ? series
+        : new Response('private provider response', { status: 503 })
+    if (q === 'peat-free plugs')
+      return method === 'GetKeywordStats'
+        ? [{ Date: 'invalid', Impressions: 2 }]
+        : [{ Query: 'plugs', Impressions: 10 }]
+    if (q === 'garden tools')
+      return method === 'GetKeywordStats' ? series : [{ Impressions: 5 }]
+    if (q === 'supplies') throw Error('private network detail')
+    return []
+  })
+  const r = await runReport(
+    'bing.keywords',
+    { keywords: ['seed trays', 'peat-free plugs', 'garden tools', 'supplies'] },
+    ctx,
+  )
+  assert.equal(r.coverage.status, 'partial')
+  assert.equal(r.data.failures.length, 4)
+  assert.match(r.data.failures[0].error, /GetRelatedKeywords.*503/)
+  assert.match(r.data.failures[1].error, /GetKeywordStats.*Date/)
+  assert.match(r.data.failures[2].error, /GetRelatedKeywords.*Query/)
+  assert.match(r.data.failures[3].error, /GetKeywordStats.*GetRelatedKeywords/)
+  assert.doesNotMatch(
+    JSON.stringify(r),
+    /private provider|private network|bing-test-key/,
+  )
+  const [seeds, plugs, tools] = r.data.keywords
+  assert.equal(r.data.keywords.length, 3)
+  assert.equal(seeds.weeks, 13)
+  assert.equal(seeds.trend12Weeks.changePct, 60)
+  assert.deepEqual(seeds.related, [])
+  assert.equal(plugs.latestWeek, null)
+  assert.equal(plugs.trend12Weeks, null)
+  assert.equal(plugs.related[0].keyword, 'plugs')
+  assert.equal(tools.weeks, 13)
+})
+
+test('bing.keywords preserves unusual seed names and propagates total network and credential failure', async () => {
+  const terms = ['__proto__', 'constructor', 'toString']
+  const { ctx } = bing(() => weeks('2026-11-01', [1]))
+  const r = await runReport(
+    'bing.keywords',
+    { keywords: terms, related: false },
+    ctx,
+  )
+  assert.deepEqual(
+    r.data.keywords.map((s) => s.keyword),
+    ['__proto__', 'constructor', 'tostring'],
+  )
+  assert.equal(
+    summarizeBingKeywords({ constructor: weeks('2026-11-01', [1]) })[0].weeks,
+    1,
+  )
+  const input = { keywords: ['seed trays'] }
+  const net = bing(() => {
+    throw Error('private network detail')
+  })
+  await assert.rejects(runReport('bing.keywords', input, net.ctx), {
+    code: 'BING_WEBMASTER_NETWORK',
+  })
+  await assert.rejects(
+    runReport('bing.keywords', input, {
+      env: {},
+      fetch: () => assert.fail('no credentials'),
+    }),
+    { code: 'CREDENTIAL_MISSING' },
+  )
+})
+test('bing.query-pages skips an unusable query as a unit while keeping healthy queries and split evidence', async () => {
+  const page = (suffix, Impressions, Clicks) => ({
+    Page: SITE + suffix,
+    Impressions,
+    Clicks,
+  })
+  const { ctx } = bing((_method, { query }) => {
+    if (query === 'sizes') return [page('guide', 80, 8), page('product', 20, 1)]
+    if (query === 'samples')
+      return [page('samples', 12, 2), { Clicks: 2, Impressions: 6 }]
+    if (query === 'network') throw Error('private transport data')
+    return new Response('private body', { status: 503 })
+  })
+  const r = await runReport(
+    'bing.query-pages',
+    { siteUrl: SITE, queries: ['sizes', 'samples', 'network', 'beds'] },
+    ctx,
+  )
+  assert.equal(r.coverage.status, 'partial')
+  assert.deepEqual(r.data.summary, { queries: 1, withData: 1, split: 1 })
+  assert.equal(r.data.queries[0].impressions, 100)
+  assert.deepEqual(
+    r.data.failures.map((f) => f.query),
+    ['samples', 'network', 'beds'],
+  )
+  assert.doesNotMatch(
+    JSON.stringify(r),
+    /private body|private transport|bing-test-key/,
+  )
+})
+test('bing.query-pages distinguishes zero clicks, zero impressions and an undefined share', async () => {
+  const { ctx } = bing((_method, { query }) => [
+    { Url: `${SITE}guide`, Clicks: 0, Impressions: query === 'some' ? 45 : 0 },
+    { Url: `${SITE}archive`, Clicks: 0, Impressions: 0 },
+  ])
+  const r = await runReport(
+    'bing.query-pages',
+    { siteUrl: SITE, queries: ['none', 'some'] },
+    ctx,
+  )
+  const [none, some] = r.data.queries
+  assert.deepEqual(
+    none.pages.map((p) => [p.share, p.ctr]),
+    [
+      [null, null],
+      [null, null],
+    ],
+  )
+  assert.deepEqual(
+    some.pages.map((p) => [p.share, p.ctr]),
+    [
+      [1, 0],
+      [0, null],
+    ],
+  )
+  assert.equal(r.findings.length, 0)
+  assert.ok(r.coverage.reasons.some((s) => s.includes('no impressions')))
+})

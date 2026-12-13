@@ -619,6 +619,22 @@ test('project.baseline captures search totals, or the audit score without Search
   assert.equal(none.data.saved, false)
 })
 
+test('weekly audit changes require a later run with matching scope', async () => {
+  const project = 'comparecheck'
+  await store.putProject({ name: project, url: `${base}/` })
+  const run = (id, day, options = {}) =>
+    runReport(id, { project, ...options }, ctx(`2026-12-0${day}`))
+  await run('project.baseline', 1, { maxPages: 5 })
+  const initial = await run('reporting.progress', 2)
+  assert.equal(initial.data.baseline.now, null)
+  assert.equal(initial.data.baseline.change, null)
+  assert.match(initial.data.summary, /no comparable follow-up audit/)
+  await run('issues.sync', 3, { maxPages: 2 })
+  assert.equal((await run('reporting.progress', 4)).data.baseline.change, null)
+  await run('issues.sync', 5, { maxPages: 5 })
+  assert.equal((await run('reporting.progress', 6)).data.baseline.change, 0)
+})
+
 let guideIssue
 test('issues.sync opens issues, keeps dismissals and closes fixed findings', async () => {
   const first = await runReport(
@@ -972,6 +988,10 @@ test('reporting.progress summarizes the week and posts to the webhook', async ()
   assert.equal(r.data.activity.verified, 1)
   assert.equal(r.data.baseline.kind, 'search')
   assert.equal(r.data.baseline.baseline.clicks, 510)
+  assert.equal(r.data.baseline.clicksPct, null)
+  assert.equal(r.data.baseline.impressionsPct, null)
+  assert.match(r.coverage.reasons.join(' '), /overlaps/)
+  assert.doesNotMatch(r.data.summary, /n\/a%/)
   assert.ok(r.data.next.length <= 3)
   assert.match(r.data.summary, /^Last 60 days for acmegsc: /)
   assert.equal(state.webhook[0].type, 'gwg-seo.progress')

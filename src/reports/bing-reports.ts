@@ -2,13 +2,15 @@ import { z } from 'zod'
 import { type Finding, GwgError, report } from '../model.js'
 import { bingValue } from '../providers/bing.js'
 import {
+  BING_RESPONSE,
   bingDay,
   bingObject,
   bingRows,
+  keywordHistory,
   malformed,
   optionalNumber,
+  relatedKeywords,
   sourceHost,
-  summarizeBingKeywords,
   summarizeQueryPages,
 } from './bing-analysis.js'
 import { keyword } from './keywords-saved.js'
@@ -59,6 +61,27 @@ async function perItem<T, R>(
   return out
 }
 
+// Isolate provider failures per endpoint. Missing credentials or programming
+// errors still abort. If no usable result survives, keep the original
+// malformed-response and network errors for existing callers.
+async function readBingPart<T>(read: () => Promise<T>): Promise<T | GwgError> {
+  try {
+    return await read()
+  } catch (error) {
+    if (
+      error instanceof GwgError &&
+      [
+        BING_RESPONSE,
+        'BING_WEBMASTER_API',
+        'BING_WEBMASTER_NETWORK',
+        'BING_WEBMASTER_LIMIT',
+      ].includes(error.code)
+    )
+      return error
+    throw error
+  }
+}
+
 const keywordsReport = define({
   id: 'bing.keywords',
   category: 'keywords',
@@ -101,30 +124,56 @@ const keywordsReport = define({
     const relatedWindow = { startDate: addDays(today, -90), endDate: today }
     const results = await perItem(keywords, async (q) => {
       const params = { q, country, language }
-      const [stats, related] = await Promise.all([
-        bingValue('GetKeywordStats', params, context),
+      const [history, suggestions] = await Promise.all([
+        readBingPart(async () =>
+          keywordHistory(await bingValue('GetKeywordStats', params, context)),
+        ),
         withRelated
-          ? bingValue(
-              'GetRelatedKeywords',
-              { ...params, ...relatedWindow },
-              context,
+          ? readBingPart(async () =>
+              relatedKeywords(
+                q,
+                await bingValue(
+                  'GetRelatedKeywords',
+                  { ...params, ...relatedWindow },
+                  context,
+                ),
+                limit,
+              ),
             )
-          : Promise.resolve(null),
+          : null,
       ])
-      return { stats, related }
+      return { history, suggestions }
     })
-    const stats: Record<string, unknown> = {}
-    const related: Record<string, unknown> = {}
+    const summaries = []
     const failures: { keyword: string; error: string }[] = []
-    for (const r of results) {
-      if (r.error || !r.value) {
-        failures.push({ keyword: r.item, error: r.error ?? 'No response.' })
-        continue
+    let firstError: GwgError | undefined
+    for (const { item, value } of results) {
+      if (!value) continue
+      const { history, suggestions } = value
+      const errors: string[] = []
+      for (const [method, part] of [
+        ['GetKeywordStats', history],
+        ['GetRelatedKeywords', suggestions],
+      ] as const) {
+        if (!(part instanceof GwgError)) continue
+        if (part.code !== 'BING_WEBMASTER_API') firstError ??= part
+        errors.push(`${method}: ${part.message}`)
       }
-      stats[r.item] = r.value.stats
-      related[r.item] = r.value.related
+      if (errors.length)
+        failures.push({ keyword: item, error: errors.join(' ') })
+      if (
+        history instanceof GwgError &&
+        (!suggestions || suggestions instanceof GwgError)
+      )
+        continue
+      summaries.push({
+        keyword: item,
+        ...(history instanceof GwgError ? keywordHistory(null) : history),
+        ...(suggestions instanceof GwgError || !suggestions
+          ? { related: [], relatedTotal: 0 }
+          : suggestions),
+      })
     }
-    const summaries = summarizeBingKeywords(stats, related, { limit })
     const reasons = [
       'These are Bing impressions (exact and broad match), not Google search volume or a cross-engine estimate.',
       'Bing reports keyword impressions in weekly buckets; low-volume keywords may return no history.',
@@ -146,7 +195,7 @@ const keywordsReport = define({
     }
     if (failures.length)
       reasons.push(
-        `${failures.length} keyword(s) failed at Bing; see failures.`,
+        `${failures.length} keyword(s) had failed lookups. See failures for the affected methods. An empty failed series is unknown.`,
       )
     const result = report(
       'bing.keywords',
@@ -159,6 +208,7 @@ const keywordsReport = define({
       reasons,
     )
     if (!summaries.some((s) => s.weeks || s.related.length)) {
+      if (firstError) throw firstError
       result.coverage.status = 'unavailable'
       result.coverage.reasons.push(
         'Bing returned no keyword data for these terms in this market. That is not proof of zero searches.',
@@ -599,17 +649,30 @@ const queryPages = define({
       ? await topBingQueries(site, input.topQueries ?? 10, context)
       : [...new Set(input.queries)]
     const results = await perItem(queries, (query) =>
-      bingValue('GetQueryPageStats', { siteUrl: site, query }, context),
+      readBingPart(async () =>
+        summarizeQueryPages(
+          await bingValue(
+            'GetQueryPageStats',
+            { siteUrl: site, query },
+            context,
+          ),
+        ),
+      ),
     )
+    let firstError: GwgError | undefined
     const findings: Finding[] = []
     const failures: { query: string; error: string }[] = []
     const rows = []
     for (const r of results) {
-      if (r.error) {
-        failures.push({ query: r.item, error: r.error })
+      const s = r.value
+      if (s instanceof GwgError || !s) {
+        if (s && s.code !== 'BING_WEBMASTER_API') firstError ??= s
+        failures.push({
+          query: r.item,
+          error: s?.message ?? r.error ?? 'No response.',
+        })
         continue
       }
-      const s = summarizeQueryPages(r.value)
       // Compare raw counts. A 19.999% share displays as 20% after rounding.
       const major = s.pages.filter(
         (p) => s.impressions > 0 && p.impressions * 5 >= s.impressions,
@@ -621,7 +684,10 @@ const queryPages = define({
             'bing-query-split',
             major[0].url,
             `For "${r.item}", Bing splits impressions across ${major.length} pages: ${major
-              .map((p) => `${p.url} (${Math.round(p.share * 100)}%)`)
+              .map(
+                (p) =>
+                  `${p.url} (${Math.round((p.impressions / s.impressions) * 100)}%)`,
+              )
               .join(', ')}.`,
             'Search the query on Bing and see which page shows; if the pages answer the same intent, merge or differentiate them and point internal links at one.',
           ),
@@ -633,6 +699,10 @@ const queryPages = define({
       'Bing query-page stats are weekly buckets over roughly the last six months, summed per page.',
       "A split is flagged when two or more pages each take at least 20% of a query's impressions.",
     ]
+    if (rows.some((r) => r.pages.some((p) => p.impressions === 0)))
+      reasons.push(
+        'CTR is unavailable for pages with no impressions. Share is unavailable when total query impressions are zero.',
+      )
     if (fromTop)
       reasons.push(
         `Queries are the top ${queries.length} by impressions from Bing query stats.`,
@@ -657,6 +727,7 @@ const queryPages = define({
       findings,
     )
     if (!rows.some((r) => r.pages.length)) {
+      if (firstError) throw firstError
       result.coverage.status = 'unavailable'
       result.coverage.reasons.push(
         'Bing returned no page data for these queries. The site may be unverified or have little Bing traffic.',

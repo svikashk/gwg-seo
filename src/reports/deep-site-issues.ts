@@ -137,6 +137,17 @@ export const issues: IssueEntry[] = [
     falsePositives: 'Pages blocked or not crawled in this run.',
   },
   {
+    code: 'hreflang-return-mismatch',
+    meaning:
+      'A return link uses none of the language labels the original URL assigns itself.',
+    whyItMatters:
+      'The annotations disagree about which audience a page serves.',
+    verify:
+      'Compare the source and destination locale maps for this product in the reported HTML or sitemap.',
+    falsePositives:
+      'Several markets may intentionally share a URL. Confirm the intended self labels before making a change.',
+  },
+  {
     code: 'hreflang-target-redirect',
     meaning: 'An hreflang target redirects.',
     whyItMatters: 'Alternates should be final URLs.',

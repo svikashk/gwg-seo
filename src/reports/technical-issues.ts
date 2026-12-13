@@ -1,10 +1,14 @@
 import { GwgError, report } from '../model.js'
 import { issues as aeo } from './aeo-issues.js'
+import { issues as crawl } from './crawl-issues.js'
+import { issues as decision } from './decision-issues.js'
 import { issues as deepOffsite } from './deep-offsite-issues.js'
 import { issues as deepRender } from './deep-render-issues.js'
 import { issues as deepSearch } from './deep-search-issues.js'
 import { issues as deepSite } from './deep-site-issues.js'
 import { issues as googleKey } from './google-key.js'
+import { issues as infrastructure } from './infrastructure-issues.js'
+import { issues as page } from './page-issues.js'
 import type { IssueEntry as Entry } from './shared.js'
 
 const row = (
@@ -455,10 +459,24 @@ const BASE: Entry[] = [
   ),
   row(
     'llms-txt-absent',
-    'No /llms.txt file was found.',
-    'Optional; some agents use it as a site map for language models.',
-    'Decide whether publishing one is worthwhile.',
-    'llms.txt is a proposal, not a standard; absence is not an error.',
+    'The server returned HTTP 404 or 410 for /llms.txt.',
+    'A client following the optional proposal cannot read your suggested links at that address.',
+    'Request the root path on the public hostname and inspect the final status. Decide whether to publish a file.',
+    'Some hosts return 404 for requests that lack a session cookie. Sites can deliberately omit this file.',
+  ),
+  row(
+    'llms-txt-html',
+    'The server returned HTTP 200 at /llms.txt with HTML markup or an HTML content type.',
+    'A fallback page can hide a missing route. A wrong media type can obscure a valid file.',
+    'Inspect the response headers and first lines. Fix the static route or content type, then confirm the public URL serves text.',
+    'A Markdown file can open with embedded HTML. Check the whole response before replacing it.',
+  ),
+  row(
+    'llms-txt-empty',
+    'The server returned HTTP 200 at /llms.txt with no text beyond possible whitespace.',
+    'A client receives no title, summary or destinations.',
+    'Inspect the generated file before deployment and compare it with the public response after cache expiry.',
+    'A site may intentionally reserve this optional path before publishing a guide.',
   ),
   row(
     'llms-txt-h1',
@@ -497,10 +515,10 @@ const BASE: Entry[] = [
   ),
   row(
     'llms-txt-broken-link',
-    'A URL listed in llms.txt returned an error.',
+    'A URL listed in llms.txt returned HTTP 404 or 410.',
     'Agents following the file hit dead ends.',
-    'Request the URL and fix or remove it.',
-    'Temporary outages or bot blocking.',
+    'Follow the link through redirects. Confirm the final status before restoring the page or updating its address.',
+    'A site may hide a restricted page behind a 404 response.',
   ),
   row(
     'client-rendered-shell',
@@ -729,6 +747,10 @@ const BASE: Entry[] = [
 ]
 export const ISSUES: Entry[] = [
   ...BASE,
+  ...decision,
+  ...infrastructure,
+  ...page,
+  ...crawl,
   ...deepSearch,
   ...deepSite,
   ...deepOffsite,
@@ -740,7 +762,7 @@ export const ISSUES: Entry[] = [
 export async function explainIssue(input: { code?: string }) {
   if (!input.code)
     return report('site.finding-guide', { issues: ISSUES }, [
-      'Covers the site, index, and setup reports. Search and AI reports explain their own findings inline.',
+      'This reference explains checks. Verify the original observation and coverage before making a change.',
     ])
   const entry = ISSUES.find((i) => i.code === input.code)
   if (!entry)

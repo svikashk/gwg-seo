@@ -1,7 +1,6 @@
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { z } from 'zod'
-import { seedFromSitemaps } from '../crawl.js'
 import { type Finding, failure, GwgError, report, webUrl } from '../model.js'
 import { analyzeBingCitations } from './aeo-bing-analysis.js'
 import { scoreCitationReadiness } from './aeo-readiness.js'
@@ -13,10 +12,13 @@ import {
   FETCHED_HTML_ONLY,
   hostOf,
   isHtml,
+  linkState,
+  llmsSeeds,
   NO_VISIBILITY_CLAIM,
   type ParsedPage,
   parsePage,
   QUESTION,
+  textEvidence,
 } from './ai-html.js'
 import { parseLlmsTxt, terms } from './ai-web.js'
 import { parseDate } from './deep-site-lib.js'
@@ -284,19 +286,23 @@ const llmsCoverage = define({
     ]
     const findings: Finding[] = []
     const links = new Map<string, { url: string; source: string }>()
-    const files: { url: string; status: number; present: boolean }[] = []
-    let llmsPresent = false
+    const files: ReturnType<typeof textEvidence>[] = []
+    let linksComplete = true
     for (const path of ['/llms.txt', '/llms-full.txt']) {
       const target = `${home}${path}`
       const probe = await fetcher.probe(target, 4_000_000)
       const body = probe.response?.body ?? ''
-      const present =
-        probe.status === 200 &&
-        !!body.trim() &&
-        !/<html|<!doctype html/i.test(body.slice(0, 1000))
-      files.push({ url: target, status: probe.status, present })
-      if (!present) continue
-      if (path === '/llms.txt') llmsPresent = true
+      const file = textEvidence(probe)
+      files.push(file)
+      if (!file.present) {
+        if (file.state !== 'absent') {
+          linksComplete = false
+          reasons.push(
+            `${path} yielded ${file.status ? `HTTP ${file.status}` : `no response (${file.error})`} (${file.state}). Its links could not be evaluated.`,
+          )
+        }
+        continue
+      }
       const found =
         path === '/llms.txt'
           ? parseLlmsTxt(body, target).sections.flatMap((s) =>
@@ -309,15 +315,29 @@ const llmsCoverage = define({
                 return []
               }
             })
+      if (found.length > 5000) {
+        linksComplete = false
+        reasons.push(`Only the first 5000 links in ${path} were retained.`)
+      }
       for (const u of found.slice(0, 5000))
         if (!links.has(urlKey(u)))
           links.set(urlKey(u), { url: u, source: path.slice(1) })
     }
-    if (!llmsPresent) {
+    if (!files[0]?.present) {
       const r = report(
         'ai.llms-coverage',
-        { origin: home, files, llmsLinks: 0 },
-        [...reasons, 'No llms.txt was found, so there is nothing to compare.'],
+        {
+          origin: home,
+          files,
+          llmsLinks: files.every((f) => f.state === 'absent') ? 0 : null,
+          coverage: null,
+          sitemapUrls: null,
+          sitemapUrlsLinked: null,
+        },
+        [
+          ...reasons,
+          'The comparison requires readable text at /llms.txt. The full file alone cannot replace it.',
+        ],
       )
       r.coverage.status = 'unavailable'
       return r
@@ -327,7 +347,12 @@ const llmsCoverage = define({
     const external = links.size - own.length
     if (external)
       reasons.push(`${external} links to other sites were not compared.`)
-    const seeds = await seedFromSitemaps(fetcher.session, start, home, reasons)
+    const seeds = await llmsSeeds(fetcher.session, start, home, reasons)
+    const comparable = seeds.complete && linksComplete && !!seeds.urls.length
+    if (!comparable)
+      reasons.push(
+        'The comparison is incomplete. Counts cover the observed sample only. Overall coverage and section gap findings are withheld.',
+      )
     const sitemapKeys = new Map(seeds.urls.map((u) => [urlKey(u), u]))
     // Coverage by section.
     const sections = new Map<string, { total: number; linked: number }>()
@@ -350,7 +375,7 @@ const llmsCoverage = define({
           b.sitemapUrls - a.sitemapUrls || a.section.localeCompare(b.section),
       )
     for (const s of sectionRows)
-      if (!s.linked && s.sitemapUrls >= minSection)
+      if (comparable && !s.linked && s.sitemapUrls >= minSection)
         findings.push(
           finding(
             'llms-section-missing',
@@ -363,12 +388,15 @@ const llmsCoverage = define({
       links.has(k),
     ).length
     // llms links not in the sitemap.
-    const notInSitemap = seeds.urls.length
-      ? own.filter((l) => !sitemapKeys.has(urlKey(l.url)))
-      : []
+    const notInSitemap =
+      seeds.complete && seeds.urls.length
+        ? own.filter((l) => !sitemapKeys.has(urlKey(l.url)))
+        : []
     if (!seeds.urls.length)
       reasons.push(
-        'No sitemap URLs were found, so coverage cannot be measured.',
+        seeds.complete
+          ? 'The parsed sitemaps yielded no same-origin URLs.'
+          : 'Sitemap retrieval was incomplete and yielded no comparable URLs.',
       )
     for (const l of notInSitemap.slice(0, 50))
       findings.push(
@@ -388,18 +416,21 @@ const llmsCoverage = define({
       url: string
       status: number
       redirectsTo: string
+      state: ReturnType<typeof linkState>
       error: string
     }[] = []
     for (const l of own.slice(0, maxLinks)) {
       const probe = await fetcher.probe(l.url, 2_000_000)
       const redirects = probe.response?.redirects ?? []
+      const state = linkState(probe.status)
       checks.push({
         url: l.url,
         status: probe.status,
+        state,
         redirectsTo: redirects.length ? (probe.response?.url ?? '') : '',
         error: probe.error,
       })
-      if (probe.status >= 400)
+      if (state === 'dead')
         findings.push(
           finding(
             'llms-dead-link',
@@ -412,9 +443,9 @@ const llmsCoverage = define({
     }
     if (own.length > maxLinks)
       reasons.push(`Checked the status of ${maxLinks} of ${own.length} links.`)
-    if (checks.some((c) => c.status === 0))
+    if (checks.some((c) => c.state === 'unknown'))
       reasons.push(
-        'Some links could not be fetched (robots, network, or budget); they are unverified, not dead.',
+        'Some links remain unverified. Check response status and access before editing the file.',
       )
     return report(
       'ai.llms-coverage',
@@ -423,15 +454,19 @@ const llmsCoverage = define({
         files,
         llmsLinks: own.length,
         externalLinks: external,
-        sitemapUrls: sitemapKeys.size,
-        sitemapUrlsLinked: linkedInSitemap,
-        coverage: sitemapKeys.size
+        sitemapComplete: seeds.complete,
+        linksComplete,
+        sitemapUrls:
+          seeds.complete || sitemapKeys.size ? sitemapKeys.size : null,
+        sitemapUrlsLinked:
+          seeds.complete || sitemapKeys.size ? linkedInSitemap : null,
+        coverage: comparable
           ? round(ratio(linkedInSitemap, sitemapKeys.size), 4)
           : null,
         sections: sectionRows,
-        sectionsWithoutCoverage: sectionRows
-          .filter((s) => !s.linked)
-          .map((s) => s.section),
+        sectionsWithoutCoverage: comparable
+          ? sectionRows.filter((s) => !s.linked).map((s) => s.section)
+          : [],
         notInSitemap: notInSitemap.slice(0, 200).map((l) => l.url),
         redirected: checks
           .filter((c) => c.redirectsTo)

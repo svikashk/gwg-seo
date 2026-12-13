@@ -218,6 +218,14 @@ test('large snapshot diff distinguishes noindex from HTTP failure', async (t) =>
   const first = await run({})
   settings.after = true
   const later = await run({})
+  for (const ids of [
+    { before: first.data.crawlId },
+    { after: later.data.crawlId },
+  ])
+    await assert.rejects(
+      runReport('site.crawl-compare', { url: base, large: true, ...ids }, ctx),
+      { code: 'INVALID_INPUT' },
+    )
   const diff = await runReport(
     'site.crawl-compare',
     { before: first.data.crawlId, after: later.data.crawlId },

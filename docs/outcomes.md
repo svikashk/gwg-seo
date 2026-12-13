@@ -20,7 +20,7 @@ Use one unit for all the values. A relative priority of 400 for pricing and 200 
 
 The profile merges the fields you supply. Arrays replace the corresponding arrays. Pass an empty array to clear a field. Exact paths and full URLs on the project origin qualify for index monitoring. A wildcard such as `/product/*` affects ranking only. The default inspection set holds the first 100 distinct eligible URLs.
 
-The baseline defaults to 28 days ending three days ago. The tracker checks daily coverage before accepting site totals. A missing search baseline can fall back to an audit score. Read `data.baseline.search` and `data.baseline.audit` to see which evidence was captured. Use a fresh baseline when the property changes.
+The baseline defaults to 28 days ending three days ago. The tracker checks daily coverage before accepting site totals. A missing search baseline can fall back to an audit score. Read `data.baseline.search` and `data.baseline.audit` to see which evidence was captured. Use a fresh baseline when the property changes. Progress requires exactly one row per requested date. When the current period overlaps or precedes the baseline, you can inspect both totals but percentage changes stay blank. Audit comparisons need a later sync with the same project URL, resolved start URL and page limit. Capture a fresh baseline if an older record lacks these settings. Check the sampled pages before attributing a score change to a fix.
 
 **Copy this prompt**
 

@@ -26,13 +26,26 @@ default. Check the date range in the result, `coverage.reasons` and `daysObserve
 On the overview and surface reports, an incomplete daily series suppresses the
 window change. The displayed sums describe only the rows returned.
 
+For example, over seven days Web returned 630 clicks, Images 84 and Discover
+60 across just six dates in a synthetic sample. Web supplied 630 of the 774
+observed clicks (81.4%). On the six shared dates, Web supplied 540 of 672
+(80.4%). Use `commonDays` for that comparison. A missing day has no measured
+value. A returned row with zero clicks still counts as observed. Multimodal
+results may overlap with Web and stay outside both denominators.
+
+Inspect `gaps.current` and `gaps.previous` for the number of omitted dates and
+up to seven examples. If a surface fails, preserve results for the others and
+retry the missing request before comparing shares. No shared dates means no
+matched total. Check `topPagesAvailable` and `topPagesAtLimit` separately.
+A page breakdown can fail or hit a limit even when the daily totals are complete.
+
 | Observation | Next check |
 | --- | --- |
 | Two consecutive dates have no row | Check property access, reporting lag, server logs and index coverage. A `traffic-data-gap` finding means the values are unknown. |
 | Clicks hit zero on an observed row | Inspect impressions on the same dates. Stable impressions point toward CTR or result layout. Falling impressions merit an indexing and ranking check. |
 | A page appears only in the previous window | Verify it with an exact URL filter. A cap, canonical change or privacy filtering can hide the page. The decay analysis excludes unmatched pages. |
 | A search appearance disappeared from the table | Check `unobserved`. A measured loss requires both rows and at least a 50% decline from 100 previous impressions by default. |
-| Only hourly results fell | Check `hoursWithData` and repeat on settled daily data. The hourly report drops unfinished hours carrying offsets. It withholds comparisons on missing or repeated hours. |
+| Only hourly results fell | Check `hoursWithData` and repeat on settled daily data. The hourly report drops unfinished hours even without offsets. Inspect `repeatedHours` and `missingHours`. Ambiguous Pacific clock hours contribute to neither totals nor averages. Gaps in either comparison window prevent a trend. |
 
 The daily report looks back 14 calendar days by default and requires at least
 half that many observed days. It scores a point as 0.6745 times its distance

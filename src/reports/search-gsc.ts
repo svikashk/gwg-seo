@@ -75,6 +75,45 @@ const SURFACE_LABEL: Record<AnalyticsSearchType, string> = {
   webMultimodal: 'Search results (multimodal)',
 }
 
+// Keep independent successful reads on provider interruptions. Never put a
+// transport message, request URL or response body in an exported failure.
+function surfaceFailure(
+  error: unknown,
+  surface: AnalyticsSearchType,
+  read: 'daily' | 'pages',
+) {
+  const status = googleErrorStatus(error)
+  const rejected = status === 400 && surface !== 'web'
+  const transient =
+    status === 408 || status === 429 || (status !== undefined && status >= 500)
+  const invalid =
+    error instanceof GwgError &&
+    ['GOOGLE_LIMIT', 'GOOGLE_RESPONSE'].includes(error.code)
+  const connection =
+    error instanceof TypeError ||
+    (error instanceof Error &&
+      ['TimeoutError', 'AbortError'].includes(error.name))
+  if (!rejected && !transient && !invalid && !connection) throw error
+  const code = status ? `HTTP ${status}` : invalid ? error.code : 'CONNECTION'
+  const recovery = rejected
+    ? 'Check the request dates and search type support.'
+    : invalid
+      ? 'Check the response and try a narrower window.'
+      : 'Check connectivity and quota. Retry this surface after the service recovers.'
+  return { surface, read, code, recovery }
+}
+
+function dateCoverage(
+  start: string,
+  days: number,
+  observed: Map<string, AnalyticsRow | null>,
+) {
+  const missing = Array.from({ length: days }, (_, i) =>
+    addDays(start, i),
+  ).filter((d) => !observed.get(d))
+  return { missingCount: missing.length, firstMissing: missing.slice(0, 7) }
+}
+
 async function brandedRun(
   input: {
     site: string
@@ -331,7 +370,7 @@ export const reports = [
       const reasons = [
         'Surface totals are summed from daily rows, which Search Console aggregates by property.',
         'Discover and Google News have no query dimension and no average position, so their position is null.',
-        'Share of clicks is measured against the sum of the Web, Image, Video, News, Discover and Google News surfaces; multimodal results are excluded from that sum because they may overlap with Web.',
+        'Share of clicks uses the daily rows returned for the selected surfaces. Check commonDays for shares on dates observed across all selected surfaces. Both exclude multimodal results because they may overlap with Web.',
       ]
       const w = resolveWindow(input, ctx)
       const p = previousWindow(w)
@@ -355,10 +394,9 @@ export const reports = [
               g,
             )
           } catch (error) {
-            if (googleErrorStatus(error) !== 400 || surface === 'web')
-              throw error
+            const failure = surfaceFailure(error, surface, 'daily')
             requests++
-            return { surface, available: false as const }
+            return { surface, available: false as const, failure }
           }
           const pages = await searchAnalytics(
             {
@@ -369,14 +407,12 @@ export const reports = [
               maxRows: top,
             },
             g,
-          ).catch((error) => {
-            if (googleErrorStatus(error) !== 400 || surface === 'web')
-              throw error
-            reasons.push(
-              `${surface}: Google rejected the top-page breakdown (HTTP 400). Daily rows are retained.`,
-            )
-            return { requests: 1, rows: [] }
-          })
+          ).catch((error) => ({
+            requests: 1,
+            rows: [],
+            truncated: false,
+            failure: surfaceFailure(error, surface, 'pages'),
+          }))
           requests += daily.requests + pages.requests
           // Keep unambiguous dates. A duplicate would inflate sums and can
           // conceal a missing date even when the row count looks complete.
@@ -410,6 +446,13 @@ export const reports = [
           return {
             surface,
             available: true as const,
+            uniqueDays,
+            gaps: {
+              current: dateCoverage(w.startDate, w.days, uniqueDays),
+              previous: dateCoverage(p.startDate, w.days, uniqueDays),
+            },
+            failure: 'failure' in pages ? pages.failure : null,
+            topPagesAtLimit: pages.truncated,
             current,
             previous: before,
             daysObserved: {
@@ -438,12 +481,67 @@ export const reports = [
             : s,
         0,
       )
+      // A partial denominator can give the wrong impression about the mix.
+      // Compare the same dates across every requested non-overlapping source.
+      const included = results.filter((r) => r.surface !== 'webMultimodal')
+      const dates = Array.from({ length: w.days }, (_, i) =>
+        addDays(w.startDate, i),
+      )
+      const matched = included.length
+        ? dates.filter((day) =>
+            included.every((r) => r.available && r.uniqueDays.get(day)),
+          )
+        : []
+      const clicks = included.map((r) => ({
+        surface: r.surface,
+        clicks:
+          r.available && matched.length
+            ? round(
+                matched.reduce(
+                  (sum, d) => sum + (r.uniqueDays.get(d)?.clicks ?? 0),
+                  0,
+                ),
+                2,
+              )
+            : null,
+      }))
+      const matchedClicks = matched.length
+        ? round(
+            clicks.reduce((n, r) => n + (r.clicks ?? 0), 0),
+            2,
+          )
+        : null
+      const commonDays = {
+        days: matched.length,
+        requestedDays: w.days,
+        totalClicks: matchedClicks,
+        surfaces: clicks.map((r) => ({
+          ...r,
+          shareOfClicks:
+            r.clicks !== null && matchedClicks
+              ? round(r.clicks / matchedClicks, 4)
+              : null,
+        })),
+      }
+      if (included.length && matched.length < w.days)
+        reasons.push(
+          `Only ${matched.length} of ${w.days} current dates are shared across the selected non-overlapping surfaces. totalClicks and shareOfClicks use available observations only. See commonDays for matched coverage.`,
+        )
+      const failures = results.flatMap((r) => (r.failure ? [r.failure] : []))
       const findings: Finding[] = []
       const out = results.map((r) => {
-        if (!r.available) {
+        if (r.failure) {
+          const { code, read, recovery } = r.failure
+          const what = read === 'daily' ? 'request' : 'top-page breakdown'
+          const message =
+            code === 'HTTP 400'
+              ? `Google rejected the ${what}`
+              : `Could not read the ${what === 'request' ? 'daily totals' : what}`
           reasons.push(
-            `${r.surface}: Google rejected the request (HTTP 400). Check the request dates and search type support before interpreting missing results.`,
+            `${r.surface}: ${message} (${code}). ${recovery}${read === 'pages' ? ' Daily rows are retained.' : ''}`,
           )
+        }
+        if (!r.available) {
           return {
             surface: r.surface,
             label: SURFACE_LABEL[r.surface],
@@ -453,6 +551,8 @@ export const reports = [
             change: null,
             shareOfClicks: null,
             hasQueryData: !NO_QUERY.includes(r.surface),
+            topPagesAvailable: false,
+            topPagesAtLimit: false,
             topPages: [],
           }
         }
@@ -483,6 +583,9 @@ export const reports = [
           previous: r.previous,
           change: r.change,
           daysObserved: r.daysObserved,
+          gaps: r.gaps,
+          topPagesAvailable: !r.failure,
+          topPagesAtLimit: r.topPagesAtLimit,
           shareOfClicks:
             r.surface === 'webMultimodal' ||
             !r.daysObserved.current ||
@@ -500,6 +603,8 @@ export const reports = [
           window: { startDate: w.startDate, endDate: w.endDate, days: w.days },
           previousWindow: { startDate: p.startDate, endDate: p.endDate },
           totalClicks: round(denominator, 2),
+          commonDays,
+          failures,
           surfaces: out,
           requests,
         },
@@ -507,16 +612,14 @@ export const reports = [
         findings,
       )
       if (
-        !out.some(
-          (s) =>
-            s.available &&
-            s.current &&
-            s.current.impressions + (s.previous?.impressions ?? 0) > 0,
+        !results.some(
+          (r) =>
+            r.available && (r.daysObserved.current || r.daysObserved.previous),
         )
       ) {
         rep.coverage.status = 'unavailable'
         rep.coverage.reasons.push(
-          'Google returned no rows on any surface for this window. Check the property and dates.',
+          'No valid daily observations were available. Check failures, property access and dates.',
         )
       }
       return rep
@@ -721,6 +824,11 @@ export const reports = [
         month: '2-digit',
         day: '2-digit',
       }).format(now)
+      const currentHour = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'America/Los_Angeles',
+        hour: '2-digit',
+        hourCycle: 'h23',
+      }).format(now)
       const days = input.days ?? 10
       const startDate = addDays(today, -(days - 1))
       const result = await searchAnalytics(
@@ -739,9 +847,26 @@ export const reports = [
         result.rows
           .filter((r) => {
             const key = r.keys[0] ?? ''
-            if (!/(?:Z|[+-]..:..)$/.test(key)) return true
-            const t = Date.parse(key)
-            if (!Number.isFinite(t) || t + 3600000 <= now.valueOf()) return true
+            const date = key.slice(0, 10)
+            if (
+              /^\d{4}-\d{2}-\d{2}T/.test(key) &&
+              (date < startDate || date > today)
+            ) {
+              reasons.push(
+                'A timestamp outside the requested reporting dates was excluded.',
+              )
+              return false
+            }
+            const clock = key.slice(0, 13)
+            const t = /(?:Z|[+-]..:..)$/.test(key) ? Date.parse(key) : NaN
+            if (
+              !(
+                /^\d{4}-\d{2}-\d{2}T\d{2}$/.test(clock) &&
+                clock >= `${today}T${currentHour}`
+              ) &&
+              !(Number.isFinite(t) && t + 3600000 > now.valueOf())
+            )
+              return true
             reasons.push('An unfinished reporting hour was excluded.')
             return false
           })
@@ -755,6 +880,10 @@ export const reports = [
       if (a.skipped)
         reasons.push(
           `${a.skipped} rows had an unrecognized hour value and were left out.`,
+        )
+      if (a.repeatedHours.length)
+        reasons.push(
+          'Repeated Pacific clock labels are ambiguous. Their rows were excluded from totals and averages. Check repeatedHours and missingHours.',
         )
       if (a.latest24h && a.weekEarlier && !a.change)
         reasons.push(
@@ -777,10 +906,10 @@ export const reports = [
         reasons,
         findings,
       )
-      if (!a.latest24h) {
+      if (!a.daily.length) {
         rep.coverage.status = 'unavailable'
         rep.coverage.reasons.push(
-          'Google returned no hourly rows for this property. Hourly data exists only for recent days with traffic.',
+          'No unambiguous completed hours remained for this window. Review the timestamps and try a later read.',
         )
       }
       return rep

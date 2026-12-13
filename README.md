@@ -17,6 +17,15 @@ Omitting that flag enables the Search Console property check. An existing author
 service account can handle private reads. A listed property still needs a recognized
 role and a successful read for the operation you want. Check GA4 separately.
 
+If an audit returns a finding code, look it up locally. For example, run
+`gwg-seo reports run site.finding-guide --params '{"code":"audit-canonical"}'`.
+Check the listed URLs against their intended canonical targets before changing a
+template. A duplicate may correctly point elsewhere. Omit the code for the
+catalog in your installed version. The lookup explains the check without fetching
+a page. Use the original report to see which observations triggered it.
+
+For a failed crawler access or file check, [interpret the HTTP evidence](docs/llms-evidence.md) before editing robots.txt or removing a link.
+
 For a provider-free exercise, [analyze saved answer text](docs/manual-answers.md).
 The CLI accepts report JSON through `--params-stdin`. This keeps private inputs
 out of process arguments and shell history. It does not authorize sharing the output.

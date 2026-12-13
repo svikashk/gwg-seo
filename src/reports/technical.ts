@@ -364,6 +364,11 @@ export const reports = [
         .describe('With url: compare the latest two large crawls'),
     }),
     run: async (input, ctx) => {
+      if ((input.before === undefined) !== (input.after === undefined))
+        throw new GwgError(
+          'INVALID_INPUT',
+          'Supply both before and after IDs. To use the latest two crawls, remove both IDs and supply the start URL.',
+        )
       if (
         input.large ||
         input.before?.startsWith('large-') ||
@@ -389,7 +394,7 @@ export const reports = [
       }
       const a = await loadCrawl(ctx, before as string),
         b = await loadCrawl(ctx, after as string)
-      if (a.start !== b.start)
+      if (a.start !== b.start || (input.url && webUrl(input.url) !== a.start))
         throw new GwgError(
           'SCOPE_MISMATCH',
           'Compare crawls with the same start URL.',
@@ -431,6 +436,11 @@ export const reports = [
       const reasons: string[] = []
       if (input.snapshot) {
         const r = await loadCrawl(ctx, input.snapshot)
+        if (input.url && webUrl(input.url) !== r.start)
+          throw new GwgError(
+            'SCOPE_MISMATCH',
+            'The saved crawl has a different start URL. Check site.crawl-list before choosing a snapshot.',
+          )
         findings = r.findings
         source = input.snapshot
         if (r.coverage.status !== 'complete')

@@ -238,6 +238,30 @@ test('snapshots: history, diff, finding-urls, and crawl-watch', async () => {
     ctx(),
   )
   assert.ok(diff.data.changes.some((c) => c.field === 'indexable'))
+  const ids = { before: first.data.savedAs, after: watch.data.savedAs }
+  for (const params of [{ before: ids.before }, { after: ids.after }])
+    await assert.rejects(
+      runReport('site.crawl-compare', { url: opts.url, ...params }, ctx()),
+      { code: 'INVALID_INPUT' },
+    )
+  const explicit = await runReport(
+    'site.crawl-compare',
+    { url: opts.url, ...ids },
+    ctx(),
+  )
+  assert.deepEqual(explicit.data, diff.data)
+  await assert.rejects(
+    runReport('site.crawl-compare', { url: `${base}/other`, ...ids }, ctx()),
+    { code: 'SCOPE_MISMATCH' },
+  )
+  await assert.rejects(
+    runReport(
+      'site.finding-urls',
+      { code: 'indexing-directive', url: `${base}/other`, snapshot: ids.after },
+      ctx(),
+    ),
+    { code: 'SCOPE_MISMATCH' },
+  )
   const affected = await runReport(
     'site.finding-urls',
     { code: 'indexing-directive', snapshot: watch.data.savedAs },

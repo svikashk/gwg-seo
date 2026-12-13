@@ -125,80 +125,95 @@ export function summarizeBingKeywords(
       ...Object.keys(relatedByKeyword),
     ]),
   ]
-  return keywords.map((keyword) => {
-    const weeks = bingRows(statsByKeyword[keyword], 'GetKeywordStats')
-      .map((row) => {
-        const date = bingDay(row.Date)
-        if (
-          !date ||
-          !Number.isFinite(Date.parse(date)) ||
-          addDays(date, 0) !== date
-        )
-          throw malformed('GetKeywordStats', 'a row has no valid Date')
-        return { date, ...keywordCounts(row, 'GetKeywordStats') }
-      })
-      .sort((a, b) => a.date.localeCompare(b.date))
-    const last12 = weeks.slice(-12)
-    let trend: BingKeywordSummary['trend12Weeks'] = null
-    const exact = last12.flatMap((w) =>
-      w.impressions === null ? [] : [w.impressions],
-    )
-    const consecutive = last12.every((w, i) => {
-      const prev = last12[i - 1]
-      return !prev || addDays(prev.date, 7) === w.date
-    })
-    // A duplicate that straddles the cut-off also makes the first bucket ambiguous.
-    if (
-      exact.length >= 4 &&
-      exact.length === last12.length &&
-      consecutive &&
-      weeks.at(-13)?.date !== last12[0]?.date
-    ) {
-      const half = Math.floor(exact.length / 2)
-      const sum = (list: number[]) => list.reduce((total, n) => total + n, 0)
-      const first = sum(exact.slice(0, half))
-      const second = sum(exact.slice(-half))
-      trend = {
-        firstHalfImpressions: first,
-        secondHalfImpressions: second,
-        changePct: pctChange(first, second),
-      }
-    }
-    const relatedMap = new Map<string, BingRelatedKeyword>()
-    for (const row of bingRows(
-      relatedByKeyword[keyword],
-      'GetRelatedKeywords',
-    )) {
-      const query = row.Query
-      if (typeof query !== 'string' || !query.trim())
-        throw malformed('GetRelatedKeywords', 'a row has no Query')
-      const counts = keywordCounts(row, 'GetRelatedKeywords')
-      const key = query.trim().toLowerCase().slice(0, 200)
-      if (key === keyword.toLowerCase()) continue
-      const prev = relatedMap.get(key)
-      const candidate = { keyword: key, ...counts }
-      if (!prev || byImpressions(candidate, prev) < 0)
-        relatedMap.set(key, candidate)
-    }
-    const related = [...relatedMap.values()].sort(byImpressions)
-    return {
+  return keywords.map((keyword) => ({
+    keyword,
+    ...keywordHistory(
+      Object.hasOwn(statsByKeyword, keyword) ? statsByKeyword[keyword] : null,
+    ),
+    ...relatedKeywords(
       keyword,
-      weeks: weeks.length,
-      latestWeek: weeks.at(-1) ?? null,
-      last12Weeks: last12,
-      trend12Weeks: trend,
-      related: related.slice(0, limit),
-      relatedTotal: related.length,
-    }
+      Object.hasOwn(relatedByKeyword, keyword)
+        ? relatedByKeyword[keyword]
+        : null,
+      limit,
+    ),
+  }))
+}
+
+export function keywordHistory(rows: unknown) {
+  const weeks = bingRows(rows, 'GetKeywordStats')
+    .map((row) => {
+      const date = bingDay(row.Date)
+      if (
+        !date ||
+        !Number.isFinite(Date.parse(date)) ||
+        addDays(date, 0) !== date
+      )
+        throw malformed('GetKeywordStats', 'a row has no valid Date')
+      return { date, ...keywordCounts(row, 'GetKeywordStats') }
+    })
+    .sort((a, b) => a.date.localeCompare(b.date))
+  const last12 = weeks.slice(-12)
+  let trend: BingKeywordSummary['trend12Weeks'] = null
+  const exact = last12.flatMap((w) =>
+    w.impressions === null ? [] : [w.impressions],
+  )
+  const consecutive = last12.every((w, i) => {
+    const prev = last12[i - 1]
+    return !prev || addDays(prev.date, 7) === w.date
   })
+  // A duplicate that straddles the cut-off also makes the first bucket ambiguous.
+  if (
+    exact.length >= 4 &&
+    exact.length === last12.length &&
+    consecutive &&
+    weeks.at(-13)?.date !== last12[0]?.date
+  ) {
+    const half = Math.floor(exact.length / 2)
+    const sum = (list: number[]) => list.reduce((total, n) => total + n, 0)
+    const first = sum(exact.slice(0, half))
+    const second = sum(exact.slice(-half))
+    trend = {
+      firstHalfImpressions: first,
+      secondHalfImpressions: second,
+      changePct: pctChange(first, second),
+    }
+  }
+  return {
+    weeks: weeks.length,
+    latestWeek: weeks.at(-1) ?? null,
+    last12Weeks: last12,
+    trend12Weeks: trend,
+  }
+}
+
+export function relatedKeywords(keyword: string, rows: unknown, limit: number) {
+  const relatedMap = new Map<string, BingRelatedKeyword>()
+  for (const row of bingRows(rows, 'GetRelatedKeywords')) {
+    const query = row.Query
+    if (typeof query !== 'string' || !query.trim())
+      throw malformed('GetRelatedKeywords', 'a row has no Query')
+    const counts = keywordCounts(row, 'GetRelatedKeywords')
+    const key = query.trim().toLowerCase().slice(0, 200)
+    if (key === keyword.toLowerCase()) continue
+    const prev = relatedMap.get(key)
+    const candidate = { keyword: key, ...counts }
+    if (!prev || byImpressions(candidate, prev) < 0)
+      relatedMap.set(key, candidate)
+  }
+  const related = [...relatedMap.values()].sort(byImpressions)
+  return {
+    related: related.slice(0, limit),
+    relatedTotal: related.length,
+  }
 }
 
 export type BingPageShare = {
   url: string
   clicks: number
   impressions: number
-  share: number
-  ctr: number
+  share: number | null
+  ctr: number | null
   avgImpressionPosition: number | null
 }
 
@@ -262,8 +277,8 @@ export function summarizeQueryPages(rows: unknown): {
     .map(({ key, ...m }) => ({
       url: key,
       ...m,
-      share: round(ratio(m.impressions, impressions), 4),
-      ctr: round(ratio(m.clicks, m.impressions), 4),
+      share: impressions ? round(ratio(m.impressions, impressions), 4) : null,
+      ctr: m.impressions ? round(ratio(m.clicks, m.impressions), 4) : null,
     }))
     .sort(
       (a, b) =>

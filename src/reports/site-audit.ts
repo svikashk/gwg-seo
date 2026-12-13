@@ -129,7 +129,7 @@ export function scoreSeoAudit(input: SeoAuditInput) {
       `HTTP ${home.status}${home.redirects.length ? ` after ${home.redirects.length} redirect${home.redirects.length > 1 ? 's' : ''}` : ''}.`,
       'The page people and crawlers land on must return HTTP 200.',
     )
-  if (home)
+  if (home?.status === 200)
     add(
       'start-indexable',
       'indexing',
@@ -309,7 +309,7 @@ export function scoreSeoAudit(input: SeoAuditInput) {
   )
 
   // Structured data
-  if (home) {
+  if (home?.status === 200) {
     const t = home.structuredData.types
     add(
       'schema-home',

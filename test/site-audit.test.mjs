@@ -95,6 +95,31 @@ test('scores a small fixture site and names the failing checks', async () => {
   assert.ok(r.coverage.reasons.some((x) => /sample of up to 10/.test(x)))
 })
 
+test('an error document is not evidence of a homepage indexing directive or missing identity markup', () => {
+  const start = 'https://acme.example/'
+  const a = scoreSeoAudit({
+    start,
+    pages: [
+      {
+        url: start,
+        status: 503,
+        redirects: [],
+        robots: ['noindex'],
+        structuredData: { blocks: 0, types: [] },
+      },
+    ],
+    robotsFound: false,
+    sitemap: { url: null, urls: 0 },
+    crawlers: [],
+    robotsChecked: false,
+  })
+  assert.equal(a.score, null)
+  assert.ok(a.findings.some((f) => f.code === 'audit-start-reachable'))
+  assert.ok(
+    !a.checks.some((c) => ['start-indexable', 'schema-home'].includes(c.id)),
+  )
+})
+
 test('scoreSeoAudit gives 100 to a clean sample and skips what it cannot judge', () => {
   const p = (url) => ({
     url,

@@ -19,7 +19,7 @@ export type Baseline = {
     totals: { clicks: number; impressions: number }
     conversionPages: { url: string; clicks: number; impressions: number }[]
   }
-  audit?: { url: string; score: number }
+  audit?: { url: string; projectUrl?: string; maxPages?: number; score: number }
 }
 export type Profile = {
   project: string
@@ -37,7 +37,13 @@ export type Profile = {
   outcomeGoal?: OutcomeGoal | null
   baseline?: Baseline
   baselines?: Baseline[]
-  lastAudit?: { at: string; score: number }
+  lastAudit?: {
+    at: string
+    url?: string
+    projectUrl?: string
+    maxPages?: number
+    score: number
+  }
   updatedAt?: string
 }
 export function emptyProfile(project: string): Profile {
