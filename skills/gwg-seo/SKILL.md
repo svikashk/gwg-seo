@@ -22,14 +22,16 @@ Pick reports by question:
   `search.update-impact`, `search.update-winners-losers`, `site.crawl-compare`.
 - Indexing: `index.inspect`, `index.action-plan` (URL Inspection quota is small).
 - AI visibility: `ai.crawlability`, `ai.answerability`, `ai.llms-txt-check`,
-  `ai.entity-signals`, `search.ai-referrals`, `search.ai-features` (AI Overviews
+  `ai.entity-signals`, `ai.entity-graph` (Google Knowledge Graph entity match,
+  needs GOOGLE_API_KEY), `search.ai-referrals`, `search.ai-features` (AI Overviews
   and AI Mode clicks and impressions per page from Search Console); prompt tests
   via `ai.prompt-run`.
 - Keywords and links: `keywords.*`, `links.*` (DataForSEO), `bing.overview`,
   `keywords.ai-overview`.
 - Deeper technical: `site.schema-validate`, `site.hreflang`,
   `site.canonicals`, `site.freshness`, `site.link-suggestions`,
-  `site.render-compare` (needs Playwright).
+  `site.render-compare` (needs Playwright), `site.cwv-history` (field Core Web
+  Vitals trend from the Chrome UX Report, needs GOOGLE_API_KEY).
 - AI crawlers in logs: `site.access-logs` with `verify`, `site.ai-bot-fetches`.
 - Agent traffic: run `search.agent-queries` first on sites with heavy zero-click
   impressions; pass `"audience": "human"` to other search reports to analyze

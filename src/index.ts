@@ -29,6 +29,16 @@ export type { ReportId, RunContext } from './registry.js'
 export { describeReport, listReports, runReport } from './registry.js'
 export { renderReport } from './render.js'
 export { classifyQuery } from './reports/deep-search-classify.js'
+export type {
+  CruxHistorySummary,
+  CwvMetricSummary,
+  EntitySummary,
+  KgEntity,
+} from './reports/google-key-analysis.js'
+export {
+  summarizeCruxHistory,
+  summarizeEntities,
+} from './reports/google-key-analysis.js'
 export type { AiFeaturesInput } from './reports/search-ai-analysis.js'
 export { analyzeAiFeatures } from './reports/search-ai-analysis.js'
 export type { Project } from './store.js'

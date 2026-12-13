@@ -6,6 +6,7 @@ import { reports as deepOffsite } from './reports/deep-offsite.js'
 import { reports as deepRender } from './reports/deep-render.js'
 import { reports as deepSearch } from './reports/deep-search.js'
 import { reports as deepSite } from './reports/deep-site.js'
+import { reports as googleKey } from './reports/google-key.js'
 import { reports as keywords } from './reports/keywords.js'
 import { reports as search } from './reports/search.js'
 import { reports as searchAi } from './reports/search-ai.js'
@@ -27,6 +28,7 @@ for (const definition of [
   ...deepSite,
   ...deepOffsite,
   ...deepRender,
+  ...googleKey,
 ]) {
   if (catalog.has(definition.id))
     throw new Error(`Duplicate report id ${definition.id}`)

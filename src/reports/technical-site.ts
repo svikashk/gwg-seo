@@ -3,7 +3,8 @@ import { CrawlSession, crawlCore } from '../crawl.js'
 import type { Page } from '../html.js'
 import { type Finding, failure, GwgError, report, webUrl } from '../model.js'
 import { Network } from '../network.js'
-import { credential, providerJson } from '../providers/http.js'
+import { pagespeedKey } from '../providers/google-key.js'
+import { providerJson } from '../providers/http.js'
 import type { RunContext } from './shared.js'
 import { compactPage } from './technical-crawl.js'
 
@@ -304,14 +305,11 @@ export async function performance(
   input: { urls: string[]; strategies?: ('mobile' | 'desktop')[] },
   ctx: RunContext,
 ) {
-  let key = ''
-  try {
-    key = credential(ctx.env, 'PAGESPEED_API_KEY', '')
-  } catch {}
+  const key = pagespeedKey(ctx.env)
   const reasons: string[] = key
     ? []
     : [
-        'No PAGESPEED_API_KEY set; keyless PageSpeed Insights quota is small and may refuse requests.',
+        'No PAGESPEED_API_KEY or GOOGLE_API_KEY set; keyless PageSpeed Insights quota is small and may refuse requests.',
       ]
   const findings: Finding[] = []
   const results: unknown[] = []

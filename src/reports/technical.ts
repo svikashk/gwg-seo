@@ -405,7 +405,7 @@ export const reports = [
     category: 'site',
     requires: ['pagespeed'],
     description:
-      'PageSpeed Insights lab metrics and Chrome UX Report field Core Web Vitals for up to 5 URLs, mobile and desktop. Optional PAGESPEED_API_KEY.',
+      'PageSpeed Insights lab metrics and Chrome UX Report field Core Web Vitals for up to 5 URLs, mobile and desktop. Optional PAGESPEED_API_KEY (falls back to GOOGLE_API_KEY).',
     schema: z.strictObject({
       urls: z.array(url).min(1).max(5),
       strategies: z

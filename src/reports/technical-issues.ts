@@ -3,6 +3,7 @@ import { issues as deepOffsite } from './deep-offsite-issues.js'
 import { issues as deepRender } from './deep-render-issues.js'
 import { issues as deepSearch } from './deep-search-issues.js'
 import { issues as deepSite } from './deep-site-issues.js'
+import { issues as googleKey } from './google-key.js'
 import type { IssueEntry as Entry } from './shared.js'
 
 const row = (
@@ -689,6 +690,7 @@ export const ISSUES: Entry[] = [
   ...deepSite,
   ...deepOffsite,
   ...deepRender,
+  ...googleKey,
 ].sort((a, b) => a.code.localeCompare(b.code))
 
 export async function explainIssue(input: { code?: string }) {
