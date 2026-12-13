@@ -17,7 +17,19 @@ import { LocalStore, runReport } from '../dist/index.js'
 import { createSite } from './synthetic-site.mjs'
 
 if (process.send) {
-  process.once('message', async ({ root, options }) => {
+  process.once('message', async ({ root, options, job }) => {
+    if (job === 'canonicals') {
+      const start = Date.now()
+      const { data } = await runReport('site.canonicals', options, {
+        store: new LocalStore(root),
+      })
+      process.send({
+        data,
+        ms: Date.now() - start,
+        maxRssKiB: process.resourceUsage().maxRSS,
+      })
+      return
+    }
     const context = {
       store: new LocalStore(root),
       network: { allowPrivate: true },
@@ -44,14 +56,34 @@ if (process.send) {
   let worker,
     requests = 0
   const killAt = Math.floor(truth.records * 0.37)
-  const server = createServer(site.handler(() => url.slice(0, -1), hits))
+  // Only the recovery benchmark opts in. Canonicals leave the shop's link
+  // graph and sitemap untouched, including every deliberately orphaned page.
+  const canonicalTargets = new Map([
+    ['/p/44/', ['/p/44/']],
+    ['/p/45/', ['/p/46/']], // Feeds the cycle but isn't part of it.
+    ['/p/46/', ['/p/47/']],
+    ['/p/47/', ['/p/48/']],
+    ['/p/48/', ['/p/46/']],
+    ['/p/60/', ['/p/44/', '/p/1/']],
+    ['/p/61/', ['mailto:invalid@example.test']],
+    ['/p/62/', ['/p/5/']],
+    ['/p/63/', ['/old/5/']],
+    ['/p/64/', ['/unseen/']],
+    ['/p/65/', ['/gone/3/']],
+    ['/p/66/', ['/private/a/']],
+  ])
+  for (let i = 22; i < 44; i++)
+    canonicalTargets.set(`/p/${i}/`, [`/p/${i + 1}/`])
+  const server = createServer(
+    site.handler(() => url.slice(0, -1), hits, canonicalTargets),
+  )
   server.on('request', () => {
     if (++requests === killAt) worker.kill('SIGKILL')
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const url = `http://127.0.0.1:${server.address().port}/`
-  const run = async (options) => {
+  const run = async (options, job = 'crawl') => {
     worker = fork(fileURLToPath(import.meta.url), [], {
       execArgv: ['--max-old-space-size=384'],
     })
@@ -59,7 +91,7 @@ if (process.send) {
     worker.on('message', (m) => {
       message = m
     })
-    worker.send({ root, options })
+    worker.send({ root, options, job })
     const [code, signal] = await once(worker, 'exit')
     return { code, signal, message }
   }
@@ -122,6 +154,68 @@ if (process.send) {
     }
     assert.equal(seen.size, truth.records)
     assert(duplicateHits <= concurrency)
+    // A fresh worker isolates saved analysis time and memory from graph runs.
+    const beforeCanonicals = requests
+    const analysis = await run(
+      { crawlId: data.crawlId, limit: 50, problemsOnly: true },
+      'canonicals',
+    )
+    assert.equal(analysis.code, 0)
+    assert.equal(requests, beforeCanonicals)
+    const { data: saved, ms, maxRssKiB: workerPeakKiB } = analysis.message
+    assert.equal(saved.records, truth.records)
+    assert.equal(saved.pagesFetched, truth.ok)
+    assert.equal(saved.legacyPages, 0)
+    assert.deepEqual(saved.counts, {
+      none: truth.ok - 34,
+      self: 1,
+      other: 1,
+      chain: 21,
+      loop: 4,
+      multiple: 1,
+      invalid: 1,
+      noindex: 1,
+      redirects: 1,
+      unknown: 1,
+      error: 1,
+      blocked: 1,
+    })
+    const rows = new Map(
+      saved.pages.map((row) => [new URL(row.url).pathname, row]),
+    )
+    const examples = {
+      chain: '/p/22/',
+      feeder: '/p/45/',
+      loop: '/p/46/',
+      multiple: '/p/60/',
+      invalid: '/p/61/',
+      noindex: '/p/62/',
+      redirects: '/p/63/',
+      unknown: '/p/64/',
+      error: '/p/65/',
+      blocked: '/p/66/',
+    }
+    for (const [kind, path] of Object.entries(examples))
+      assert.equal(
+        rows.get(path)?.status,
+        kind === 'feeder' ? 'loop' : kind,
+        path,
+      )
+    assert.equal(rows.get(examples.chain).canonicalHops, 22)
+    assert.equal(new URL(rows.get(examples.chain).finalUrl).pathname, '/p/44/')
+    assert.equal(rows.get(examples.feeder).inCycle, false)
+    assert.equal(rows.get(examples.loop).inCycle, true)
+    assert.equal(rows.get(examples.loop).cycleLength, 3)
+    const canonicalAnalysis = {
+      ms,
+      workerPeakKiB,
+      requests: requests - beforeCanonicals,
+      records: saved.records,
+      pagesFetched: saved.pagesFetched,
+      legacyPages: saved.legacyPages,
+      counts: saved.counts,
+      examples,
+    }
     const beforePreview = requests
     const previewStart = Date.now()
     const preview = await runReport(
@@ -202,6 +296,7 @@ if (process.send) {
           iterations: graph.iterations,
           residual: graph.residual,
           actual,
+          canonicalAnalysis,
           renderPreview,
         },
         null,

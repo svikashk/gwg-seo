@@ -96,6 +96,11 @@ Pick reports by question:
   `site.canonicals`, `site.freshness`, `site.link-suggestions`,
   `site.render-compare` (needs Playwright), `site.cwv-history` (field Core Web
   Vitals trend from the Chrome UX Report, needs GOOGLE_API_KEY).
+- For preferred URLs in a completed crawl, run `site.canonicals` with
+  `crawlId` and `problemsOnly:true`. Follow `nextOffset` as `offset`.
+  Count distinct loop members using `inCycle`. Separate absent evidence,
+  legacy records, robots blocks and observed HTTP errors. Verify the intended
+  destination before suggesting a change. Use a fresh crawl after deployment.
 - For a completed large crawl, preview `site.render-compare` locally with the
   exact start URL, `crawlId` and a small `maxPages`. Use the full result to show
   the selected pages and network limits. Each new `templateOffset` needs its

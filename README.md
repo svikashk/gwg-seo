@@ -176,6 +176,8 @@ node dist/cli.js reports run site.crawl-large --params '{"url":"https://www.exam
 node dist/cli.js reports run site.link-equity --params '{"url":"https://www.example.com/","importantUrls":["https://www.example.com/pricing/"]}'
 ```
 
+Run `site.canonicals` with the completed `crawlId` and `problemsOnly:true` to trace preferred URLs without another fetch. Check `inCycle` before counting loop members. Inspect `reason` on unknown destinations and follow `nextOffset` for more rows.
+
 The disk-backed crawl writes page CSV and JSONL files plus summary JSON, Markdown and CSV in the local store. The [large crawl guide](docs/large-crawl.md) covers limits, crawler log verification, snapshot comparisons, an agent prompt and the reproducible 100,804-record local crash and recovery test.
 
 ## Which action counts as a conversion?
@@ -241,7 +243,7 @@ keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both option
 | `site.ai-bot-fetches` | local-file, web | Compare exact sitemap addresses with logged GET 200 responses. Separate claimed and verified AI traffic, unsuccessful requests, dates and restrictions under current robots rules. Optional IP verification. |
 | `site.bot-access` | web | Evaluate robots.txt for major search and AI crawlers (Googlebot, Bingbot, GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, Google-Extended, and more) across chosen paths. |
 | `site.broken-url-redirects` | web | Find broken internal URLs (from a crawl and, optionally, Search Console pages with impressions) and suggest redirect targets among live pages. |
-| `site.canonicals` | web | Find canonical chains and loops, canonicals to redirected, noindex, error, or robots-blocked URLs, protocol/host/trailing-slash mismatches, non-canonical sitemap URLs, and internal links to non-canonical URLs. |
+| `site.canonicals` | web | Check canonical chains, loops, conflicts, redirects, noindex, errors, blocked targets, URL mismatches, sitemaps and internal links. Use crawlId for an offline graph of a completed large crawl including HTTP Link declarations. |
 | `site.crawl` | web | Crawl same-origin HTML links under page, depth, robots, request, and byte limits. Optionally seeds from sitemaps declared in robots.txt. Includes duplicate-title observations. |
 | `site.crawl-budget` | local-file, snapshots, web | Join a saved large crawl with a local access log: verified Google and Bing crawler requests by URL template and depth, important URLs attempted and served a direct 2xx GET, separate 3xx/4xx/5xx counts, and requests for noindex and parameter URLs. |
 | `site.crawl-compare` | snapshots | Compare two saved crawls: added/removed pages, status, title, canonical, and indexing changes, plus new and absent findings. Pass two IDs, or a url to compare its latest two. Large crawls are compared by streaming from disk. |

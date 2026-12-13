@@ -107,7 +107,7 @@ export function createSite(target = 100_000) {
     return `/p/${cat * perCat + (p - 1) * perPage + offset}/`
   }
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-  function html(path) {
+  function html(path, targets = []) {
     const pg = page(path)
     if (!pg) return { status: 404, body: notFound }
     if (pg.status !== 200)
@@ -117,12 +117,18 @@ export function createSite(target = 100_000) {
         body: pg.status === 404 ? notFound : '',
       }
     const body = pg.bodyKey
+    const canonicals = targets
+      .map(
+        (href) =>
+          `<link rel="canonical" href="${esc(href).replace(/"/g, '&quot;')}">`,
+      )
+      .join('')
     const items = pg.links
       .map((l) => `<li><a href="${l}">${linkText(l)}</a></li>`)
       .join('')
     return {
       status: 200,
-      body: `<!doctype html><html lang="en"><head><title>${esc(pg.title)}</title><meta name="description" content="${esc(pg.description)}">${pg.noindex ? '<meta name="robots" content="noindex">' : ''}</head><body><h1>${esc(heading(body))}</h1><p>${esc(paragraph(body))}</p><ul>${items}</ul></body></html>`,
+      body: `<!doctype html><html lang="en"><head><title>${esc(pg.title)}</title><meta name="description" content="${esc(pg.description)}">${pg.noindex ? '<meta name="robots" content="noindex">' : ''}${canonicals}</head><body><h1>${esc(heading(body))}</h1><p>${esc(paragraph(body))}</p><ul>${items}</ul></body></html>`,
     }
   }
   const notFound =
@@ -228,7 +234,7 @@ export function createSite(target = 100_000) {
   }
 
   /** Request handler; `hits` counts requests per path. */
-  function handler(base, hits) {
+  function handler(base, hits, canonicalTargets) {
     const urls = sitemapUrls()
     return (req, res) => {
       const path = new URL(req.url, 'http://x').pathname
@@ -260,7 +266,7 @@ export function createSite(target = 100_000) {
           `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${body}</urlset>`,
         )
       }
-      const out = html(path)
+      const out = html(path, canonicalTargets?.get(path))
       const headers = { 'Content-Type': 'text/html; charset=utf-8' }
       if (out.location) headers.Location = out.location
       res.writeHead(out.status, headers)

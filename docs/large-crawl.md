@@ -44,7 +44,7 @@ The crawler appends new URLs, then graph edges, then the page record. On process
 | Orphan candidate | An indexable sitemap URL has zero incoming followed links or redirects from the observed graph. Check navigation, rendered links and canonical targets before adding a link. |
 | Duplicate content | Two 200 HTML pages share a normalized body-text fingerprint. Compare the visible product information and query intent before consolidating. Empty or truncated bodies are excluded. |
 | Chain | Two or more redirect hops. Check the final status and update the source links directly when the destination is correct. A missing final status means the destination is unconfirmed. |
-| `indexable` | HTTP 200 HTML with no observed noindex and no first canonical pointing elsewhere. Use URL Inspection for Google's actual indexing decision. |
+| `indexable` | HTTP 200 HTML with no observed noindex and no single usable canonical pointing elsewhere. Inspect ambiguous declarations separately. Use URL Inspection for Google's actual indexing decision. |
 
 The summary groups duplicate titles and descriptions by the extracted value, capped at 500 characters. URL and text joins use 64-bit fingerprints. Hash collisions are possible. Validate high-impact decisions against the original pages. The summary keeps examples, while the page files cover every recorded URL. JavaScript does not run. Use `site.render-compare` on representative templates if raw HTML omits links or copy.
 
@@ -81,6 +81,28 @@ I ran a second check on a two-page shop in Chrome. The homepage stayed the same.
 
 Reproduce the two checks in a source checkout with `node scripts/crawl-benchmark.mjs 100200` and `GWG_SEO_BROWSER_CHANNEL=chrome node scripts/verify-render-sample.mjs`. The second command needs local Playwright with WebSocket routing and installed Chrome. Neither test measures search engine indexing.
 
+
+### Trace canonical paths without visiting the site again
+
+Use the ID of a completed run in the same local store.
+
+```sh
+node dist/cli.js reports run site.canonicals --params '{"crawlId":"REPLACE_WITH_LARGE_ID","problemsOnly":true,"limit":25}' --format json
+```
+
+I tested this on a synthetic catalog with 100,804 saved records. The report inspected 100,202 successful HTML sources. I planted 34 declarations or declaration problems, including a 22-hop path from `/p/22/` to `/p/44/`. It returned 21 chain rows. The last hop was a direct preference and the destination pointed to itself. Four paths led to a loop. Only three pages had `inCycle:true`. I would fix the three competing declarations first and check the fourth page again before editing it.
+
+| Evidence | Decision |
+| --- | --- |
+| `canonicalHops` and `redirectHops` | Follow each type separately until the first repeat or terminal. A self-reference adds zero hops. A declared hop to an unseen URL counts even when the response is missing. |
+| `unknown` with `reason` | A target may be external, absent, unreachable, unsupported or ambiguous. Check it in its own scope. A null final URL does not show an HTTP error. |
+| `error`, `blocked` or `noindex` | Inspect the recorded HTTP status, the robots policy for the intended crawler or the directive on the path. A self-reference can also carry a noindex finding. |
+| `multiple` or `invalid` | Compare HTML with HTTP Link values. Check for a duplicate emitted by a CDN before changing the page template. The graph stops here. |
+| `inlinks` | Count distinct successful HTML sources linking internally to this URL within the captured graph. Repeated, self, nofollow and redirect edges add nothing. |
+
+The JSON counts cover all eligible sources. `matched` applies the optional problems filter. Detailed findings and CSV exports cover the returned rows. Use `nextOffset` as the next `offset` until null. The default is 25 and the maximum is 50. Keep the crawl ID and filter unchanged. Never add the global totals from successive pages together.
+
+New records count up to ten HTML declarations plus applicable HTTP Link declarations. Relative headers resolve against the response URL. Anchored header values are skipped. Legacy records saved only the first usable HTML URL. Inspect `legacyPages` before comparing captures. This local analysis uses the saved 64-bit URL fingerprints and excludes JavaScript changes and search engine selection. Live `url` or `urls` mode checks HTML and may probe targets. Keep live settings out of saved requests.
 
 ## 03 / Decide where internal links might help
 

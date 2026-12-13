@@ -3,6 +3,26 @@ import type { IssueEntry } from './shared.js'
 /** Finding codes emitted by deep-site reports, for site.finding-guide. */
 export const issues: IssueEntry[] = [
   {
+    code: 'canonical-invalid',
+    meaning:
+      'A canonical declaration could not be resolved to a usable web URL.',
+    whyItMatters: 'The preferred URL may be unclear.',
+    verify:
+      'Check the href, base and response Link header. Supply one HTTP or HTTPS URL without credentials.',
+    falsePositives: 'GWG also rejects URLs longer than 4096 characters.',
+  },
+  {
+    code: 'canonical-unverified',
+    meaning:
+      'The saved crawl could not establish a unique canonical destination.',
+    whyItMatters:
+      'There is insufficient evidence to classify the target as healthy or broken.',
+    verify:
+      'Check the target in its own scope and inspect redirects and any conflicting declarations.',
+    falsePositives:
+      'External or intentionally excluded destinations may be valid.',
+  },
+  {
     code: 'canonical-chain',
     meaning: 'A page canonicalizes to a URL that canonicalizes somewhere else.',
     whyItMatters:

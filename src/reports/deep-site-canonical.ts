@@ -8,6 +8,7 @@ import {
   readSitemaps,
   sortFindings,
 } from './deep-site-lib.js'
+import { type SavedOptions, savedCanonicals } from './saved-canonicals.js'
 import type { RunContext } from './shared.js'
 import { Prober } from './technical-links.js'
 
@@ -18,9 +19,10 @@ const slashless = (u: string) => {
 }
 
 export async function canonicalReport(
-  input: AcquireInput & { maxTargets?: number },
+  input: AcquireInput & SavedOptions & { maxTargets?: number },
   ctx: RunContext,
 ) {
+  if (input.crawlId) return savedCanonicals(input.crawlId, input, ctx)
   const acquired = await acquire(input, ctx, {})
   const { pages, reasons } = acquired
   const byUrl = aliases(pages)
@@ -28,7 +30,8 @@ export async function canonicalReport(
   const canonicalOf = new Map<string, string>()
   for (const p of pages) {
     const c = p.canonicals[0]
-    if (c) canonicalOf.set(p.url, c)
+    if (c && (p.canonicalElements ?? p.canonicals.length) === 1)
+      canonicalOf.set(p.url, c)
   }
   // Probe canonical targets that were not crawled.
   const uncrawled = [...new Set(canonicalOf.values())]
@@ -50,7 +53,23 @@ export async function canonicalReport(
   for (const p of pages) {
     const c = canonicalOf.get(p.url)
     if (!c) {
-      rows.push({ url: p.url, canonical: '', status: 'none' })
+      const count = p.canonicalElements ?? p.canonicals.length
+      if (count)
+        findings.push(
+          finding(
+            count > 1 ? 'multiple-canonicals' : 'canonical-invalid',
+            p.url,
+            count > 1
+              ? 'Several HTML canonical declarations.'
+              : 'Could not resolve the HTML canonical.',
+            'Check the HTML and publish one usable preferred URL.',
+          ),
+        )
+      rows.push({
+        url: p.url,
+        canonical: '',
+        status: count > 1 ? 'multiple' : count ? 'invalid' : 'none',
+      })
       continue
     }
     let status = c === p.url ? 'self' : 'other'
@@ -124,15 +143,17 @@ export async function canonicalReport(
       if (crawled.url !== p.url && next && next !== crawled.url) {
         // Follow the chain to detect a loop.
         const seen = [p.url, crawled.url]
+        const visited = new Set(seen)
         let cur: string | undefined = next
         let loop = false
-        while (cur && seen.length < 10) {
+        while (cur) {
           const at: string = byUrl.get(cur)?.url ?? cur
-          if (seen.includes(at)) {
+          if (visited.has(at)) {
             loop = true
             break
           }
-          seen.push(at)
+          visited.add(at)
+          if (seen.length < 10) seen.push(at)
           const n = canonicalOf.get(at)
           cur = n && n !== at ? n : undefined
         }
@@ -141,7 +162,7 @@ export async function canonicalReport(
           finding(
             loop ? 'canonical-loop' : 'canonical-chain',
             p.url,
-            `${loop ? 'Canonical loop' : 'Canonical chain'}: ${seen.join(' -> ')}.`,
+            `${loop ? 'Canonical loop' : 'Canonical chain'}: ${seen.join(' -> ')}${visited.size > seen.length ? ' (first 10 URLs shown)' : ''}.`,
             'Point every page directly at the final canonical URL.',
             'error',
           ),

@@ -20,6 +20,8 @@ function mainTable(r: Report): {
   columns?: string[]
 } {
   const d = fields(r)
+  if (r.id === 'site.canonicals' && d.crawlId && rows(d.pages))
+    return { key: 'Canonical paths', items: d.pages }
   if (r.id === 'site.cwv-history' && record(d.sample)) {
     const analysis = d.analysis
     if (record(analysis) && rows(analysis.rows)) {

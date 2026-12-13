@@ -11,6 +11,7 @@ export type Page = {
   description: string
   language: string
   headings: string[]
+  canonicalElements?: number
   canonicals: string[]
   robots: string[]
   links: { url: string; text: string; nofollow: boolean }[]
@@ -84,8 +85,9 @@ export function inspectHtml(
           .includes('nofollow'),
       })
   }
-  const canonicals = collect('link[rel~="canonical" i]', 10)
-    .map((a) => absolute(a.getAttribute('href')))
+  const declarations = collect('link[rel~="canonical" i]', 10)
+  const canonicals = declarations
+    .map((a) => absolute(a.getAttribute('href')?.trim() ?? null))
     .filter((x): x is string => !!x)
   const hreflang: Page['hreflang'] = collect(
     'link[rel~="alternate" i][hreflang][href]',
@@ -232,6 +234,7 @@ export function inspectHtml(
     description,
     language: text(document.documentElement?.lang, 40),
     headings,
+    canonicalElements: declarations.length,
     canonicals,
     robots,
     links,

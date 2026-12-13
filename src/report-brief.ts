@@ -20,7 +20,7 @@ const fields = `
   months conversion highestPositiveContribution notes dailyAverages matchedQueries hiddenQueries
   protocol authorized port registeredAt ageDays httpStatus asOf formFactor
   robotsStatus userAgent sitemapUrls sitemapUrlsLinked linksComplete sitemapComplete
-  crawlId nodes edges pagesCrawled parsed verified inspected usable keyVerified urlCount
+  crawlId records pagesFetched findingCounts matched nextOffset legacyPages nodes edges pagesCrawled parsed verified inspected usable keyVerified urlCount
   requested measured unknown found top3 meanRankWhenFound dimensionHeaders metricHeaders
   unverified unknownPermissions beforeId afterId current previous
 `

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { largeId } from './crawl-large.js'
 import { canonicalReport } from './deep-site-canonical.js'
 import {
   freshnessReport,
@@ -59,10 +60,48 @@ export const reports = [
     category: 'site',
     requires: ['web'],
     description:
-      'Find canonical chains and loops, canonicals to redirected, noindex, error, or robots-blocked URLs, protocol/host/trailing-slash mismatches, non-canonical sitemap URLs, and internal links to non-canonical URLs.',
+      'Check canonical chains, loops, conflicts, redirects, noindex, errors, blocked targets, URL mismatches, sitemaps and internal links. Use crawlId for an offline graph of a completed large crawl including HTTP Link declarations.',
     schema: z
-      .strictObject({ ...scope, maxTargets })
-      .refine(needsScope, scopeMessage),
+      .strictObject({
+        ...scope,
+        maxTargets,
+        crawlId: largeId.optional(),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe('Saved rows per page, default 25'),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .max(1000000)
+          .optional()
+          .describe('Skip this many matching saved rows'),
+        problemsOnly: z
+          .boolean()
+          .optional()
+          .describe('Only saved pages with findings'),
+      })
+      .refine(
+        (v) =>
+          v.crawlId
+            ? [
+                v.urls,
+                v.maxDepth,
+                v.maxPages,
+                v.seedSitemaps,
+                v.maxTargets,
+              ].every((x) => x === undefined)
+            : needsScope(v) &&
+              [v.limit, v.offset, v.problemsOnly].every((x) => x === undefined),
+        {
+          message:
+            'Use url or urls for a live check. Use crawlId with optional start url, limit, offset and problemsOnly for saved analysis.',
+        },
+      ),
     run: (input, ctx) => canonicalReport(input, ctx),
   }),
   define({

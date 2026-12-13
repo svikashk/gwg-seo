@@ -12,6 +12,7 @@ import {
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { CrawlSession, parseSitemap } from './crawl.js'
+import { httpCanonicals } from './hreflang-links.js'
 import { inspectHtml } from './html.js'
 import {
   Buckets,
@@ -92,6 +93,9 @@ export type LargePage = {
   description: string
   h1: number
   canonical: string
+  canonicalCount?: number
+  canonicalHttp?: number
+  canonicalInvalid?: boolean
   robots: string
   ix: Indexability
   words: number
@@ -816,7 +820,19 @@ async function runCrawl(
           { keepText: true },
         )
         const robots = page.robots.join(', ').slice(0, 200)
-        const canonical = page.canonicals[0] ?? ''
+        const http = httpCanonicals(response.headers.link ?? '', item.url)
+        if (http.omitted)
+          notes.add(
+            'Malformed or anchored HTTP Link values were omitted from canonical checks.',
+          )
+        const elements = page.canonicalElements ?? page.canonicals.length
+        const canonicalCount = elements + http.count
+        const canonicalInvalid =
+          http.invalid || elements !== page.canonicals.length
+        const canonical =
+          canonicalCount === 1 && !canonicalInvalid
+            ? (page.canonicals[0] ?? http.first)
+            : ''
         const links: string[] = []
         for (const link of page.links) {
           if (link.nofollow || new URL(link.url).origin !== meta.origin)
@@ -841,6 +857,9 @@ async function runCrawl(
             description: page.description,
             h1: page.headings.length,
             canonical,
+            canonicalCount,
+            canonicalInvalid,
+            canonicalHttp: http.count,
             robots,
             ix: classify({
               status,

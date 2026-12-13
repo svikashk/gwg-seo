@@ -38,18 +38,7 @@ export function httpAlternates(header: string, base: string) {
       omitted = true
       continue
     }
-    const params = new Map<string, string[]>()
-    for (const field of splitLinks(part.slice(end + 1), ';').parts) {
-      const eq = field.indexOf('=')
-      if (eq < 1) continue
-      const key = field.slice(0, eq).trim().toLowerCase()
-      let val = field.slice(eq + 1).trim()
-      if (val.startsWith('"') && val.endsWith('"'))
-        val = val.slice(1, -1).replace(/\\(.)/g, '$1')
-      const values = params.get(key) ?? []
-      values.push(val)
-      params.set(key, values)
-    }
+    const params = parameters(part.slice(end + 1))
     if (
       !params.get('rel')?.[0]?.toLowerCase().split(/\s+/).includes('alternate')
     )
@@ -72,4 +61,58 @@ export function httpAlternates(header: string, base: string) {
     }
   }
   return { links, omitted }
+}
+
+function parameters(raw: string) {
+  const params = new Map<string, string[]>()
+  for (const field of splitLinks(raw, ';').parts) {
+    const eq = field.indexOf('=')
+    if (eq < 1) continue
+    const key = field.slice(0, eq).trim().toLowerCase()
+    let val = field.slice(eq + 1).trim()
+    if (val.startsWith('"') && val.endsWith('"'))
+      val = val.slice(1, -1).replace(/\\(.)/g, '$1')
+    const values = params.get(key) ?? []
+    values.push(val)
+    params.set(key, values)
+  }
+
+  return params
+}
+
+/** Resolve relative headers against the response, independently of HTML base. */
+export function httpCanonicals(header: string, base: string) {
+  const { parts, incomplete } = splitLinks(header, ',')
+  let count = 0,
+    invalid = false,
+    first = '',
+    omitted = incomplete
+  for (const part of parts) {
+    const end = part.indexOf('>')
+    if (end < 1 || part[0] !== '<') {
+      if (/canonical/i.test(part)) omitted = true
+      continue
+    }
+    const params = parameters(part.slice(end + 1))
+    const rel = params.get('rel') ?? []
+    if (!rel.some((r) => r.toLowerCase().split(/\s+/).includes('canonical')))
+      continue
+    if (params.has('anchor')) {
+      omitted = true
+      continue
+    }
+    count++
+    const href = part.slice(1, end).trim()
+    if (!href || rel.length !== 1) {
+      invalid = true
+      continue
+    }
+    try {
+      const url = webUrl(href, base)
+      if (!first) first = url
+    } catch {
+      invalid = true
+    }
+  }
+  return { count, invalid, first, omitted }
 }
