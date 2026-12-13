@@ -48,6 +48,7 @@ import {
   nameKey,
   ownsHost,
 } from './entity-mentions.js'
+import { analyzeQueryTrace } from './query-trace.js'
 import type { RunContext } from './shared.js'
 
 export const CAPTURE_SURFACES = [
@@ -276,6 +277,7 @@ export type Research = {
   skippedCalls?: number
   evidenceTiers?: typeof EVIDENCE_TIERS
   samplingStats?: SamplingRow[]
+  fanOut?: ReturnType<typeof analyzeQueryTrace>
   estimatedCost?: CostEstimate
   usage?: Record<
     string,
@@ -1099,13 +1101,59 @@ export async function runResearch(input: ResearchInput, ctx: RunContext) {
     ...(googleAi ? { googleAi } : {}),
   }
   reviewPage(research)
+  research.fanOut = analyzeQueryTrace(research)
+  if (answers.some((a) => a.queryTraceLimited)) reasons.push(TRACE_LIMIT_NOTE)
   return { research, reasons }
+}
+
+const TRACE_LIMIT_NOTE =
+  'A query trace was partial or malformed. Only complete disclosed strings count. Inspect queryTraceLimited on each attempt. Missing wording cannot establish that a search did not happen.'
+
+// Old saves can include stale traces on a row already marked unconfirmed.
+// Retain independent answer evidence and ignore all search signals on that
+// row. An explicit conflicting capture or model-only claim is invalid.
+function savedFanOut(r: Research, notes?: string[]) {
+  let excluded = 0
+  const answers = r.answers.map((a) => {
+    if (a.mode !== 'search' || a.searchObserved !== false) return a
+    if (
+      a.queryFanOut?.length ||
+      a.searchCalls ||
+      a.evidence?.citedSources?.length ||
+      a.evidence?.retrievedSources?.length ||
+      a.evidence?.verifiedCitations?.length
+    )
+      excluded++
+    return { ...a, queryFanOut: null, searchCalls: null, evidence: undefined }
+  })
+  if (excluded)
+    notes?.push(
+      'Excluded stale search evidence on unconfirmed saved answers. Review the original attempts before comparing traces.',
+    )
+  if (
+    r.answers.some((a) => a.queryTraceLimited) &&
+    !notes?.includes(TRACE_LIMIT_NOTE)
+  )
+    notes?.push(TRACE_LIMIT_NOTE)
+  try {
+    const result = analyzeQueryTrace({ ...r, answers })
+    if (result.summary.limited && !notes?.includes(TRACE_LIMIT_NOTE))
+      notes?.push(TRACE_LIMIT_NOTE)
+    return result
+  } catch (err) {
+    throw new GwgError(
+      'SNAPSHOT_INVALID',
+      err instanceof Error
+        ? err.message
+        : 'Check the saved provider query trace.',
+    )
+  }
 }
 
 // A schedule may have holes. An answer and a failure for the same attempt,
 // or two answers with the same identity, make every derived rate ambiguous.
 // Older one-shot runs did not record sample numbers or a search mode.
-export function validateSampleSlots(r: Research) {
+export function validateSampleSlots(r: Research, notes?: string[]) {
   const invalid = (reason: string): never => {
     throw new GwgError(
       'SNAPSHOT_INVALID',
@@ -1243,6 +1291,7 @@ export function validateSampleSlots(r: Research) {
       continue
     claim(f)
   }
+  return savedFanOut(r, notes)
 }
 
 export function unresolvedOverlap(r: Research) {
@@ -1382,7 +1431,7 @@ export async function loadSnapshot(
       'SNAPSHOT_MISSING',
       'Snapshot was not found or is not an AI mention research result.',
     )
-  validateSampleSlots(saved.data)
+  saved.data.fanOut = validateSampleSlots(saved.data, saved.coverage.reasons)
   // Classify against the actual questions. Old snapshots lacked these
   // labels and imported snapshots may have stale or inconsistent labels.
   saved.data.prompts = labelPrompts(
@@ -1407,6 +1456,11 @@ export async function loadSnapshot(
     !saved.coverage.reasons.includes(OVERLAP_NOTE)
   )
     saved.coverage.reasons.push(OVERLAP_NOTE)
+  saved.data.samplingStats = samplingStats(
+    saved.data.answers,
+    saved.data.competitors,
+    saved.data.brand,
+  )
   reviewPage(saved.data)
   for (const a of saved.data.answers)
     if (!a.evidence && !saved.data.capture) {

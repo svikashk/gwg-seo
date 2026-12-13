@@ -43,7 +43,7 @@ function clean<T>(value: T) {
   let redacted = false
   const safe = JSON.stringify(value, (key, v) => {
     if (
-      /^(?:password|secret|webhookUrl|authorization|(?:access|refresh)[_-]?token|token|email|phone|api[_-]?key)$/i.test(
+      /^(?:queryFanOut|password|secret|webhookUrl|authorization|(?:access|refresh)[_-]?token|token|email|phone|api[_-]?key)$/i.test(
         key,
       )
     ) {
@@ -340,6 +340,33 @@ export function briefReport(report: Report) {
             1400,
           )
       }
+  }
+  if (!data.review && report.id.startsWith('ai.') && data.fanOut) {
+    const fanOut = data.fanOut as { summary: unknown; groups: unknown }
+    append(
+      brief.evidence,
+      { ref: '/data/fanOut/summary', value: fanOut.summary },
+      1100,
+    )
+    if (data.previousFanOut)
+      append(
+        brief.evidence,
+        { ref: '/data/previousFanOut', value: data.previousFanOut },
+        1100,
+      )
+    // The group index and examples point to the private search terms without copying them.
+    if (Array.isArray(fanOut.groups)) {
+      const i = fanOut.groups.findIndex((g) => g.repeatedQueries > 0)
+      if (i >= 0)
+        append(
+          brief.evidence,
+          {
+            ref: `/data/fanOut/groups/${i}/examples`,
+            value: fanOut.groups[i].examples,
+          },
+          750,
+        )
+    }
   }
   if (report.id === 'ai.prompt-changes' && Array.isArray(data.rates))
     for (const [i, value] of data.rates.slice(0, 2).entries())

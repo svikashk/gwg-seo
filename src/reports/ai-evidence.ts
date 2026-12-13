@@ -24,6 +24,7 @@ import {
 } from '../providers/llm.js'
 import { hostOf } from './ai-html.js'
 import { hostOwner, mentionIndex, mentionOrder } from './entity-mentions.js'
+import { disclosedTrace } from './query-trace.js'
 import { round } from './shared.js'
 
 export type Entity = { name: string; domain: string }
@@ -98,6 +99,8 @@ export type Answer = {
   evidence?: AnswerEvidence
   /** Search queries the provider reported; null when the provider reports none. Never inferred. */
   queryFanOut?: string[] | null
+  queryTraceVersion?: 1
+  queryTraceLimited?: boolean
   searchCalls?: number | null
   searchObserved?: boolean
   incomplete?: boolean
@@ -112,6 +115,7 @@ export type AnswerInput = {
   retrievedSources: Source[]
   citedSources: CitedSource[]
   searchQueries: string[] | null
+  queryTraceLimited?: boolean
   searchCalls: number | null
   incomplete: boolean
 }
@@ -222,6 +226,8 @@ export function analyzeAnswer(
       verifiedCitations: null,
     },
     queryFanOut: answer.searchQueries,
+    ...(answer.mode === 'search' ? { queryTraceVersion: 1 as const } : {}),
+    ...(answer.queryTraceLimited ? { queryTraceLimited: true } : {}),
     searchCalls: answer.searchCalls,
     searchObserved:
       answer.mode === 'search' &&
@@ -351,6 +357,7 @@ export type SamplingRow = {
   competitors: Record<string, Rates>
   /** Distinct provider-reported search queries across samples. Never inferred. */
   queryFanOut: string[] | null
+  queryListTruncated?: true
 }
 
 /** Group answers by prompt and provider and compute sampling statistics. */
@@ -367,7 +374,13 @@ export function samplingStats(
   }
   return [...groups.values()].map((list) => {
     const first = list[0] as Answer
-    const reported = list.filter((a) => Array.isArray(a.queryFanOut))
+    const reported = [
+      ...new Set(
+        list
+          .filter((a) => a.mode === 'search' && a.searchObserved)
+          .flatMap((a) => disclosedTrace(a).queries.map(([q]) => q)),
+      ),
+    ]
     return {
       prompt: first.prompt,
       provider: first.provider,
@@ -394,12 +407,8 @@ export function samplingStats(
           ),
         ]),
       ),
-      queryFanOut: reported.length
-        ? [...new Set(reported.flatMap((a) => a.queryFanOut ?? []))].slice(
-            0,
-            50,
-          )
-        : null,
+      queryFanOut: reported.length ? reported.slice(0, 50) : null,
+      ...(reported.length > 50 ? { queryListTruncated: true } : {}),
     }
   })
 }

@@ -1,5 +1,7 @@
 # Prioritize AI search work from saved answers
 
+Check [query disclosures](query-traces.md) before interpreting a change in search wording. Keep answer counts, search calls, sources and citations separate.
+
 Use `ai.visibility-score` to inspect how often providers mentioned or cited each tracked company. Use `ai.competitor-gaps` to choose a prompt to investigate and find sources worth reading. After a site update, use `ai.prompt-changes` to compare repeat samples around the deployment.
 
 The examples below use fictional answers from `test/ai-commercial.test.mjs`. The automated tests used injected provider responses and temporary snapshots. They incurred no provider charges.

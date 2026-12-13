@@ -2,6 +2,7 @@ import { parse } from 'csv-parse/sync'
 import { coverageGaps, encoded, GwgError, type Report } from './model.js'
 import { comparisonColumns } from './reports/crm-exposure.js'
 import { toCsv } from './reports/outcomes-analysis.js'
+import { disclosedTrace } from './reports/query-trace.js'
 
 export type ExportFormat = 'json' | 'markdown' | 'html' | 'csv' | 'evidence-csv'
 type Row = Record<string, unknown>
@@ -28,6 +29,25 @@ function discoveryColumns(groups: Row[], provider: unknown, name: unknown) {
     neutralVotes: group.votes,
     neutralMentions: entity?.mentions,
     neutralShareOfVoice: entity?.shareOfVoice,
+  }
+}
+function traceColumns(d: Row, row: Row) {
+  const groups = record(d.fanOut) ? d.fanOut.groups : null
+  if (!rows(groups)) return {}
+  const g = groups.find(
+    (g) => g.provider === row.provider && g.prompt === row.prompt,
+  )
+  if (!g) return {}
+  return {
+    plannedAttempts: g.planned,
+    failedAttempts: g.failed,
+    missingAttempts: g.missing,
+    observedSearchAnswers: g.observed,
+    disclosedAnswers: g.disclosed,
+    undisclosedAnswers: g.undisclosed,
+    limitedTraces: g.limited,
+    uniqueQueries: g.uniqueQueries,
+    repeatedQueries: g.repeatedQueries,
   }
 }
 const findingColumns = ['code', 'severity', 'url', 'observation', 'verify']
@@ -221,7 +241,10 @@ function mainTable(r: Report): {
   )
     return {
       key: 'Discovery and named comparisons by provider',
-      items: d.commercial.opportunities,
+      items: d.commercial.opportunities.map((row) => ({
+        ...row,
+        ...traceColumns(d, row),
+      })),
     }
   if (r.id === 'ai.visibility-score' && rows(d.scorecard)) {
     const groups = scopeRows(d)
@@ -267,6 +290,10 @@ function mainTable(r: Report): {
           namedEntities: question?.namedEntities,
           model: answer.model,
           mode: answer.mode,
+          searchObserved: answer.searchObserved,
+          queryTraceLimited:
+            answer.mode === 'search' ? disclosedTrace(answer).limited : null,
+          ...traceColumns(d, answer),
           mentionRule: d.mentionRule,
         }
       }),
@@ -285,6 +312,7 @@ function mainTable(r: Report): {
         citationChange: record(row.citationRate)
           ? row.citationRate.delta
           : null,
+        ...traceColumns(d, row),
         previousMentionRule: d.previousMentionRule,
         mentionRule: d.mentionRule,
         ...row,
@@ -735,6 +763,19 @@ function highlights(value: Report) {
     if (d.mentionRule !== 'legacy')
       items.push(
         'A name in prose and a matching domain in one answer count once. Domain-only mentions indicate visible host text. Neither type proves a provider citation or visit.',
+      )
+  }
+  if (!d.review && record(d.fanOut) && record(d.fanOut.summary)) {
+    const s = d.fanOut.summary
+    items.push(
+      `Search wording · ${text(s.disclosed)} of ${text(s.observed)} complete answers with observed search disclosed terms. ${text(s.undisclosed)} undisclosed, ${text(s.limited)} limited traces. ${text(s.failed)} failed attempts, ${text(s.missing)} missing.`,
+    )
+    items.push(
+      `Reported phrases · ${text(s.uniqueQueries)} distinct across the run. ${text(s.repeatedQueries)} repeats counted within provider and prompt groups, once per phrase per group. Unreported queries remain unknown.`,
+    )
+    if (value.id === 'ai.prompt-changes')
+      items.push(
+        'Compare disclosed query sets only where queryOverlap is present. Both groups require complete, matched samples with disclosed wording and no known truncation.',
       )
   }
   if (value.id === 'ai.citations') {

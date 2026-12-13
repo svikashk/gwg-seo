@@ -23,6 +23,7 @@ import {
   MENTION_RULE,
   nameKey,
 } from './entity-mentions.js'
+import { analyzeQueryTrace } from './query-trace.js'
 
 export const captureField = z
   .strictObject({
@@ -237,5 +238,6 @@ export function analyzeCapture(
     reasons.push(
       `${failures.length} planned observations were missing. See failures.`,
     )
+  research.fanOut = analyzeQueryTrace(research)
   return { research, reasons }
 }

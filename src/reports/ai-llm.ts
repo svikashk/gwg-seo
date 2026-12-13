@@ -41,6 +41,7 @@ import {
   validateSampleSlots,
 } from './ai-research.js'
 import { answerReview, reviewField } from './ai-review.js'
+import { disclosedTrace } from './query-trace.js'
 import { define, round } from './shared.js'
 
 export type { Answer } from './ai-evidence.js'
@@ -186,8 +187,9 @@ const promptObservations = define({
         saved.data.promptSetKey !== research.promptSetKey
       )
         continue
+      let fanOut: Research['fanOut']
       try {
-        validateSampleSlots(saved.data)
+        fanOut = validateSampleSlots(saved.data)
         if (trackingIdentity(saved.data) !== trackingIdentity(research)) {
           skipped++
           continue
@@ -203,7 +205,7 @@ const promptObservations = define({
         saved.data.answers.some(countableAnswer)
       ) {
         previousId = id
-        previous = saved.data
+        previous = { ...saved.data, fanOut }
         latest = at
       }
     }
@@ -277,9 +279,38 @@ const promptObservations = define({
           change.delta = null
         row.largeObservedMove = false
       }
+      // Only compare fully disclosed, like-for-like samples. These are
+      // changes in returned query strings, not an inventory of tool calls.
+      const completeTrace = (a: Answer) =>
+        a.mode === 'search' &&
+        a.searchObserved &&
+        !disclosedTrace(a).limited &&
+        !!a.queryFanOut?.length
+      const disclosed = (answers: Answer[]) =>
+        new Set(
+          answers.flatMap((a) => disclosedTrace(a).queries.map(([q]) => q)),
+        )
+      let queryOverlap = null
+      if (
+        samplesComparable &&
+        old.every(completeTrace) &&
+        current.every(completeTrace)
+      ) {
+        const earlier = disclosed(old),
+          later = disclosed(current)
+        const shared = [...earlier].filter((q) => later.has(q)).length
+        queryOverlap = {
+          before: earlier.size,
+          after: later.size,
+          shared,
+          onlyBefore: earlier.size - shared,
+          onlyAfter: later.size - shared,
+        }
+      }
       const question = research.prompts.find((p) => p.text === row.prompt)
       return {
         ...row,
+        queryOverlap,
         promptScope: question?.promptScope,
         namedEntities: question?.namedEntities,
         comparable,
@@ -339,6 +370,7 @@ const promptObservations = define({
         samplingStats: after,
         evidenceCoverage: coverageOf(research),
         previousCoverage: previous ? coverageOf(previous) : null,
+        previousFanOut: previous?.fanOut?.summary ?? null,
         previousSnapshot: previousId,
         previousMentionRule: previous?.mentionRule ?? null,
         previousAt: previous ? new Date(latest).toISOString() : null,
@@ -534,6 +566,7 @@ const scorecard = define({
         answers: research.answers.length,
         commercial,
         promptBreakdown,
+        fanOut: raw.fanOut,
         evidenceCoverage,
         ...(raw.pageVerification
           ? { pageVerification: raw.pageVerification }
@@ -653,6 +686,7 @@ const geoGaps = define({
         answers: research.answers.length,
         commercial,
         promptBreakdown,
+        fanOut: raw.fanOut,
         evidenceCoverage,
         gaps,
         citedSources: sources,

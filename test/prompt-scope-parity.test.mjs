@@ -384,3 +384,68 @@ test('nested brand names and hosts agree across CLI, Node and local MCP when the
     [1, 3],
   )
 })
+
+test('disclosed searches replay identically across Node, CLI and local MCP without changing archived counts', async (t) => {
+  const ctx = await offline(t)
+  const run = await acrossSurfaces(t, ctx)
+  const ids = []
+  for (const day of [1, 2]) {
+    const r = await runReport(
+      'ai.prompt-run',
+      {
+        ...plan,
+        prompts: [neutral],
+        samples: 2,
+        mode: 'search',
+        allowPaid: true,
+        providers: ['openai'],
+      },
+      {
+        ...ctx,
+        env: { OPENAI_API_KEY: 'fixture' },
+        fetch: async () =>
+          Response.json({
+            status: 'completed',
+            output: [
+              {
+                type: 'web_search_call',
+                action: {
+                  type: 'search',
+                  queries: ['team calendar', `day ${day}`],
+                },
+              },
+              {
+                type: 'message',
+                content: [{ type: 'output_text', text: 'Acme.' }],
+              },
+            ],
+          }),
+      },
+    )
+    r.generatedAt = new Date(Date.UTC(2026, 0, day)).toISOString()
+    r.data.fanOut.summary.repeatedQueries = 42
+    ids.push(await ctx.store.save(r))
+  }
+  for (const id of [
+    'ai.visibility-score',
+    'ai.competitor-gaps',
+    'ai.prompt-changes',
+  ]) {
+    const { data } = await run(id, { snapshot: ids[1] })
+    assert.equal(data.fanOut.summary.repeatedQueries, 2)
+    assert.deepEqual(data.fanOut.groups[0].examples[0], {
+      answerIndex: 0,
+      queryIndex: 0,
+      answers: 2,
+    })
+    if (id === 'ai.prompt-changes') {
+      assert.equal(data.previousFanOut.repeatedQueries, 2)
+      assert.equal(data.rates[0].queryOverlap.shared, 1)
+    }
+  }
+  for (const id of ids)
+    assert.equal(
+      (await ctx.store.read(id)).data.fanOut.summary.repeatedQueries,
+      42,
+    )
+})

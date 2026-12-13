@@ -104,6 +104,8 @@ export type LlmAnswer = {
   citedSources: CitedSource[]
   /** Search queries the provider reported issuing; null when it reports none. */
   searchQueries: string[] | null
+  /** The reported query list lost entries or omits part of the search history. */
+  queryTraceLimited?: true
   /** Searches the provider reported running; null when not reported. */
   searchCalls: number | null
   /** True when the provider stopped before finishing (for example pause_turn). */
@@ -153,6 +155,8 @@ export function configuredProviders(env?: Record<string, string | undefined>) {
 
 const MAX_TEXT = 20_000
 const MAX_SOURCES = 30
+const MAX_QUERIES = 30
+const MAX_QUERY_LENGTH = 300
 
 function urlsIn(text: string) {
   const found = text.match(/https?:\/\/[^\s<>()"'`\]]+/g) ?? []
@@ -191,6 +195,8 @@ class Evidence {
   cited: CitedSource[] = []
   queries: string[] = []
   queriesReported = false
+  queryTraceLimited = false
+  private missingQueryBlock = false
   addRetrieved(url: unknown, title?: unknown, domain?: string) {
     const u = cleanUrl(url)
     if (!u) return
@@ -235,13 +241,47 @@ class Evidence {
       spans: 1,
     })
   }
-  addQueries(values: unknown[]) {
-    this.queriesReported = true
-    for (const q of values) {
-      const s = str(q, 300)
-      if (s && !this.queries.includes(s) && this.queries.length < 30)
-        this.queries.push(s)
+  // Treat one search block as one opportunity for disclosure. Some tools
+  // return a singular field alongside an array, sometimes with the same query.
+  addQueries(values: unknown, single?: unknown) {
+    const list = Array.isArray(values) ? values : []
+    if (values != null && !Array.isArray(values)) this.queryTraceLimited = true
+    if (!list.length && single == null) this.missingQueryBlock = true
+    for (const q of list) this.addQuery(q)
+    if (single != null) this.addQuery(single)
+    if (this.missingQueryBlock && this.queries.length)
+      this.queryTraceLimited = true
+  }
+  private addQuery(q: unknown) {
+    const value = typeof q === 'string' ? q.trim() : ''
+    // A sliced search could falsely match a different search with the same
+    // prefix. Keep other complete searches and their separate source evidence.
+    if (!value || value.length > MAX_QUERY_LENGTH || /\p{Cs}/u.test(value)) {
+      this.queryTraceLimited = true
+      return
     }
+    if (this.queries.includes(value)) return
+    if (this.queries.length >= MAX_QUERIES) {
+      this.queryTraceLimited = true
+      return
+    }
+    this.queriesReported = true
+    this.queries.push(value)
+  }
+  // Counts describe provider tool calls. One call can report several
+  // different queries or repeat one from another call.
+  callCount(reported: unknown, observed: number | null) {
+    if (reported == null) return observed
+    if (
+      typeof reported !== 'number' ||
+      !Number.isSafeInteger(reported) ||
+      reported < 0 ||
+      (reported === 0 && observed)
+    ) {
+      this.queryTraceLimited = true
+      return null
+    }
+    return reported
   }
 }
 
@@ -290,18 +330,16 @@ export function openaiResponsesAnswer(data: Record<string, unknown>): Parsed {
   let text = ''
   let failedSearch = false
   let searches = 0
-  for (const item of arr(data.output).slice(0, 200)) {
+  const output = arr(data.output)
+  if (output.length > 200) ev.queryTraceLimited = true
+  for (const item of output.slice(0, 200)) {
     const it = rec(item)
     if (it.type === 'web_search_call') {
       if (it.status && it.status !== 'completed') failedSearch = true
       const action = rec(it.action)
       if (action.type !== 'search') continue
       searches++
-      const qs = [
-        ...arr(action.queries),
-        ...(typeof action.query === 'string' ? [action.query] : []),
-      ]
-      if (qs.length) ev.addQueries(qs)
+      ev.addQueries(action.queries, action.query)
       for (const s of arr(action.sources).slice(0, 50))
         ev.addRetrieved(rec(s).url, rec(s).title)
     } else if (it.type === 'message') text += messageText(it, ev, text.length)
@@ -310,8 +348,11 @@ export function openaiResponsesAnswer(data: Record<string, unknown>): Parsed {
   return {
     text,
     evidence: ev,
-    searchCalls: searches,
-    incomplete: failedSearch || (!!data.status && data.status !== 'completed'),
+    searchCalls: output.length > 200 ? null : searches,
+    incomplete:
+      output.length > 200 ||
+      failedSearch ||
+      (!!data.status && data.status !== 'completed'),
     usage: {
       inputTokens: num(usage.input_tokens),
       outputTokens: num(usage.output_tokens),
@@ -331,11 +372,13 @@ export function anthropicAnswer(data: Record<string, unknown>): Parsed {
   let text = ''
   let queries = 0
   let failedSearch = false
-  for (const block of arr(data.content).slice(0, 500)) {
+  const content = arr(data.content)
+  if (content.length > 500) ev.queryTraceLimited = true
+  for (const block of content.slice(0, 500)) {
     const b = rec(block)
     if (b.type === 'server_tool_use' && b.name === 'web_search') {
       queries++
-      ev.addQueries([rec(b.input).query])
+      ev.addQueries(undefined, rec(b.input).query)
     } else if (b.type === 'web_search_tool_result') {
       if (!Array.isArray(b.content)) failedSearch = true
       for (const r of arr(b.content).slice(0, 50)) {
@@ -357,8 +400,12 @@ export function anthropicAnswer(data: Record<string, unknown>): Parsed {
   return {
     text,
     evidence: ev,
-    searchCalls: num(server.web_search_requests) ?? queries,
+    searchCalls: ev.callCount(
+      server.web_search_requests,
+      content.length > 500 ? null : queries,
+    ),
     incomplete:
+      content.length > 500 ||
       failedSearch ||
       (!!data.stop_reason &&
         !['end_turn', 'stop_sequence'].includes(String(data.stop_reason))),
@@ -380,11 +427,13 @@ export function perplexityAnswer(data: Record<string, unknown>): Parsed {
   const ev = new Evidence()
   let text = ''
   let searchItems = 0
-  for (const item of arr(data.output).slice(0, 200)) {
+  const output = arr(data.output)
+  if (output.length > 200) ev.queryTraceLimited = true
+  for (const item of output.slice(0, 200)) {
     const it = rec(item)
     if (it.type === 'search_results') {
       searchItems++
-      if (Array.isArray(it.queries)) ev.addQueries(it.queries)
+      ev.addQueries(it.queries)
       for (const r of arr(it.results).slice(0, 50))
         ev.addRetrieved(rec(r).url, rec(r).title)
     } else if (it.type === 'message') text += messageText(it, ev, text.length)
@@ -394,8 +443,12 @@ export function perplexityAnswer(data: Record<string, unknown>): Parsed {
   return {
     text,
     evidence: ev,
-    searchCalls: num(details.invocation) ?? (searchItems || null),
-    incomplete: !!data.status && data.status !== 'completed',
+    searchCalls: ev.callCount(
+      details.invocation,
+      output.length > 200 ? null : searchItems || null,
+    ),
+    incomplete:
+      output.length > 200 || (!!data.status && data.status !== 'completed'),
     usage: {
       inputTokens: num(usage.input_tokens),
       outputTokens: num(usage.output_tokens),
@@ -436,7 +489,7 @@ export function geminiAnswer(data: Record<string, unknown>) {
     .join('')
   const meta = rec(first.groundingMetadata)
   const ev = new Evidence()
-  if (Array.isArray(meta.webSearchQueries)) ev.addQueries(meta.webSearchQueries)
+  ev.addQueries(meta.webSearchQueries)
   const chunkInfo = arr(meta.groundingChunks)
     .slice(0, 50)
     .map((c) => {
@@ -658,6 +711,7 @@ export async function askLlm(
     retrievedSources: ev.retrieved,
     citedSources: cited,
     searchQueries: ev.queriesReported ? ev.queries : null,
+    ...(ev.queryTraceLimited ? { queryTraceLimited: true } : {}),
     searchCalls: mode === 'model-only' ? 0 : parsed.searchCalls,
     incomplete:
       parsed.incomplete || parsed.text.length > MAX_TEXT || ev.truncated,

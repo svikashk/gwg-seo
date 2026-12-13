@@ -288,6 +288,8 @@ Check clipped excerpts against original records. Show eligible and selected
 slots, disagreements, abstentions and both compared denominators. Never
 infer human agreement from scripted labels.
 
+For search wording, inspect `fanOut.summary` and `fanOut.groups` on an existing snapshot first. Reconcile failures and missing samples. Compare repeat phrases only within a provider and question. Use original answer and query indexes without copying private terms. Treat null `queryOverlap` as unavailable. Never infer queries from citations.
+
 Use `ai.prompt-run` with explicit providers, `mode: "search"`, `samples: 3` and
 `estimateOnly: true` to preview a buyer question. Show the planned calls, cost
 scenarios, data recipients and model overrides. Wait for approval before paid
