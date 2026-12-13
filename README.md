@@ -11,6 +11,12 @@ To check a site in your browser, open the [SEO tools directory](https://www.getw
 For a monthly review, compare two Search Console Pages exports in the
 [monthly SEO report generator](https://www.getwickedgrowth.com/seo/tools/monthly-seo-report/).
 
+To see what is configured without contacting Google or a target website, run
+`gwg-seo reports run setup.status --params '{"checkGoogle":false}'` after installation.
+Omitting that flag enables the Search Console property check. An existing authorized
+service account can handle private reads. A listed property still needs a recognized
+role and a successful read for the operation you want. Check GA4 separately.
+
 ## Install
 
 Install the latest published npm release in the project where you want to use the CLI, library, or MCP server. Check the installed version before following a version-specific example. The [installation guide](https://www.getwickedgrowth.com/seo/installation/) covers the public package. This checkout contains unreleased changes.

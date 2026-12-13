@@ -4,6 +4,9 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 
 ## 01 / Protect decisions from weak evidence
 
+- [x] Test nested audit paths when the homepage allows crawlers and the supplied URL blocks one. Separate rules from observed fetches.
+- [x] Withhold weekly Bing citation changes when any of the last 14 dates is missing or when rows are skipped, undated or truncated. A recorded zero counts as evidence. When countBasis is rows, legacy count fields represent row frequencies only and cannot support a citation finding.
+
 - [x] Distinguish configured credentials, a listed property, a recognized permission and a successful query. Test unverified and unknown roles, truncated property lists and a missing robots.txt against local fixtures. A public audit needs no Google session.
 
 - [x] Independently review the 37 additional reports against the original 111. Fix unit and currency comparisons in AI fact checks, query identity in migration plans, inbound versus outbound DNS claims and mismatched AI search periods. Retain the fixture versus live distinction.

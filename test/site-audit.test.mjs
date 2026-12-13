@@ -17,7 +17,7 @@ before(async () => {
     }
     if (path === '/robots.txt')
       return res.end(
-        `User-agent: *\nAllow: /\n\nUser-agent: OAI-SearchBot\nDisallow: /\n\nSitemap: ${base}/sitemap.xml`,
+        `User-agent: *\nAllow: /\n\nUser-agent: Googlebot\nDisallow: /pricing\n\nUser-agent: OAI-SearchBot\nDisallow: /\n\nSitemap: ${base}/sitemap.xml`,
       )
     if (path === '/sitemap.xml') {
       res.setHeader('Content-Type', 'application/xml')
@@ -161,4 +161,17 @@ test('unreadable robots.txt skips the access checks and leaves them out of the s
   const access = a.checks.filter((c) => c.area === 'ai-access')
   assert.ok(access.every((c) => c.status === 'skip' && c.points === 0))
   assert.equal(a.areas.find((x) => x.id === 'ai-access').score, null)
+})
+
+test('evaluates crawler rules for the requested path even when the root allows search', async () => {
+  const report = await runReport(
+    'site.seo-audit',
+    { url: `${base}/pricing`, maxPages: 1 },
+    ctx(),
+  )
+  const search = report.data.checks.find((c) => c.id === 'search-crawlers')
+  assert.equal(search.status, 'fail')
+  assert.match(search.evidence, /Googlebot/)
+  assert.doesNotMatch(search.evidence, /Bingbot/)
+  assert.ok(report.coverage.reasons.some((r) => r.includes('advisory')))
 })

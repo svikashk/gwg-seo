@@ -379,8 +379,8 @@ export function scoreSeoAudit(input: SeoAuditInput) {
         ? `robots.txt blocks ${search.map((c) => c.agent).join(', ')} from the start page.`
         : input.robotsFound
           ? 'Googlebot, Bingbot and Applebot may fetch the start page.'
-          : 'No robots.txt, so every crawler is allowed.',
-      'Remove the Disallow rule that matches the start page for search crawlers.',
+          : 'No rules available. The evaluator assumes no crawl restrictions.',
+      'Check the intended policy before changing any rule that matches this path.',
     )
     const answer = [...blocked('ai-search'), ...blocked('ai-user')]
     add(
@@ -391,8 +391,8 @@ export function scoreSeoAudit(input: SeoAuditInput) {
       answer.length ? 'warn' : 'pass',
       answer.length
         ? `robots.txt blocks ${answer.map((c) => c.agent).join(', ')}, which fetch pages for ChatGPT, Claude, Perplexity or Amazon answers.`
-        : 'AI search and user-triggered fetchers may read the start page.',
-      'Decide this on purpose: blocking answer-engine fetchers removes the site from those answers. Training crawlers can be blocked separately.',
+        : 'The evaluator found no rule blocking the tested assistant fetchers on this path.',
+      'Check the rule against the intended policy. A disallow rule alone cannot establish whether an assistant mentions or cites this page.',
     )
   }
 
@@ -455,8 +455,9 @@ export async function seoAudit(
   let robotsFound = false
   let declared: string[] = []
   try {
-    const rules = await crawlerRules({ url: startUrl }, ctx)
+    const rules = await crawlerRules({ url: startUrl, paths: [startUrl] }, ctx)
     robotsFound = !rules.coverage.reasons.some((r) => /No robots\.txt/.test(r))
+    reasons.push(...rules.coverage.reasons)
     declared = rules.data.sitemaps
     crawlers = rules.data.crawlers.map((c) => ({
       agent: c.agent,

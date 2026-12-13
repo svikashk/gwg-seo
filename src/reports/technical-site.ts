@@ -121,7 +121,7 @@ export async function crawlerRules(
           url: p.url,
           observation: `${c.agent} (${c.purpose}) is disallowed${p.line > 0 ? ` by robots.txt line ${p.line}` : ''}.`,
           verify:
-            'Confirm this is an intentional policy; blocking search or answer-engine fetchers removes the page from those results.',
+            'Confirm the intended policy for this path. Check actual fetches, indexing and citations separately.',
         })
   reasons.push(
     'robots.txt is advisory. User-agent tokens are evaluated as published; real crawler behaviour and CDN/WAF blocks are not observed here.',

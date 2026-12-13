@@ -218,7 +218,9 @@ const CSV = [
   `https://acme.example/b,2,${day(25)},acme vs rival`,
   `https://acme.example/d,1,${day(26)},acme setup`,
   `https://acme.example/a,3,${day(30)},acme pricing`,
-  `https://acme.example/e,n/a,${day(30)},acme setup`,
+  ...[21, 22, 23, 27, 28, 29].map(
+    (n) => `https://acme.example/a,0,${day(n)},acme pricing`,
+  ),
 ].join('\r\n')
 
 test('bing citations: totals, pages, trend, concentration and decline', async () => {
@@ -242,14 +244,45 @@ test('bing citations: totals, pages, trend, concentration and decline', async ()
     changePct: -61.5,
     lastDay: '2026-11-30',
   })
-  assert.equal(d.byDate.length, 8)
+  assert.equal(d.byDate.length, 14)
   assert.deepEqual(d.byQuery[3], { query: 'quoted, query', citations: 1 })
   assert.equal(d.columns.citations, 'Times Cited')
   assert.deepEqual(r.findings.map((f) => f.code).sort(), [
     'citations-concentrated',
     'citations-declining',
   ])
-  assert(r.coverage.reasons.some((x) => x.includes('1 rows')))
+  assert.deepEqual(d.missingDays, [])
+  assert.equal(d.incomplete, false)
+})
+
+test('bing citations: sparse dates, invalid rows and missing counts cannot support decline claims', async () => {
+  const sparse = CSV.split('\r\n')
+    .filter((row) => !row.includes(day(27)))
+    .join('\n')
+  const r = await runReport('ai.bing-citations', { csv: sparse }, ctx)
+  assert.equal(r.data.trend, null)
+  assert.deepEqual(r.data.missingDays, [day(27)])
+  assert.equal(r.data.incomplete, true)
+  assert.equal(r.coverage.status, 'partial')
+  assert.equal(r.data.totalCitations, 36)
+  assert.ok(!r.findings.some((f) => f.code === 'citations-declining'))
+  const bad = analyzeBingCitations(
+    `${CSV}\nhttps://acme.example/e,n/a,2026-11-30,acme setup`,
+  )
+  assert.ok(bad.reasons.some((x) => x.includes('1 rows')))
+  assert.equal(bad.data.trend, null)
+  const rows = analyzeBingCitations(CSV.replace('Times Cited', 'Other'))
+  assert.equal(rows.data.countBasis, 'rows')
+  assert.equal(rows.data.trend, null)
+  assert.deepEqual(rows.findings, [])
+  const unknown = analyzeBingCitations(
+    `${CSV}\nhttps://acme.example/e,50,unknown,acme setup`,
+  )
+  assert.equal(unknown.data.trend, null)
+  assert.equal(unknown.data.totalCitations, 86)
+  const priorGap = analyzeBingCitations(CSV.replace(day(17), '2026-10-31'))
+  assert.deepEqual(priorGap.data.missingDays, [day(17)])
+  assert.equal(priorGap.data.trend, null)
 })
 
 test('bing citations: pure function, file input and tolerant headers', async () => {

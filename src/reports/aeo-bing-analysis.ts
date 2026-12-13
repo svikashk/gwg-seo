@@ -123,7 +123,8 @@ export function analyzeBingCitations(
     'Citations count how often Copilot and Bing AI answers cited your pages; they are not clicks or visits.',
   ]
   const findings: Finding[] = []
-  const rows = parseCsv(csvText)
+  const rows = parseCsv(csvText, MAX_ROWS + 1)
+  const truncated = rows.length > MAX_ROWS + 1
   const header = rows[0]
   if (!header)
     return { status: 'unavailable' as const, data: null, reasons, findings }
@@ -135,10 +136,9 @@ export function analyzeBingCitations(
     )
   if (cols.citations < 0)
     reasons.push(
-      'No citations column was found, so each row is counted as one citation.',
+      'No citations column was found. Counts and shares describe rows only. Citation counts, trend and findings are unverified.',
     )
-  if (rows.length > MAX_ROWS)
-    reasons.push(`Read the first ${MAX_ROWS} rows of the export.`)
+  if (truncated) reasons.push(`Read the first ${MAX_ROWS} rows of the export.`)
   const byPage = new Map<string, number>()
   const byDate = new Map<string, number>()
   const byQuery = new Map<string, number>()
@@ -166,7 +166,7 @@ export function analyzeBingCitations(
   }
   if (skipped)
     reasons.push(
-      `${skipped} rows had no page or a non-numeric citation count and were skipped.`,
+      `${skipped} rows had no page or an invalid citation count and were skipped.`,
     )
   if (undated)
     reasons.push(
@@ -186,9 +186,36 @@ export function analyzeBingCitations(
   } | null = null
   const lastDay = series.at(-1)?.[0]
   const firstDay = series[0]?.[0]
+  const missingDays = lastDay
+    ? Array.from({ length: 14 }, (_, i) => addDays(lastDay, i - 13)).filter(
+        (d) => !byDate.has(d),
+      )
+    : []
+  const incomplete = !!(
+    skipped ||
+    undated ||
+    truncated ||
+    cols.citations < 0 ||
+    !lastDay ||
+    missingDays.length
+  )
   if (cols.date < 0)
     reasons.push('No date column, so no daily series or trend.')
-  else if (lastDay && firstDay && firstDay <= addDays(lastDay, -13)) {
+  else if (!lastDay || !firstDay || firstDay > addDays(lastDay, -13))
+    reasons.push(
+      'The export covers fewer than 14 days, so no week-over-week trend.',
+    )
+  else if (missingDays.length)
+    reasons.push(
+      'Weekly comparison withheld. Missing dates are unknown, not zero: ' +
+        missingDays.join(', ') +
+        '.',
+    )
+  else if (incomplete)
+    reasons.push(
+      'Weekly comparison withheld because counts, rows or dates were incomplete.',
+    )
+  else {
     const sum = (from: string, to: string) =>
       series
         .filter(([d]) => d >= from && d <= to)
@@ -196,13 +223,16 @@ export function analyzeBingCitations(
     const last7 = sum(addDays(lastDay, -6), lastDay)
     const prior7 = sum(addDays(lastDay, -13), addDays(lastDay, -7))
     trend = { last7, prior7, changePct: pctChange(prior7, last7), lastDay }
-  } else
-    reasons.push(
-      'The export covers fewer than 14 days, so no week-over-week trend.',
-    )
+  }
   const share = (n: number) => round(ratio(n, total), 4)
   const [topPage, topCount] = pages[0] ?? ['', 0]
-  if (pages.length > 1 && share(topCount) > concentration)
+  if (
+    cols.citations >= 0 &&
+    !truncated &&
+    !skipped &&
+    pages.length > 1 &&
+    topCount > total * concentration
+  )
     findings.push(
       finding(
         'citations-concentrated',
@@ -223,6 +253,10 @@ export function analyzeBingCitations(
   return {
     status: 'ok' as const,
     data: {
+      countBasis:
+        cols.citations < 0 ? ('rows' as const) : ('citations' as const),
+      missingDays,
+      incomplete,
       columns: {
         page: header[cols.page] ?? '',
         citations: cols.citations >= 0 ? (header[cols.citations] ?? '') : '',

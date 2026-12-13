@@ -119,6 +119,7 @@ const bingCitations = define({
       r.coverage.status = 'unavailable'
       r.coverage.reasons.push('The export contained no usable rows.')
     }
+    if (result.data?.incomplete) r.coverage.status = 'partial'
     return r
   },
 })
