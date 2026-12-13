@@ -163,6 +163,9 @@ export type Issue = {
   change: string
   verification: string
   deterministic: boolean
+  // Scope fingerprints live beside the original traffic shape for older readers.
+  trafficKey?: string
+  actionKey?: string
   traffic?: {
     clicks: number
     impressions: number
@@ -313,6 +316,26 @@ export function issueId(source: string, code: string, url: string) {
     .update(`${source}\n${code}\n${url}`)
     .digest('hex')
     .slice(0, 12)
+}
+
+/** Bind observations to a property, origin, exact URL set and date window. */
+export function trafficKey(
+  site: string,
+  origin: string,
+  urls: string[],
+  window: { startDate: string; endDate: string },
+) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        site,
+        origin,
+        [...new Set(urls)].sort(),
+        window.startDate,
+        window.endDate,
+      ]),
+    )
+    .digest('hex')
 }
 
 /* --------------------------- page matching ------------------------- */
@@ -553,6 +576,8 @@ export function mergeLedger(
       evidence: o.evidence,
       change: o.change,
       verification: o.verification,
+      trafficKey: o.trafficKey,
+      actionKey: o.actionKey,
       traffic:
         cur.status === 'shipped' && cur.urls.some((u) => !o.urls.includes(u))
           ? undefined
@@ -901,13 +926,23 @@ export function rankIssues(
       const score = round((impact * confidence) / fam.effort, 2)
       const gap = i.evidence.metrics.clickGap ?? i.evidence.metrics.lostClicks
       let expectedClicks: Ranked['expectedClicks'] = null
-      if (gap !== undefined)
+      const action = i.source === 'reporting.action-list'
+      if (
+        gap !== undefined &&
+        Number.isFinite(gap) &&
+        gap > 0 &&
+        i.traffic &&
+        (!action ||
+          (i.code !== 'fix-cannibalization' &&
+            i.actionKey &&
+            i.actionKey === i.trafficKey))
+      )
         expectedClicks = {
           low: round(gap * fam.uplift[0] * learned, 1),
           high: round(gap * fam.uplift[1] * learned, 1),
           per: '28 days',
         }
-      else if (i.traffic && clicks > 0)
+      else if (!action && gap === undefined && i.traffic && clicks > 0)
         expectedClicks = {
           low: round(clicks * fam.uplift[0] * learned, 1),
           high: round(clicks * fam.uplift[1] * learned, 1),
@@ -919,6 +954,12 @@ export function rankIssues(
           ? `The affected URL${i.urls.length > 1 ? 's' : ''} had ${clicks} clicks and ${impressions} impressions from ${i.traffic.startDate} to ${i.traffic.endDate}.`
           : 'No Search Console data was attached, so traffic at stake is unknown and the rank leans on severity and effort.',
       )
+      if (action && !expectedClicks)
+        parts.push(
+          i.code === 'fix-cannibalization'
+            ? 'Split impressions alone do not establish a click gap.'
+            : 'The action lacks a positive click gap verified against the current traffic scope. Refresh reporting.action-list through issues.sync before estimating a range.',
+        )
       if (pv)
         parts.push(
           pv.value !== undefined && hasValues

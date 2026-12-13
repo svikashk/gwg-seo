@@ -43,3 +43,18 @@ Inspect `today.commercialEvidence` for the observed value, unit, source, dates, 
 If the project already has a GA4 property and no event, choose 2 in the daily menu. Approve discovery and the preview, then pick the exact event. Check the Organic Search count alongside the total. Describe what fired the event. Saving the choice and saving a full local comparison are separate decisions. Declining the second preserves the chosen event for future reviews and keeps today's original ranking. If the property changes during the read, restart the comparison.
 
 For both `issues.next` and `reporting.progress`, inspect `trafficScope`. The ranking uses the newest valid 28-day window among actionable issues, ending three to seven days ago. For example, on December 13 a December 10 end takes precedence over December 9. Check `matched`, `excluded` and `missing` before explaining the top choice. A stale observation remains in the ledger. Refresh with `issues.sync` before comparing those pages.
+
+## When the same page has conflicting traffic
+
+I tested a fictional guide with 120 clicks in an earlier window and 20 clicks in the next one. The live sync against a simulated Search Console response found a loss of 100 clicks. Both the daily and weekly reports displayed an illustrative range. Eight days after the second window ended, both withheld the range. I also imported a historical 125-click gap alongside fresh page traffic. The report retained the old finding for review without turning it into a current estimate. Refresh the action list before relying on the gap.
+
+New syncs record a fingerprint of the Search Console property, project origin, dates and exact set of affected URLs. The fingerprint helps detect a changed scope. It does not authenticate a locally edited record.
+
+| What I saw | How to interpret it |
+| --- | --- |
+| Two issues on the same URL in one window have different search counts | Check `trafficScope.conflicting`. Both newly scoped observations are included in `excluded` and lose their traffic weight. Refresh the affected sources together. Other comparable pages remain eligible. |
+| The property, origin, URL set or traffic dates changed | Run `issues.sync` again. Old measurements remain in the ledger. Only compatible traffic can support a commercial comparison when traffic is required. |
+| `trafficScope.unverifiedScope` is positive | Older issues lack a scope fingerprint. Their eligible traffic still contributes to the ranking. Confirm the original property and URLs or refresh those sources. |
+| A click gap exists but `expectedClicks` is null | Check for expired observations, a historical action import or missing traffic. The action and the page measurements need matching scope from a fresh sync. Split impressions alone supply no estimate. |
+
+Review the saved project and authorize the read before running `gwg-seo reports run issues.sync --params '{"project":"example","sources":["reporting.action-list"]}'`. This refreshes search actions only. If an audit or index check on the same URL has conflicting traffic, include that source in the same sync.

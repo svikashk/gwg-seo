@@ -31,6 +31,7 @@ import {
 import {
   type CommercialInput,
   commercialInput,
+  explainDecision,
   type PriorityRow,
   prioritize,
 } from './commercial-priority.js'
@@ -76,10 +77,12 @@ import {
   rankIssues,
   type SyncScope,
   toCsv,
+  trafficKey,
   type UpdateAction,
   verdict,
   yearAdjust,
 } from './outcomes-analysis.js'
+import { decisionColumns } from './page-priorities.js'
 import { fetchRows, finding, type Row, totals } from './search-lib.js'
 import {
   day,
@@ -428,6 +431,7 @@ async function attachTraffic(
   observed: Observed[],
   ctx: RunContext,
   site: string,
+  origin: string,
   reasons: string[],
   notes: string[],
 ) {
@@ -464,6 +468,7 @@ async function attachTraffic(
           impressions += r.impressions
         }
       }
+      o.trafficKey = trafficKey(site, origin, o.urls, w)
       o.traffic = {
         clicks: Math.round(clicks * 100) / 100,
         impressions: Math.round(impressions * 100) / 100,
@@ -1215,10 +1220,22 @@ async function syncReport(
       }
       // Sitewide checks report the start URL; attach its own traffic.
     }
-    if (id === 'reporting.action-list')
+    if (id === 'reporting.action-list') {
       reasons.push(
         'The ranked search action list is sampled. Missing actions never verify or close a fix.',
       )
+      // Only the live sync controls the search surface and filter settings.
+      // A historical import may have different filters even for identical dates.
+      const data = r.data as { site?: string; window?: Win }
+      if (site && site === data.site && data.window)
+        for (const o of obs)
+          o.actionKey = trafficKey(
+            site,
+            new URL(project.url).origin,
+            o.urls,
+            data.window,
+          )
+    }
     observed.push(...obs)
   }
   for (const sid of input.snapshots ?? []) {
@@ -1262,7 +1279,14 @@ async function syncReport(
     )
   }
   if (site && observed.length && sources.length)
-    await attachTraffic(observed, ctx, site, reasons, notes)
+    await attachTraffic(
+      observed,
+      ctx,
+      site,
+      new URL(project.url).origin,
+      reasons,
+      notes,
+    )
   else if (site && !sources.length && observed.length)
     notes.push('Snapshot-only import. No fresh search traffic was requested.')
   else if (!site)
@@ -1601,29 +1625,49 @@ async function updateReport(
 
 // Use one recent, complete 28-day window across the actionable ledger. Keep
 // older observations intact on disk for history, but never mix periods today.
-function rankingScope(issues: Issue[], today: string) {
+function rankingScope(issues: Issue[], today: string, project: Project) {
   const open = issues.filter((i) =>
     ['open', 'accepted', 'regressed'].includes(i.status),
   )
   const candidates = open.filter((i) => i.traffic)
+  const origin = new URL(project.url).origin
+  const site = project.searchConsoleSite
   const comparable = candidates.filter(
-    ({ traffic: t }) =>
+    ({ traffic: t, trafficKey: key, urls }) =>
       t &&
       calendarDay.safeParse(t.endDate).success &&
       t.endDate >= addDays(today, -7) &&
       t.endDate <= addDays(today, -3) &&
       t.startDate === addDays(t.endDate, -27) &&
-      Number.isFinite(t.clicks) &&
+      Number.isSafeInteger(t.clicks) &&
       t.clicks >= 0 &&
-      Number.isFinite(t.impressions) &&
-      t.impressions >= 0,
+      Number.isSafeInteger(t.impressions) &&
+      t.impressions >= t.clicks &&
+      (key === undefined ||
+        (site && key === trafficKey(site, origin, urls, t))),
   )
   const endDate = comparable
     .flatMap((i) => (i.traffic ? [i.traffic.endDate] : []))
     .sort()
     .at(-1)
+  const current = comparable.filter((i) => i.traffic?.endDate === endDate)
+  // Different syncs can reread a revised Google window. Do not choose a
+  // winner by issue ID when the same scoped traffic totals disagree.
+  const totals = new Map<string, Issue['traffic']>()
+  const conflicts = new Set<string>()
+  for (const { trafficKey: key, traffic } of current) {
+    if (!key || !traffic) continue
+    const prior = totals.get(key)
+    if (
+      prior &&
+      (traffic.clicks !== prior.clicks ||
+        traffic.impressions !== prior.impressions)
+    )
+      conflicts.add(key)
+    totals.set(key, traffic)
+  }
   const matched = new Set(
-    comparable.filter((i) => i.traffic?.endDate === endDate),
+    current.filter((i) => !i.trafficKey || !conflicts.has(i.trafficKey)),
   )
   const excluded = new Set(candidates.filter((i) => !matched.has(i)))
   return {
@@ -1636,6 +1680,9 @@ function rankingScope(issues: Issue[], today: string) {
       matched: matched.size,
       excluded: excluded.size,
       missing: open.length - candidates.length,
+      conflicting: current.length - matched.size,
+      unverifiedScope: [...matched].filter((i) => i.trafficKey === undefined)
+        .length,
     },
   }
 }
@@ -1649,6 +1696,14 @@ function rankingCoverage(scope: ReturnType<typeof rankingScope>['scope']) {
   if (scope.excluded)
     reasons.push(
       `Excluded traffic from ${scope.excluded} issues with old, mismatched or invalid observations. Run issues.sync to refresh the ledger.`,
+    )
+  if (scope.conflicting)
+    reasons.push(
+      `Conflicting Search Console counts affected ${scope.conflicting} issues on identical URL sets. Refresh these sources together before using their traffic.`,
+    )
+  if (scope.unverifiedScope)
+    notes.push(
+      `Legacy traffic for ${scope.unverifiedScope} issues lacks a stored property and URL fingerprint. Confirm scope or refresh with issues.sync.`,
     )
   if (scope.missing)
     reasons.push(
@@ -1693,7 +1748,7 @@ async function nextReport(
   )
   const caution = learningNote(learning)
   const cal = calibrate(past)
-  const { scoped, scope } = rankingScope(issues, todayOf(ctx))
+  const { scoped, scope } = rankingScope(issues, todayOf(ctx), project)
   const { reasons, notes } = rankingCoverage(scope)
   if (issues.some((i) => i.controlUrls?.length))
     notes.push(
@@ -1719,7 +1774,7 @@ async function nextReport(
     reasons.push('The ledger is empty. Run issues.sync first.')
   const [top, ...alts] = picks
   const line = (r: Ranked) =>
-    `${r.code} on ${r.urls.slice(0, 3).join(', ')}${r.urls.length > 3 ? ` and ${r.urls.length - 3} more` : ''}. Change: ${r.change} Illustrative click scenario: ${r.expectedClicks ? `${r.expectedClicks.low} to ${r.expectedClicks.high} clicks per 28 days` : 'no range (no click data for these pages)'}. Confidence ${r.confidence}, effort ${r.effort} (${r.effortLabel}). Verify: ${r.verification}`
+    `${r.code} on ${r.urls.slice(0, 3).join(', ')}${r.urls.length > 3 ? ` and ${r.urls.length - 3} more` : ''}. Change: ${r.change} Illustrative click scenario: ${r.expectedClicks ? `${r.expectedClicks.low} to ${r.expectedClicks.high} clicks per 28 days` : 'no range (insufficient comparable evidence)'}. Confidence ${r.confidence}, effort ${r.effort} (${r.effortLabel}). Verify: ${r.verification}`
   const actionSummary = top
     ? [
         `Work on this today: ${line(top)}`,
@@ -1732,6 +1787,7 @@ async function nextReport(
   if (caution) notes.push(caution)
   const summary = [
     actionSummary,
+    commercial && top ? explainDecision(commercial.decision, base) : '',
     caution,
     commercial
       ? `${commercial.snapshot} matched ${commercial.matched} of ${ranked.length} issues across ${commercial.pages} landing pages. ${commercial.reason}`
@@ -1799,6 +1855,7 @@ async function nextReport(
         weight: r.commercialEvidence?.weight,
         weightedScore: r.commercialEvidence?.weightedScore,
         commercialRule: commercial?.reason,
+        ...decisionColumns(commercial?.decision, r),
         qualifiedStage: commercial?.customerFit?.qualifiedStage,
         industryCount: commercial?.customerFit?.industryCount,
         fitFingerprint: commercial?.customerFit?.fingerprint,
@@ -1826,6 +1883,7 @@ async function nextReport(
             'weight',
             'weightedScore',
             'commercialRule',
+            ...Object.keys(decisionColumns()),
             ...(commercial.metric === 'declining-pipeline'
               ? [
                   'previousStartDate',
@@ -2499,7 +2557,7 @@ async function progressReport(
   const days = input.days ?? 7
   const now = ctx.now ?? new Date()
   const since = new Date(now.getTime() - days * 86_400_000).toISOString()
-  const { scoped, scope } = rankingScope(issues, todayOf(ctx))
+  const { scoped, scope } = rankingScope(issues, todayOf(ctx), project)
   const { reasons, notes } = rankingCoverage(scope)
   const previous = scheduledEvidence(ctx)?.previous
   const staleLedger =
@@ -3041,7 +3099,7 @@ export const reports = [
     category: 'reporting',
     requires: ['snapshots'],
     description:
-      'Rank today’s fixes with a change, verification step, evidence, confidence, effort and an illustrative click range. Use one saved GA4 event or organic CRM measure, including qualified contacts in approved industries or pipeline on pages losing clicks and position. Count each landing page once and exclude overlapping deployments from learning.',
+      'Rank today’s fixes with a change, verification step, evidence, confidence, effort and an illustrative click range. Use one saved GA4 event or organic CRM measure, including qualified contacts in approved industries or pipeline on pages losing clicks and position. Count each landing page once, compare the first task at half and standard commercial bonus and exclude overlapping deployments from learning.',
     schema: z.strictObject({
       project: projectName,
       commercial: commercialInput.optional(),

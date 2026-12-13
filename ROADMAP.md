@@ -4,6 +4,8 @@ Local candidate on 13 December 2026, based on 0.5.0 at a85db78. The directory, t
 
 ## 01 / Protect decisions from weak evidence
 
+- [x] Reconcile daily and weekly traffic scope and withhold historical action estimates. Compare first choices at base, half and standard commercial bonus using seven [offline scenarios](docs/commercial-priority.md#does-the-first-choice-depend-on-the-bonus). Independent validation of real commercial outcomes remains open.
+
 - [x] Require one supported product before attributing a log entry to a vendor across combined logs, edge exports, the browser and sitemap coverage. Test ambiguous labels inside a fixture vendor range.
 
 - [x] Reconcile supplied [crawler responses](docs/crawler-responses.md) with rules and exact sitemap GETs. Keep probe, fixture, log and verified-family evidence separate. Test the 48 synthetic policy and HTTP discrepancies row by row.

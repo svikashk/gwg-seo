@@ -84,6 +84,16 @@ test('one credited opportunity stays at USD 8000 in the CLI, local MCP brief, li
   assert.equal(report.data.commercial.uniqueObserved, 8000)
   assert.equal(report.data.commercial.sharedPages, 1)
   assert.match(report.data.summary, /8000 USD/)
+  const decision = {
+    baseId: 'guide',
+    halfId: 'title',
+    selectedId: 'title',
+    moved: 3,
+    sensitive: false,
+    status: 'changed-first',
+  }
+  assert.deepEqual(report.data.commercial.decision, decision)
+  assert.match(report.data.summary, /same task led at half and standard bonus/)
   assert.equal(report.data.today.commercialEvidence.issuesOnPage, 2)
   const args = [
     'dist/cli.js',
@@ -114,6 +124,25 @@ test('one credited opportunity stays at USD 8000 in the CLI, local MCP brief, li
     renderReport(preformatted, 'csv'),
   ]) {
     const rows = parse(csv, { columns: true, skip_empty_lines: true })
+    assert.ok(
+      rows.every(
+        (r) =>
+          r.baseId === 'guide' &&
+          r.halfId === 'title' &&
+          r.selectedId === 'title' &&
+          r.decisionStatus === 'changed-first' &&
+          r.moved === '3' &&
+          r.sensitive === 'false',
+      ),
+    )
+    assert.deepEqual(
+      rows.map((r) => r.halfRank),
+      ['1', '2', '3'],
+    )
+    assert.deepEqual(
+      rows.map((r) => Number(r.halfScore)),
+      [report.data.today, ...report.data.alternates].map((r) => r.halfScore),
+    )
     assert.deepEqual(
       rows.map((r) => r.baseRank),
       ['2', '3', '1'],
@@ -164,6 +193,7 @@ test('one credited opportunity stays at USD 8000 in the CLI, local MCP brief, li
       x.evidence.find((e) => e.ref === '/data/commercial')?.value
     assert.deepEqual(summary(brief), summary(briefReport(report)))
     assert.equal(summary(brief).uniqueObserved, 8000)
+    assert.deepEqual(summary(brief).decision, decision)
     assert.doesNotMatch(JSON.stringify(brief), /shared-deal/)
   } finally {
     await client.close()

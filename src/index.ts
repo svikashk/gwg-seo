@@ -163,6 +163,7 @@ export {
 export {
   comparePagePriorities,
   type PagePriorityInput,
+  type PriorityDecision,
 } from './reports/page-priorities.js'
 export {
   checkCardImage,

@@ -607,7 +607,13 @@ export function briefReport(report: Report) {
       append(
         brief.evidence,
         { ref, value },
-        decision ? 2600 : key === 'exposureReview' ? 2300 : 1300,
+        decision
+          ? 2600
+          : key === 'exposureReview'
+            ? 2300
+            : key === 'commercial' && report.id === 'issues.next'
+              ? 1900
+              : 1300,
       )
     ) {
       omitted.dataFields--
@@ -616,6 +622,7 @@ export function briefReport(report: Report) {
       // When the full decision cannot fit, only show intact fields. The
       // parent still counts as omitted, and its original confidence is kept.
       for (const field of [
+        'id',
         'confidence',
         'code',
         'change',

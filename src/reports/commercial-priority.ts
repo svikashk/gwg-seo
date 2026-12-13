@@ -13,7 +13,11 @@ import {
   signatureSchema,
 } from './customer-fit.js'
 import { addDays, type Issue, type Ranked } from './outcomes-analysis.js'
-import { comparePagePriorities } from './page-priorities.js'
+import {
+  comparePagePriorities,
+  type PriorityDecision,
+  unweightedDecision,
+} from './page-priorities.js'
 import { property } from './shared.js'
 
 export const commercialInput = z.strictObject({
@@ -411,6 +415,8 @@ export const commercialFormula =
 type Evidence = {
   comparison?: PipelineComparison
   previousWindow?: z.infer<typeof period>
+  halfRank: number | null
+  halfScore: number | null
   baseRank: number
   baseScore: number
   weightedScore: number
@@ -424,10 +430,15 @@ type Evidence = {
   startDate: string
   endDate: string
 }
-export type PriorityRow = Ranked & { commercialEvidence?: Evidence }
+export type PriorityRow = Ranked & {
+  commercialEvidence?: Evidence
+  halfRank?: number | null
+  halfScore?: number | null
+}
 type Comparison = {
   ranked: PriorityRow[]
   commercial: CommercialInput & {
+    decision: PriorityDecision
     applied: boolean
     matched: number
     pages: number
@@ -464,6 +475,7 @@ export async function prioritize(
     commercial: {
       snapshot,
       metric,
+      decision: unweightedDecision(ranked[0]?.id),
       applied: false,
       matched: 0,
       pages: 0,
@@ -752,6 +764,7 @@ export async function prioritize(
     startDate,
     endDate,
     unit,
+    decision: comparison.decision,
     applied,
     reason,
     matched,
@@ -763,6 +776,8 @@ export async function prioritize(
   const picks = comparison.ranked.map(
     ({
       rank,
+      halfRank,
+      halfScore,
       baseRank,
       observed,
       landingPath,
@@ -775,6 +790,8 @@ export async function prioritize(
       if (observed === null || landingPath === null)
         return {
           ...r,
+          halfRank,
+          halfScore,
           why: `${r.why} ${unmatched.get(r.id)} The original position stays fixed.`,
         }
       const pair = exposure?.byPath.get(landingPath)
@@ -795,6 +812,8 @@ export async function prioritize(
         endDate,
         unit,
         baseRank,
+        halfScore,
+        halfRank,
         baseScore: r.score,
         weight,
         weightedScore,
@@ -806,10 +825,34 @@ export async function prioritize(
       return {
         ...r,
         rank,
+        halfScore,
+        halfRank,
         commercialEvidence,
         why: `${r.why} ${source} recorded ${observed} ${unit} from ${startDate} to ${endDate}.${context}${shared} ${analytics ? 'One person can trigger multiple occurrences.' : 'Stage and deal values reflect the snapshot date.'} ${applied ? `The largest matched value was ${maximum}. Weight ${weight} changed the base score of ${r.score} to ${weightedScore}.` : 'No commercial boost applied.'}`,
       }
     },
   )
   return { commercial, ranked: picks }
+}
+
+export function explainDecision(decision: PriorityDecision, base: Ranked[]) {
+  if (decision.status === 'no-comparison')
+    return 'Kept the base order. There was no usable commercial comparison.'
+  const movement = decision.moved
+    ? `${decision.moved} tasks changed position.`
+    : 'No tasks changed position.'
+  if (decision.status === 'first-unmatched')
+    return `The first task had no comparable commercial observation. Its position stayed fixed. Check the missing evidence before calling it the highest-value page. ${movement}`
+  const name = (id: string | null) => {
+    const task = base.find((row) => row.id === id)
+    return task ? `${task.code} (${task.id})` : 'unknown task'
+  }
+  const change =
+    decision.status === 'same-first'
+      ? 'The same task stayed first with the standard commercial bonus.'
+      : `The standard commercial bonus moved ${name(decision.selectedId)} ahead of ${name(decision.baseId)}.`
+  const check = decision.sensitive
+    ? `At half the bonus, ${name(decision.halfId)} came first. Check the selected metric and attribution before committing work.`
+    : 'The same task led at half and standard bonus. This checks one alternative weighting only.'
+  return [change, check, movement].join(' ')
 }

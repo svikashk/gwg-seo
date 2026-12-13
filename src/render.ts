@@ -2,6 +2,7 @@ import { parse } from 'csv-parse/sync'
 import { coverageGaps, encoded, GwgError, type Report } from './model.js'
 import { comparisonColumns } from './reports/crm-exposure.js'
 import { toCsv } from './reports/outcomes-analysis.js'
+import { decisionColumns } from './reports/page-priorities.js'
 import { disclosedTrace } from './reports/query-trace.js'
 
 export type ExportFormat = 'json' | 'markdown' | 'html' | 'csv' | 'evidence-csv'
@@ -633,6 +634,10 @@ function mainTable(r: Report): {
               snapshot: scope.snapshot,
               metric: scope.metric,
               commercialRule: scope.reason,
+              ...decisionColumns(
+                record(scope.decision) ? scope.decision : undefined,
+                p,
+              ),
               ...(scope.metric === 'declining-pipeline'
                 ? {
                     previousStartDate: record(scope.previousWindow)

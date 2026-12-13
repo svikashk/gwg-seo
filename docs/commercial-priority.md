@@ -130,6 +130,25 @@ Two contacts can also share one deal. In the CRM fixture, last-contact credit pu
 
 Run `node --test test/shared-priority.test.mjs test/priority-exports.test.mjs test/overlap-learning.test.mjs` in a built checkout to replay these checks with local data.
 
+## Does the first choice depend on the bonus?
+
+I compared three rankings over the full actionable ledger, even when I asked for just the first task. I kept the base score, landing observations and unmatched positions fixed. The standard bonus multiplies the score by `1 + observed / maximum`. The half bonus uses `1 + 0.5 × observed / maximum`. Both sorts use scores rounded to four decimal places and preserve the original order at a tie.
+
+In the fictional exercise, I changed the pricing count to three and kept the guide at one. The guide led at half bonus with 46.6667 points against 45. Pricing led at standard bonus with 60 against 53.3333. The choice depends on the size of the bonus. I would verify whether the three events represented distinct qualified requests before making an expensive change.
+
+Check `commercial.decision` on `issues.next` or `decision` on `comparePagePriorities`. Compare `baseId`, `halfId` and `selectedId`. The field `moved` counts tasks that changed positions between the base and standard rankings. A task outside the shortlist can lead at half bonus. Increase `alternates` up to ten, or look up its ID in the ledger. Inspect `halfRank` and `halfScore` in the CSV or on the issue row.
+
+| Status | Interpretation |
+| --- | --- |
+| `changed-first` | The standard bonus changed the first task. Check `sensitive` to see whether reducing the bonus also changed the winner. |
+| `same-first` | The original leader kept first place under the standard rule. Other positions may have changed. |
+| `first-unmatched` | The first task lacked comparable evidence. Its position stayed fixed. Sensitivity is unknown even if two other pages changed places. |
+| `no-comparison` | No bonus ran. The half-bonus results and sensitivity are null. Inspect the reason and missing inputs. |
+
+A false sensitivity result covers one alternative weighting. It cannot establish optimality or incremental revenue. Use the selected business measure consistently.
+
+Run `node scripts/benchmark/decision-loop.mjs` in a built checkout. The seven offline cases include 300 paid events excluded from the organic comparison, conflicting open and closed values, a missing deal and a missing landing. Each case checks the same decision with and without visible alternates. The exercise uses fictional inputs and verifies that the original ranking survives unchanged.
+
 ## Worked examples using fictional data
 
 **Demo requests.** A guide scored 40 and recorded one event. A pricing page scored 30 and recorded ten. Their weights were 1.1 and 2, producing 44 and 60. The pricing page moved up. A page in second place with no comparable record stayed second. A hundred paid events on the guide had no effect. The event counts could include repeat submissions.
@@ -140,4 +159,4 @@ Run `node --test test/shared-priority.test.mjs test/priority-exports.test.mjs te
 
 ## Prompt to copy
 
-> Use @getwickedgrowth/seo locally. Ask which completed action matters today. Show me the existing issues.next ranking first. If I choose GA4, confirm the exact saved event and single origin. If I choose CRM, ask for the organic cohort, qualification stage, attribution method and currency. Ask before any provider read or local save. Use one approved snapshot and show dates, coverage and the base versus weighted ranks. Count a shared landing page once. Compare commercial.uniqueObserved with the displayed countOnce cells and call out excludedOverlap. Explain one concrete change and how to verify it. Keep unmatched pages in place. Do not claim the change will cause sales or deploy anything.
+> Use @getwickedgrowth/seo locally. Ask which completed action matters today. Show me the existing issues.next ranking first. If I choose GA4, confirm the exact saved event and single origin. If I choose CRM, ask for the organic cohort, qualification stage, attribution method and currency. Ask before any provider read or local save. Use one approved snapshot and show dates, coverage and the base versus weighted ranks. Compare commercial.decision at half and standard bonus. Identify missing scope and any change of leader. Count a shared landing page once. Compare commercial.uniqueObserved with the displayed countOnce cells and call out excludedOverlap. Explain one concrete change and how to verify it. Keep unmatched pages in place. Do not claim the change will cause sales or deploy anything.

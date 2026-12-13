@@ -7,6 +7,43 @@ export type PagePriorityInput = {
   observed: number | null
 }
 
+export type PriorityDecision = {
+  baseId: string | null
+  halfId: string | null
+  selectedId: string | null
+  moved: number
+  status: 'no-comparison' | 'first-unmatched' | 'same-first' | 'changed-first'
+  sensitive: boolean | null
+}
+
+export function unweightedDecision(first?: string): PriorityDecision {
+  return {
+    baseId: first ?? null,
+    halfId: null,
+    selectedId: first ?? null,
+    moved: 0,
+    status: 'no-comparison',
+    sensitive: null,
+  }
+}
+
+// Shared by the report CSV and the generic report renderer.
+export function decisionColumns(
+  decision?: Record<string, unknown>,
+  row?: Record<string, unknown>,
+) {
+  return {
+    halfRank: row?.halfRank,
+    halfScore: row?.halfScore,
+    decisionStatus: decision?.status,
+    moved: decision?.moved,
+    sensitive: decision?.sensitive,
+    baseId: decision?.baseId,
+    halfId: decision?.halfId,
+    selectedId: decision?.selectedId,
+  }
+}
+
 const round = (n: number) => Number(n.toFixed(4))
 
 // CSV and JSON use the shortest decimal form. It must agree with the
@@ -90,29 +127,53 @@ export function comparePagePriorities(
       baseRank: i + 1,
       weight: round(weight),
       weightedScore: round(score * weight),
+      halfScore: applied
+        ? round(
+            score * (observed === null ? 1 : 1 + 0.5 * (observed / maximum)),
+          )
+        : null,
       issuesOnPage:
         landingPath === null ? 0 : (paths.get(landingPath)?.issues ?? 0),
     }
   })
-  const sorted = base
-    .filter((row) => row.observed !== null)
-    .sort(
-      (a, b) => b.weightedScore - a.weightedScore || a.baseRank - b.baseRank,
-    )
+  // Replay exactly the same eligible positions, including those beyond
+  // the display limit. Only the size of the commercial bonus changes.
+  const order = (key: 'weightedScore' | 'halfScore') => {
+    if (!applied) return base
+    const sorted = base
+      .filter((r) => r.observed !== null)
+      .sort((a, b) => (b[key] ?? 0) - (a[key] ?? 0) || a.baseRank - b.baseRank)
+    let cursor = 0
+    return base.map((r) => (r.observed === null ? r : (sorted[cursor++] ?? r)))
+  }
+  const full = order('weightedScore')
+  const half = order('halfScore')
+  const halfRanks = new Map(half.map((row, index) => [row.id, index + 1]))
+  const decision = unweightedDecision(base[0]?.id)
+  if (applied) {
+    decision.halfId = half[0]?.id ?? null
+    decision.selectedId = full[0]?.id ?? null
+    decision.moved = full.filter(
+      (row, index) => row.baseRank !== index + 1,
+    ).length
+    if (base[0]?.observed === null) decision.status = 'first-unmatched'
+    else {
+      decision.status =
+        decision.baseId === decision.selectedId ? 'same-first' : 'changed-first'
+      decision.sensitive = decision.halfId !== decision.selectedId
+    }
+  }
   const counted = new Set<string>()
-  let cursor = 0
-  const ranked = base.map((original, index) => {
-    const row =
-      applied && original.observed !== null
-        ? (sorted[cursor++] ?? original)
-        : original
+  const ranked = full.map((row, index) => {
+    const halfRank = applied ? (halfRanks.get(row.id) ?? null) : null
     const path = row.landingPath
     const countOnce = path !== null && !counted.has(path) ? row.observed : null
     if (path !== null) counted.add(path)
-    return { ...row, rank: index + 1, countOnce }
+    return { ...row, rank: index + 1, halfRank, countOnce }
   })
   return {
     ranked,
+    decision,
     applied,
     pages,
     sharedPages,

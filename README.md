@@ -153,7 +153,9 @@ page values and severity, and a multiplier learned from your own past outcomes
 to compare this base ranking with one confirmed GA4 event or one organic
 CRM measure. Choose 6 for [qualified contacts in target industries](docs/commercial-priority.md#match-industry-and-stage). Confirm the exact values and minimum stage first. Choose 7 to [review pipeline on declining pages](docs/commercial-priority.md#review-pipeline-on-declining-pages) using two equal search periods. Use `commercial.uniqueObserved` for all matched pages and sum
 `countOnce` for the displayed rows. Several fixes can share a page and its
-business evidence. The ranking excludes overlapping shipments on the same
+business evidence. Check `commercial.decision` for the first task at base,
+half and standard bonus. The [sensitivity example](docs/commercial-priority.md#does-the-first-choice-depend-on-the-bonus)
+shows when the recommendation changes. The ranking excludes overlapping shipments on the same
 page from learning. Missing evidence leaves the affected positions unchanged. `issues.outcomes` reports a checkpoint only once
 its after-window is complete in Search Console. At shipment, optionally record
 [unchanged comparison pages](docs/outcomes.md#what-if-similar-pages-gained-more)
