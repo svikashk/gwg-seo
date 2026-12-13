@@ -117,7 +117,11 @@ The guide also appeared under `migration-tools` because the fictional export exp
 
 > Use @getwickedgrowth/seo to run crm.ai-referral-pipeline on my authorized offline cohort twice, using first-contact and last-contact. Keep the qualification stage and currency fixed. For each assistant compare associated deals, credited deals, qualified contacts and won value. Separate observed referrers from tags or CRM labels. Identify where a shared deal changes the conclusion. Keep all contact data private.
 
-## 04 / Prepare a real CRM export or an authorized HubSpot read
+## 04 / Choose one CRM source
+
+For Salesforce, see the [read-only setup and field mapping guide](salesforce.md). Select `provider: "salesforce"` explicitly. For HubSpot use `provider: "hubspot"` or the existing default. Supply `offline` for a provider-free run. Use [GA4 event discovery](conversions.md) separately if your question concerns measured actions on the site.
+
+### Prepare an export or an authorized HubSpot read
 
 For another CRM, map the export into the JSON shape above. Create opaque join IDs locally. Drop names, email addresses, notes, contact identifiers and private URL segments. Deduplicate each contact and deal and retain all associations, including contacts with no deals. Use one row per original search URL per period. Leave missing amounts absent and use `unknown` for a deal status you cannot classify. Mark `offline.complete` false for a partial cohort. Mark `incompleteSearch` true for partial search exports. Offline mode rejects `site` to prevent accidental network requests.
 

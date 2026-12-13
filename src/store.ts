@@ -18,6 +18,8 @@ export type Project = {
   url: string
   searchConsoleSite?: string
   analyticsProperty?: string
+  conversionEvent?: string
+  conversionLabel?: string
 }
 export class LocalStore {
   readonly root: string
@@ -171,6 +173,26 @@ export class LocalStore {
       throw new GwgError(
         'INVALID_PROPERTY',
         'Analytics property must be a numeric ID.',
+      )
+    if (
+      p.conversionEvent !== undefined &&
+      (!p.analyticsProperty ||
+        !/^\p{L}[\p{L}\p{N}_]{0,39}$/u.test(p.conversionEvent))
+    )
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Choose an exact GA4 event for a specific numeric property ID.',
+      )
+    if (
+      p.conversionLabel !== undefined &&
+      (!p.conversionEvent ||
+        !p.conversionLabel.trim() ||
+        p.conversionLabel.length > 100 ||
+        /[@?\p{Cc}\p{Cf}]|:\/\/|www\./iu.test(p.conversionLabel))
+    )
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Use a short business label for a selected event. Omit personal data.',
       )
     await this.write(`project-${p.name}`, p)
     return p

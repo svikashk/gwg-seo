@@ -22,6 +22,8 @@ Pick reports by question:
   match Google and Bing requests with `site.crawl-budget` only with an
   authorized single-origin log. Distinguish verified IPs from claimed agents.
 - For a forecast, use `search.forecast` and include the holdout error, assumptions and dates. Do not project unobserved dates as zero. Confirm the conversion definition and period before supplying conversion counts.
+- Ask what completed business action matters. With approved property access, run `analytics.conversions` with `discovery: true`. Show event names and counts. Ask which exact event records success, then wait for an answer. Preview the selected `eventName`. Confirm the business label and get explicit approval before setting `remember: true` with a matching project. Do not select by volume or change GA4. Treat counts, key events, CRM qualification and won amounts separately.
+- For CRM evidence, ask whether to use an approved export, HubSpot or Salesforce. Check mappings for source, first visit, qualification, currency and associated deals. Select `provider: "salesforce"` explicitly for Salesforce. Never send CRM data to the hosted service.
 - For commercial outcomes, use `crm.organic-pipeline` and `crm.ai-referral-pipeline` with an authorized read-only account or local aggregate-safe export. Separate the first page, assistant referrer, qualified stage and unique associated deals. Report missing attribution. Keep keyword groups only when supplied with first-party evidence.
 - Search growth: `search.overview`, `search.quick-wins`, `search.striking-distance`,
   `search.ctr-gaps`, `search.cannibalization`, `search.decay`, then

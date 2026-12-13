@@ -715,6 +715,11 @@ export async function ga4Rows(
   })
   return {
     rows,
+    ...(data.metadata &&
+    typeof data.metadata === 'object' &&
+    !Array.isArray(data.metadata)
+      ? { metadata: data.metadata as Record<string, unknown> }
+      : {}),
     totalRows: typeof data.rowCount === 'number' ? data.rowCount : rows.length,
   }
 }

@@ -1,3 +1,4 @@
+export { configureConversions } from './conversion-setup.js'
 export type { CrawlOptions } from './crawl.js'
 export { auditPage, crawlSite, inspectRobots, inspectSitemap } from './crawl.js'
 export type {
@@ -63,6 +64,7 @@ export type {
   BingRelatedKeyword,
 } from './reports/bing-analysis.js'
 export { summarizeBingKeywords } from './reports/bing-analysis.js'
+export { conversionEvents } from './reports/conversions.js'
 export type { CrmPipelineInput, CrmRecord } from './reports/crm-analysis.js'
 export {
   aiAssistantOf,

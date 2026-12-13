@@ -1,7 +1,10 @@
 # Data and privacy
 
-GWG SEO runs locally. There is no hosted report service, background scheduler,
-or automatic upload of reports.
+GWG SEO runs locally. Installing the package does not activate scheduled jobs or upload reports. The separate hosted MCP service exposes selected public checks.
+
+Conversion setup reads aggregate GA4 event names and counts. A preview requests landing paths, sources and default channels. The saved project choice stores the event name, property and business label locally. Avoid personal data in all three fields. Weekly progress uses that mapping. The progress webhook excludes the GA4 goal breakdown.
+
+CRM reports read HubSpot or Salesforce only through the selected connector. A supplied offline cohort does not contact either CRM. Account tokens belong in the local environment. The Salesforce connector restricts requests to the configured Salesforce My Domain, reads Contacts, contact roles and Opportunities and checks field availability. Omit personal data from custom mappings. CRM reports return aggregates. Small cohorts and uncommon URLs can still identify individuals. Inspect outputs before sharing.
 
 ## Anonymous usage counts
 

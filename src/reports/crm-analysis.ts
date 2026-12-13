@@ -192,7 +192,7 @@ function aiSignal(p: Props) {
   const drill = assistantHost(p.hs_analytics_source_data_1)
   if (drill) return { name: drill, via: 'drilldown' }
   if (isAiSourceValue(p.hs_analytics_source ?? ''))
-    return { name: 'AI referral (HubSpot)', via: 'source' }
+    return { name: 'AI referral (unspecified)', via: 'source' }
   return undefined
 }
 

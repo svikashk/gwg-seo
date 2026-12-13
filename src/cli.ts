@@ -3,6 +3,7 @@ import { appendFile, open, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
+import { configureConversions } from './conversion-setup.js'
 import { loginGoogle } from './google.js'
 import { importSearchCsv } from './import.js'
 import { installSkill, mcpConfig, packageVersion } from './install.js'
@@ -30,6 +31,8 @@ const help = `GWG SEO: local website audits and search reports
   gwg-seo reports run <id> --params '{}' Run a report
   gwg-seo project add <name> --url <url> Save a local project
   gwg-seo project list|show|remove [name]
+  gwg-seo project conversions <name>         Choose a GA4 event with a preview
+    [--property ID] [--event NAME] [--label TEXT] [--confirm] or --clear --confirm
   gwg-seo auth login --client <file>    Google Desktop OAuth client JSON
   gwg-seo auth status|logout
   gwg-seo import <csv> --site <property> --start-date <date> --end-date <date>
@@ -72,6 +75,10 @@ async function main() {
       url: { type: 'string' },
       site: { type: 'string' },
       property: { type: 'string' },
+      event: { type: 'string' },
+      label: { type: 'string' },
+      clear: { type: 'boolean' },
+      confirm: { type: 'boolean' },
       project: { type: 'string' },
       'start-date': { type: 'string' },
       'end-date': { type: 'string' },
@@ -162,7 +169,10 @@ async function main() {
         params.project = p.name
       for (const [key, value] of Object.entries({
         url: p.url,
-        site: p.searchConsoleSite,
+        site:
+          id.startsWith('crm.') && params.offline
+            ? undefined
+            : p.searchConsoleSite,
         property: p.analyticsProperty,
       }))
         if (
@@ -176,6 +186,7 @@ async function main() {
       url: url ?? flags.url,
       site: flags.site,
       property: flags.property,
+      eventName: flags.event,
       startDate: flags['start-date'],
       endDate: flags['end-date'],
       dimensions: flags.dimensions?.split(','),
@@ -261,7 +272,46 @@ async function main() {
     await run('page.audit', url.trim())
     return
   }
+  async function setupGoal(project: string, offer = false) {
+    const prompt =
+      process.stdin.isTTY && process.stderr.isTTY && !flags.confirm
+        ? createInterface({ input: process.stdin, output: process.stderr })
+        : undefined
+    try {
+      if (
+        offer &&
+        (!prompt ||
+          !/^y(es)?$/i.test(
+            (
+              await prompt.question(
+                'Choose which completed action to track? I can read this GA4 property’s recent event names and counts. [y/N] ',
+              )
+            ).trim(),
+          ))
+      )
+        return
+      return await configureConversions(
+        {
+          project,
+          property: flags.property,
+          eventName: flags.event,
+          label: flags.label,
+          clear: flags.clear,
+          confirm: flags.confirm,
+          ask: prompt ? (question) => prompt.question(question) : undefined,
+        },
+        { store, google: { store } },
+      )
+    } finally {
+      prompt?.close()
+    }
+  }
   if (command === 'project') {
+    if (action === 'conversions') {
+      exact(3)
+      await emit(await setupGoal(requireValue(name, 'project name')))
+      return
+    }
     if (action === 'list') {
       exact(2)
       await emit(await store.projects())
@@ -274,14 +324,55 @@ async function main() {
     }
     if (action === 'add') {
       exact(3)
-      await emit(
-        await store.putProject({
-          name: requireValue(name, 'project name'),
-          url: requireValue(flags.url, '--url'),
-          searchConsoleSite: flags.site,
-          analyticsProperty: flags.property,
-        }),
+      const projectName = requireValue(name, 'project name')
+      const url = requireValue(flags.url, '--url')
+      if (
+        flags.clear ||
+        ((flags.event || flags.label || flags.confirm) && !flags.property) ||
+        ((flags.label || flags.confirm) && !flags.event)
       )
+        throw new GwgError(
+          'INVALID_INPUT',
+          'For conversion setup with project add, supply --property and --event. Use project conversions to clear a choice.',
+        )
+      const old = await store.read<import('./store.js').Project>(
+        `project-${projectName}`,
+      )
+      const keep =
+        old &&
+        flags.property &&
+        old.analyticsProperty === flags.property &&
+        old.url === new URL(url).href
+      const created = await store.putProject({
+        name: projectName,
+        url,
+        searchConsoleSite: flags.site,
+        analyticsProperty: flags.property,
+        ...(keep
+          ? {
+              conversionEvent: old.conversionEvent,
+              conversionLabel: old.conversionLabel,
+            }
+          : {}),
+      })
+      if (flags.property && (!created.conversionEvent || flags.event)) {
+        try {
+          const result = await setupGoal(projectName, !flags.event)
+          if (result?.saved) {
+            await emit(await store.project(projectName))
+            return
+          }
+        } catch (error) {
+          process.stderr.write(
+            `Project saved. Conversion setup was unavailable. Retry with gwg-seo project conversions ${projectName}.\n`,
+          )
+          if (flags.event) throw error
+        }
+        process.stderr.write(
+          `Choose a GA4 conversion event with gwg-seo project conversions ${projectName}.\n`,
+        )
+      }
+      await emit(created)
       return
     }
     if (action === 'remove') {

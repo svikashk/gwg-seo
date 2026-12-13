@@ -18,6 +18,7 @@ import {
   webUrl,
 } from '../model.js'
 import { LocalStore, type Project } from '../store.js'
+import { conversions } from './conversions.js'
 import {
   addDays,
   applyUpdate,
@@ -1635,6 +1636,62 @@ async function progressReport(
     reasons.push(
       'No baseline captured. Run project.baseline once to compare against it.',
     )
+  let goal: Record<string, unknown> | undefined
+  let goalText = ''
+  if (project.analyticsProperty && project.conversionEvent) {
+    const endDate = addDays(todayOf(ctx), -3)
+    const startDate = addDays(endDate, 1 - days)
+    const name = project.conversionEvent
+    const label = project.conversionLabel ?? name
+    goal = {
+      eventName: name,
+      label,
+      startDate,
+      endDate,
+      observed: false,
+      count: null,
+      keyEvents: null,
+    }
+    try {
+      const observed = await conversions.run(
+        {
+          property: project.analyticsProperty,
+          eventName: name,
+          startDate,
+          endDate,
+        },
+        ctx,
+      )
+      const d = observed.data as {
+        observed: boolean
+        totals: { count: number | null; keyEvents: number | null }
+        thresholded: boolean
+        sampled: boolean
+        truncated: boolean
+        groupedOther: boolean
+      }
+      const limited =
+        d.thresholded || d.sampled || d.truncated || d.groupedOther
+      goal = {
+        ...goal,
+        observed: d.observed,
+        count: d.totals.count,
+        keyEvents: d.totals.keyEvents,
+        limited,
+      }
+      goalText = `GA4 ${label} (${startDate} to ${endDate}): ${d.totals.count ?? 'unknown'} occurrences across all channels${limited ? ' in limited rows' : ''}. Repeat actions can count more than once.`
+      reasons.push(...observed.coverage.reasons)
+    } catch {
+      goalText = `GA4 ${label} could not be checked. The last saved event remains unchanged.`
+      reasons.push(
+        'GA4 event coverage is unavailable. Check access and retry analytics.conversions.',
+      )
+    }
+  } else if (project.analyticsProperty) {
+    reasons.push(
+      `Which GA4 event records a successful business action? Choose one with gwg-seo project conversions ${project.name}.`,
+    )
+  }
   const open = issues.filter((i) =>
     ['open', 'accepted', 'regressed'].includes(i.status),
   ).length
@@ -1645,6 +1702,7 @@ async function progressReport(
       : `audit score ${(compare.baseline as { score: number }).score} to ${(compare.now as { score: number } | null)?.score ?? 'n/a'}`
   const summary = [
     `Last ${days} days for ${input.project}: ${activity.opened} opened, ${activity.shipped} shipped, ${activity.verified} verified, ${activity.regressed} regressed, ${activity.resolvedObserved} no longer reported. ${outcomes.length} outcome checkpoints reached. ${open} actionable issues; ${cmpText}.`,
+    ...(goalText ? [goalText] : []),
     ...top.map(
       (t) =>
         `${t.rank}. ${t.code} on ${t.urls[0] ?? ''} (score ${t.score}): ${t.change}`,
@@ -1689,6 +1747,7 @@ async function progressReport(
         outcomes,
         open,
         next: top,
+        ...(goal ? { conversionGoal: goal } : {}),
         baseline: compare,
         webhook: webhook ?? null,
         summary,
@@ -1938,7 +1997,7 @@ export const reports = [
     category: 'reporting',
     requires: ['snapshots'],
     description:
-      'Weekly progress for a project: issues opened, shipped, verified and regressed, outcome checkpoints reached, the top three next fixes, and baseline versus now.',
+      'Weekly progress for a project: issues opened, shipped, verified and regressed, outcome checkpoints reached, optional saved GA4 event counts, the top three next fixes, and baseline versus now.',
     schema: z.strictObject({
       project: projectName,
       days: z.number().int().min(1).max(90).optional().describe('Default 7'),

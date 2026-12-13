@@ -143,7 +143,11 @@ const pages = [
 test('crm reports are listed with the hubspot requirement', () => {
   const ids = Object.fromEntries(listReports().map((r) => [r.id, r]))
   for (const id of ['crm.organic-pipeline', 'crm.ai-referral-pipeline'])
-    assert.deepEqual(ids[id].requires, ['hubspot', 'google-search-console'])
+    assert.deepEqual(ids[id].requires, [
+      'hubspot',
+      'salesforce',
+      'google-search-console',
+    ])
 })
 
 test('crm.organic-pipeline aggregates stages, deals and per-1,000-click results', async () => {
@@ -274,7 +278,7 @@ test('crm helpers: landing paths and AI detection', () => {
   )
   assert.equal(
     aiAssistantOf({ hs_analytics_source: 'AI_REFERRALS' }),
-    'AI referral (HubSpot)',
+    'AI referral (unspecified)',
   )
   assert.equal(
     aiAssistantOf({ hs_analytics_source: 'ORGANIC_SEARCH' }),

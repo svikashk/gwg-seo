@@ -316,6 +316,8 @@ const ENV = [
   'PERPLEXITY_API_KEY',
   'GEMINI_API_KEY',
   'HUBSPOT_ACCESS_TOKEN',
+  'SALESFORCE_ACCESS_TOKEN',
+  'SALESFORCE_INSTANCE_URL',
 ]
 export async function setupCheck(
   input: {
@@ -338,6 +340,14 @@ export async function setupCheck(
       const p = await storeOf(ctx).project(input.project)
       url ??= p.url
       site ??= p.searchConsoleSite
+      if (p.analyticsProperty)
+        checks.push({
+          check: 'conversion-event',
+          status: p.conversionEvent ? 'ok' : 'warning',
+          detail: p.conversionEvent
+            ? `Saved GA4 event ${p.conversionEvent}. Verify its current behavior with analytics.conversions.`
+            : `Which GA4 event marks a completed business action? Run gwg-seo project conversions ${p.name} to choose one.`,
+        })
       checks.push({
         check: 'project',
         status: 'ok',

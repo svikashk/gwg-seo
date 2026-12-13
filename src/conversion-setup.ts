@@ -1,0 +1,270 @@
+import { GwgError } from './model.js'
+import { conversions } from './reports/conversions.js'
+import type { RunContext } from './reports/shared.js'
+import { LocalStore } from './store.js'
+
+type Setup = {
+  project: string
+  property?: string
+  eventName?: string
+  label?: string
+  confirm?: boolean
+  clear?: boolean
+  ask?: (question: string) => Promise<string>
+}
+type Preview = {
+  events: { name: string; count: number; keyEvents: number | null }[]
+  eventName: string | null
+  observed: boolean
+  totals: { count: number | null; keyEvents: number | null }
+  startDate: string
+  endDate: string
+  truncated: boolean
+  thresholded: boolean
+  sampled: boolean
+  groupedOther: boolean
+}
+const yes = (v: string) => /^(y|yes)$/i.test(v.trim())
+/** Explicit local choice. Never change Google settings or silently pick the largest event. */
+export async function configureConversions(
+  options: Setup,
+  ctx: RunContext = {},
+) {
+  const store = ctx.store ?? new LocalStore()
+  const current = await store.project(options.project)
+  const { ask } = options
+  const unchanged = {
+    saved: false,
+    project: current.name,
+    currentEvent: current.conversionEvent ?? null,
+  }
+  if (options.clear) {
+    if (options.eventName || options.label || options.property)
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Clear a choice separately from choosing an event.',
+      )
+    if (
+      !options.confirm &&
+      !(
+        ask &&
+        yes(await ask('Clear the local event choice for this project? [y/N] '))
+      )
+    )
+      return unchanged
+    const latest = await store.project(options.project)
+    if (
+      latest.analyticsProperty !== current.analyticsProperty ||
+      latest.conversionEvent !== current.conversionEvent ||
+      latest.conversionLabel !== current.conversionLabel ||
+      latest.url !== current.url
+    )
+      throw new GwgError(
+        'PROJECT_CHANGED',
+        'Project changed during setup. Review it and try again.',
+      )
+    await store.putProject({
+      ...latest,
+      conversionEvent: undefined,
+      conversionLabel: undefined,
+    })
+    return { ...unchanged, saved: true, currentEvent: null }
+  }
+  let property = options.property ?? current.analyticsProperty
+  if (!property && ask)
+    property = (
+      await ask('Which numeric GA4 property ID should I read? Enter to skip. ')
+    ).trim()
+  if (!property && ask) return unchanged
+  if (!property || !/^\d{1,20}$/.test(property))
+    throw new GwgError(
+      'INVALID_PROPERTY',
+      'Choose a numeric GA4 property with --property.',
+    )
+  if (options.confirm && !options.eventName)
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Specify --event with --confirm. No event is selected automatically.',
+    )
+  const read = async (eventName?: string) => {
+    const input = conversions.schema.safeParse({
+      property,
+      ...(eventName ? { eventName } : { discovery: true }),
+    })
+    if (!input.success)
+      throw new GwgError(
+        'INVALID_INPUT',
+        'Check property and exact event name.',
+      )
+    const result = await conversions.run(input.data, { ...ctx, store })
+    return result.data as Preview
+  }
+  let eventName = options.eventName
+  if (!eventName) {
+    const discovery = await read()
+    const { events, startDate, endDate } = discovery
+    const question =
+      'Which event records a completed business action, such as a confirmed booking, signup or purchase?'
+    if (!ask || !events.length)
+      return {
+        ...unchanged,
+        property,
+        events,
+        startDate,
+        endDate,
+        truncated: discovery.truncated,
+        nextStep: events.length
+          ? `${question} Preview it with --event NAME.`
+          : 'No recent events found. Check tracking, access and the reporting window. Your saved choice is unchanged.',
+      }
+    let offset = 0
+    let correction = ''
+    while (!eventName) {
+      const lines = events
+        .slice(offset, offset + 12)
+        .map(
+          (e, i) =>
+            `${i + offset + 1}. ${e.name}   ${e.count} occurrences   ${e.keyEvents ?? 'unknown'} key events`,
+        )
+      const selection = (
+        await ask(
+          [
+            `GA4 property ${property}   ${startDate} to ${endDate}`,
+            `Current local choice for ${current.name} is ${current.conversionEvent ?? 'unset'}.`,
+            ...lines,
+            ...(discovery.truncated ||
+            discovery.groupedOther ||
+            discovery.thresholded ||
+            discovery.sampled
+              ? [
+                  'GA4 may have omitted events. Review coverage before choosing.',
+                ]
+              : []),
+            ...(correction ? [correction] : []),
+            question,
+            `Choose a number or type the exact name${events.length > 12 ? ', n for next page' : ''}. Enter to cancel. `,
+          ].join('\n'),
+        )
+      ).trim()
+      if (!selection) return unchanged
+      if (selection === 'n' && events.length > 12) {
+        offset = offset + 12 < events.length ? offset + 12 : 0
+        continue
+      }
+      correction =
+        'No match. Use a listed number or copy the event name with its original capitalization.'
+      eventName = /^\d+$/.test(selection)
+        ? events[Number(selection) - 1]?.name
+        : events.find((e) => e.name === selection)?.name
+    }
+  }
+  if (!/^\p{L}[\p{L}\p{N}_]{0,39}$/u.test(eventName))
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Use the exact event name as reported by GA4.',
+    )
+  const preview = await read(eventName)
+  const {
+    observed,
+    startDate,
+    endDate,
+    totals,
+    thresholded,
+    truncated,
+    sampled,
+    groupedOther,
+  } = preview
+  const result = {
+    ...unchanged,
+    property,
+    eventName,
+    startDate,
+    endDate,
+    observed,
+    totals,
+    thresholded,
+    truncated,
+    sampled,
+    groupedOther,
+  }
+  if (!observed || !totals.count)
+    return {
+      ...result,
+      nextStep:
+        'No positive occurrences observed. Check the trigger and event name. Your previous choice is unchanged.',
+    }
+  const partial = thresholded || truncated || sampled || groupedOther
+  const warning = partial
+    ? 'GA4 coverage is limited. The counts cover only returned rows.'
+    : 'Counts can include repeated actions by the same person.'
+  const common =
+    /^(page_view|session_start|user_engagement|first_visit|scroll|form_start|click)$/.test(
+      eventName,
+    )
+  const triggerCheck = common
+    ? ' This often records browsing or an attempt. Check whether it really marks success.'
+    : ''
+  let label =
+    options.label?.trim() ||
+    (property === current.analyticsProperty &&
+    eventName === current.conversionEvent
+      ? current.conversionLabel
+      : undefined)
+  if (ask && !options.confirm) {
+    label =
+      (
+        await ask(
+          `${eventName} recorded ${totals.count} occurrences and ${totals.keyEvents ?? 'unknown'} key events. ${warning}${triggerCheck}\nWhat does a successful ${eventName} mean? Use a business label without personal data, or press Enter for ${label ?? eventName}. `,
+        )
+      ).trim() || label
+  }
+  label ??= eventName
+  if (
+    !label.trim() ||
+    label.length > 100 ||
+    /[@?\p{Cc}\p{Cf}]|:\/\/|www\./iu.test(label)
+  )
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Use a business label of 1 to 100 characters.',
+    )
+  const confirmed =
+    options.confirm ||
+    (ask &&
+      yes(
+        await ask(
+          `Save "${label}" (${eventName}) for project ${current.name}, GA4 property ${property}${current.analyticsProperty && current.analyticsProperty !== property ? ` replacing ${current.analyticsProperty}` : ''}? Weekly progress will read this event. Google settings stay unchanged. [y/N] `,
+        ),
+      ))
+  if (!confirmed)
+    return {
+      ...result,
+      label,
+      nextStep:
+        'Preview only. To save, confirm the event in setup or pass --event NAME --confirm.',
+    }
+  const latest = await store.project(options.project)
+  if (
+    latest.analyticsProperty !== current.analyticsProperty ||
+    latest.conversionEvent !== current.conversionEvent ||
+    latest.conversionLabel !== current.conversionLabel ||
+    latest.url !== current.url
+  )
+    throw new GwgError(
+      'PROJECT_CHANGED',
+      'Project changed during setup. Review it and try again.',
+    )
+  await store.putProject({
+    ...latest,
+    analyticsProperty: property,
+    conversionEvent: eventName,
+    conversionLabel: label,
+  })
+  return {
+    ...result,
+    saved: true,
+    currentEvent: eventName,
+    label,
+    nextStep: `gwg-seo reports run analytics.conversions --project ${current.name}`,
+  }
+}

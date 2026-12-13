@@ -1,0 +1,161 @@
+# Choose the GA4 event that counts for this project
+
+A pricing page can gain traffic while completed bookings fall. Start with the action your business actually needs to see. If a sales team wants booked demos, check which event fires **after** the booking succeeds. A click on the calendar button measures an earlier step.
+
+GWG SEO reads events already collected by your Google Analytics 4 property. The choice lives in one local GWG project. It does not create a tag, mark an event as a GA4 key event or change Google Ads settings. Reporting uses the Google Analytics Data API with read-only access. Setup requires no paid research or model provider.
+
+## Set up a choice in the terminal
+
+Connect your own Google account with permission to read the property. If Google access already works, skip the login command. Replace the example project and numeric GA4 property ID with yours. A measurement ID that starts with `G-` belongs to a different field.
+
+```sh
+gwg-seo auth login --client /absolute/path/to/desktop-client.json
+```
+
+For a new project, create the local record first. Run this only when the name is unused.
+
+```sh
+gwg-seo project add example --url https://www.example.com/ --property 123456789
+```
+
+When you provide a GA4 property in an interactive terminal, project creation offers the event choice. You can skip it and return later. If you already have a project, run the following command directly. Omit `--property` to reuse the configured ID.
+
+```sh
+gwg-seo project conversions example --property 123456789
+```
+
+1. The setup command reads the 28 calendar days ending three days before today. It lists recent event names in descending order of occurrences. It never chooses the first row automatically.
+2. Choose the number beside the event or type the exact name, preserving case. Use `n` to advance through longer lists. At the event prompt, Enter cancels the selection.
+3. Inspect the event preview. Confirm the property, dates, count, key events and any warnings. Give the action a short business label, such as “Confirmed demo booking”. Leave customer names, email addresses, URLs and identifiers out of the label.
+4. Confirm the exact project, property and event before saving. Declining leaves the existing choice intact. A missing event or zero occurrences also leaves that choice intact.
+
+If you already know the event name, preview it explicitly. In an interactive terminal this path still asks for confirmation. Non-interactive use without `--confirm` returns a preview.
+
+```sh
+gwg-seo project conversions example --event demo_submit --label "Confirmed demo booking"
+```
+
+For an approved, unattended setup, supply the exact property, event and confirmation together. This command can replace a previously configured GA4 property and its choice. Review the property ID first.
+
+```sh
+gwg-seo project conversions example --property 123456789 --event demo_submit --label "Confirmed demo booking" --confirm
+```
+
+To clear only the local event and label while retaining the property, run `gwg-seo project conversions example --clear --confirm`. A GA4 administrator still controls which events Google records and marks as key events.
+
+## Discover events and preview a selection without saving
+
+`analytics.conversions` accepts a numeric `property` string or a `project` name. A saved choice applies only when the project’s configured property matches the selected property. Supplying a different property without an explicit event starts discovery. Supplying a different event previews that event without attaching the saved label. Pass `discovery: true` to see the choices again. Leave out `eventName` during discovery.
+
+```sh
+gwg-seo reports run analytics.conversions --project example --params '{"discovery":true}'
+gwg-seo reports run analytics.conversions --project example --params '{"eventName":"demo_submit","startDate":"2026-11-01","endDate":"2026-11-30","limit":100}'
+```
+
+Without a local project, use `--params '{"property":"123456789","discovery":true}'`. The event name must start with a letter and use up to 40 Unicode letters, numbers or underscores. The exact filter distinguishes `Demo_Submit` from `demo_submit`. Google documents [event naming rules](https://support.google.com/analytics/answer/13316687) and [collection limits](https://support.google.com/analytics/answer/9267744).
+
+### Example 1. The busiest event was a page view
+
+These fictional rows come from the local test suite. The values illustrate a decision, without exposing any customer account.
+
+| Event name | Event occurrences | GA4 key events | What to verify |
+| --- | ---: | ---: | --- |
+| `page_view` | 845 | 0 | A view indicates that a page loaded. Check which action someone took next. |
+| `sign_up` | 19 | 0 | Does the event fire after successful account creation or on the first form step? |
+| `demo_submit` | 12 | 10 | Does the trigger record a booked appointment, a submitted enquiry or an attempted submission? |
+
+A trial team might select `sign_up` after verifying its trigger. A demo team might select `demo_submit`. The key-event column alone cannot make that choice. Google’s [GA4 API schema](https://developers.google.com/analytics/devguides/reporting/data/v1/api-schema) distinguishes `eventCount` from `keyEvents`. Marking an event as a key event affects subsequent reporting. A historic zero cannot establish the current configuration. If the counts differ, check the effective date and the event’s counting settings before interpreting the difference.
+
+### Example 2. Where the 12 actions came from
+
+This fictional performance fixture uses the selected event and the same two metric columns.
+
+| Landing path | Session source | GA4 default channel | Occurrences | Key events | Group |
+| --- | --- | --- | ---: | ---: | --- |
+| /pricing | google | Organic Search | 6 | 5 | organic |
+| /demo | chatgpt.com | Referral | 3 | 3 | assistant |
+| /pricing | newsletter | Email | 2 | 1 | other |
+| /article | (not set) | AI Assistant | 1 | 1 | assistant |
+
+The two pricing rows accounted for eight occurrences, six from organic search. The assistant group contained four occurrences. Only three had a recognizable ChatGPT source. The other row had a channel label without a named assistant. Crediting all four to ChatGPT would invent source evidence.
+
+The total was 12 occurrences and 10 key events across the returned combinations. A person can trigger the same event more than once. The report has no deduplicated leads, confirmed attendance, sessions denominator or CRM revenue. For a qualification check, reconcile an authorized aggregate CRM cohort with the same dates, campaign rules and definition of success. Keep the GA4 counts separate.
+
+Google defines [landing page and session source](https://developers.google.com/analytics/devguides/reporting/data/v1/api-schema) at session scope. The landing path comes from the first pageview. A visitor who entered on pricing and booked on a calendar page can therefore appear against pricing. This report cannot prove that the entry page caused the action. A shared GA4 property with multiple hosts can combine identical paths across sites. Check the property scope before crediting one host.
+
+### How channel grouping works
+
+- `organic` means the GA4 session default channel was Organic Search.
+- `assistant` includes the GA4 AI Assistant channel and Referral rows whose session source matches a recognized assistant host in GWG SEO’s source list. The optional `assistant` name is a separate host-based hint.
+- `unknown` covers missing, grouped, redacted or unassigned channel values. `other` covers remaining assigned channels, including paid traffic. A recognizable host on a paid or organic session does not override the assigned channel.
+- A campaign parameter can influence GA4’s source. A matching host cannot prove that an assistant cited a specific page. Google AI feature clicks in Search Console, GA4 session sources and server-log crawler requests measure different activity.
+
+### Example 3. Three occurrences in a limited report
+
+A fixture set `limit` to 1. GA4 reported nine available combinations and returned one row with three occurrences and 2.5 key events. The report preserved that fractional metric, marked coverage partial and showed `truncated: true`. The defensible statement is “Three occurrences appeared in the one returned row.” The remaining eight combinations could change the total and channel mix.
+
+Read the following fields before using the preview in a decision.
+
+| Evidence | Interpretation and next action |
+| --- | --- |
+| `observed: false` and null totals | No usable performance rows came back. Verify access, event spelling, date window and the trigger. Keep the metric unknown. Discovery also leaves totals null because no single event is selected. |
+| `observed: true` and a count of 0 | GA4 returned a row with zero occurrences. The setup process requires a positive count to save a new choice. |
+| `thresholded`, `sampled` or `groupedOther` | GA4 reported thresholding, sampling metadata or grouping under `(other)`. Inspect [Google’s response metadata](https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/ResponseMetaData) and compare with the same GA4 report scope. |
+| `truncated: true` | The requested limit omitted combinations. Increase the limit up to 500 or narrow the window. Do not scale a top-row result proportionally to all rows. |
+| `keyEvents: null` | If Google rejects the combined metric request with HTTP 400, the report retries once with event count alone. Missing key events stay unknown. Permission, quota and service errors propagate. |
+| `[redacted]` | Some paths or source values contained potentially sensitive information. Multiple distinct original rows can share a redacted label. |
+
+In discovery, `events` contains selectable names and `observed` indicates whether any were returned. In performance mode, `rows` contains landing-path, session-source and channel combinations. `totals` and `byChannel` aggregate only those rows. A missing channel supplies no measured zero. Both modes default to a maximum of 500 rows, ordered by event count. If a rare action falls outside discovery, preview its known exact name directly.
+
+Dates use [inclusive GA4 date ranges](https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/DateRange). GWG chooses the default end date from the UTC calendar and backs off three days to allow for processing. On December 13, 2026 the default ran November 13 through December 10. GA4 reports its property’s calendar days. Check the property time zone when comparing CRM or server timestamps. Supplying just an end date selects the 28 days ending on that date.
+
+## Use the saved choice in a weekly review
+
+```sh
+gwg-seo reports run reporting.progress --project example
+gwg-seo reports run analytics.conversions --project example --params '{"startDate":"2026-12-04","endDate":"2026-12-10"}'
+```
+
+The default progress window for the saved goal covers seven days ending three days ago. In the December 13 fixture that meant December 4 through December 10. `conversionGoal` shows the saved event, business label, dates and **all-channel** counts. Use the second report with matching dates to inspect organic and assistant rows. Changing the selected event changes the definition of success. Keep the cutover date in your notes before comparing weekly summaries. If Google access fails, progress preserves the local choice and leaves its counts unknown.
+
+## Use Node or a local MCP agent
+
+The Node helper returns up to 500 recent choices sorted by count. Pass an authorized Google context or use your existing local login. Use the full report to see coverage flags as well.
+
+```js
+import { conversionEvents, runReport } from '@getwickedgrowth/seo'
+
+const property = '123456789'
+const choices = await conversionEvents(property, {})
+console.table(choices)
+
+// Supply the exact name only after a person chooses it.
+const preview = await runReport('analytics.conversions', {
+  property,
+  eventName: 'demo_submit',
+})
+console.log(preview.coverage, preview.data.byChannel)
+```
+
+For a local MCP client, use `seo_describe` and `seo_run` with report ID `analytics.conversions`. To persist an explicitly approved choice, supply an existing project with the same configured GA4 property, the exact event name and `remember: true`. The optional `conversionLabel` belongs only on a save request. A positive observation is required. The report returns `remembered: true` after saving. To change the project’s property, use the CLI setup flow.
+
+```json
+{
+  "project": "example",
+  "eventName": "demo_submit",
+  "conversionLabel": "Confirmed demo booking",
+  "remember": true
+}
+```
+
+### Copy this prompt
+
+> Use @getwickedgrowth/seo locally. Ask for my project or numeric GA4 property ID. Run analytics.conversions with discovery enabled. Show recent exact event names, occurrence counts, key events, dates and coverage warnings. Ask which event records my completed business action and what it means. Wait for my choice. Preview only that exact event. Separate organic search, assistant signals, other and unknown channels by landing page. Explain missing evidence and repeat-event risk. Ask before saving the event to my local project. Do not change GA4, expose personal data or equate event counts with qualified leads or revenue.
+
+## Verification and privacy
+
+The report requests aggregate counts, landing paths without query strings, session sources and default channels. It requests no user IDs, event parameters, form contents or transaction records. It also strips query strings and fragments from returned paths and masks common personal routes and suspicious identifiers. Such filtering cannot recognize every private slug or campaign name. Inspect the output before sharing, keep labels generic and store reports locally.
+
+The examples use fixtures. Run `npm run build` and `node --test test/conversions.test.mjs` to reproduce discovery, exact filtering, protected project choices, partial responses, redaction and weekly progress. These tests do not establish live compatibility with a particular GA4 property. For a live check, compare the same exact event, property, time zone, dates, channel dimensions and counts in an authorized GA4 report. Verify the tag against a successful action and a failed or duplicate attempt before relying on it.
+
+On December 13, 2026, I also tested a live read-only property. Discovery returned events and an exact page_view filter reconciled with the event total across the returned landing-page and source rows. This tested the filter. It did not select a business conversion or establish a positive key-event case. Set GA4_PROPERTY_ID and authorized Google credentials, then run `node scripts/verify-conversions.mjs` from a built source checkout. Supply GWG_TEST_EVENT to use an explicitly chosen name for the smoke test. The script prints status and aggregate checks and keeps no goal.

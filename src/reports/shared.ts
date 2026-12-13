@@ -20,6 +20,7 @@ export type Requirement =
   | 'google-api-key'
   /** HUBSPOT_ACCESS_TOKEN from a private app with CRM read scopes. */
   | 'hubspot'
+  | 'salesforce'
   | 'local-file'
   | 'snapshots'
 

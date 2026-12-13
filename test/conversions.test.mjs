@@ -1,0 +1,434 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { describeReport, runReport } from '../dist/registry.js'
+import { conversionEvents } from '../dist/reports/conversions.js'
+import { LocalStore } from '../dist/store.js'
+
+const id = 'analytics.conversions'
+const property = '123456'
+const eventName = 'demo_submit'
+const project = 'demo'
+const now = new Date('2026-12-13T01:30:00.000Z')
+const expectedWindow = { startDate: '2026-11-13', endDate: '2026-12-10' }
+function row(dims, ...values) {
+  return {
+    dimensionValues: dims.map((value) => ({ value })),
+    metricValues: values.map((v) => ({ value: String(v) })),
+  }
+}
+function fixture(...responses) {
+  const calls = []
+  const google = {
+    accessToken: 'fixture-only',
+    fetch: async (url, options) => {
+      assert.match(
+        url,
+        /^https:\/\/analyticsdata\.googleapis\.com\/v1beta\/properties\/\d+:runReport$/,
+      )
+      assert.equal(options.method, 'POST')
+      assert.equal(options.redirect, 'error')
+      calls.push({ url, body: JSON.parse(options.body) })
+      const reply = responses.shift()
+      assert.ok(reply, 'Unexpected GA4 call')
+      return reply instanceof Response ? reply : Response.json(reply)
+    },
+  }
+  return { calls, google, now }
+}
+async function local(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'gwg-conversions-fixture-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const store = new LocalStore(dir)
+  await store.putProject({
+    name: project,
+    url: 'https://example.com/',
+    analyticsProperty: property,
+    conversionEvent: eventName,
+    conversionLabel: 'Booked demo',
+  })
+  return store
+}
+const discover = {
+  rows: [
+    row(['demo_submit'], 12, 10),
+    row(['page_view'], 845, 0),
+    row(['sign_up'], 19, 0),
+  ],
+}
+const events = [
+  { name: 'page_view', count: 845, keyEvents: 0 },
+  { name: 'sign_up', count: 19, keyEvents: 0 },
+  { name: 'demo_submit', count: 12, keyEvents: 10 },
+]
+const preview = {
+  rows: [
+    row(['/pricing', 'google', 'Organic Search'], 6, 5),
+    row(['/demo', 'chatgpt.com', 'Referral'], 3, 3),
+    row(['/pricing', 'newsletter', 'Email'], 2, 1),
+    row(['/article', '(not set)', 'AI Assistant'], 1, 1),
+  ],
+}
+
+test('conversion discovery lists choices for a stable 28-day window and never selects the most frequent or key event', async () => {
+  const ctx = fixture(discover, discover)
+  const result = await runReport(id, { property }, ctx)
+  assert.deepEqual(describeReport(id).requires, ['google-analytics'])
+  assert.equal(result.coverage.status, 'complete')
+  assert.equal(result.data.mode, 'discovery')
+  assert.equal(result.data.selectionSource, null)
+  assert.equal(result.data.eventName, null)
+  assert.equal(result.data.label, null)
+  assert.equal(result.data.observed, true)
+  assert.deepEqual(result.data.events, events)
+  assert.deepEqual(result.data.totals, { count: null, keyEvents: null })
+  assert.deepEqual(await conversionEvents(property, ctx), events)
+  assert.equal(ctx.calls.length, 2)
+  for (const { body } of ctx.calls) {
+    assert.deepEqual(body.dateRanges, [expectedWindow])
+    assert.deepEqual(body.dimensions, [{ name: 'eventName' }])
+    assert.deepEqual(body.metrics, [
+      { name: 'eventCount' },
+      { name: 'keyEvents' },
+    ])
+    assert.deepEqual(body.orderBys[0], {
+      metric: { metricName: 'eventCount' },
+      desc: true,
+    })
+    assert.equal(body.dimensionFilter, undefined)
+    assert.equal(body.limit, 500)
+  }
+})
+
+test('event preview uses a case-sensitive exact filter and returns mutually exclusive channel counts', async () => {
+  const ctx = fixture(preview)
+  const { data } = await runReport(
+    id,
+    {
+      property,
+      eventName: 'Demo_Submit',
+      startDate: '2026-10-01',
+      endDate: '2026-10-31',
+    },
+    ctx,
+  )
+  const { body } = ctx.calls[0]
+  assert.deepEqual(
+    body.dimensions.map((d) => d.name),
+    ['landingPage', 'sessionSource', 'sessionDefaultChannelGroup'],
+  )
+  assert.deepEqual(body.dimensionFilter.filter, {
+    fieldName: 'eventName',
+    stringFilter: {
+      matchType: 'EXACT',
+      caseSensitive: true,
+      value: 'Demo_Submit',
+    },
+  })
+  assert.deepEqual(body.dateRanges, [
+    { startDate: '2026-10-01', endDate: '2026-10-31' },
+  ])
+  assert.equal(data.eventName, 'Demo_Submit')
+  assert.equal(data.mode, 'performance')
+  assert.equal(data.selectionSource, 'input')
+  assert.equal(data.observed, true)
+  assert.deepEqual(data.totals, { count: 12, keyEvents: 10 })
+  assert.equal(data.rows[1].assistant, 'ChatGPT')
+  assert.equal(data.rows[3].assistant, null)
+  assert.deepEqual(data.byChannel, [
+    { channel: 'organic', count: 6, keyEvents: 5 },
+    { channel: 'assistant', count: 4, keyEvents: 4 },
+    { channel: 'other', count: 2, keyEvents: 1 },
+  ])
+  assert.doesNotMatch(
+    JSON.stringify(data),
+    /"(?:revenue|leads|sessions|users|conversionRate)":/,
+  )
+})
+
+test('project event and label are scoped to the saved property and exact event, explicit discovery is read-only', async (t) => {
+  const store = await local(t)
+  const ctx = {
+    ...fixture(preview, discover, discover, preview, preview),
+    store,
+  }
+  const before = await store.project(project)
+  const selected = await runReport(id, { project }, ctx)
+  assert.equal(selected.data.selectionSource, 'project')
+  assert.equal(selected.data.label, 'Booked demo')
+  assert.equal(selected.data.property, property)
+  assert.equal(selected.data.eventName, eventName)
+  assert.equal(
+    (await runReport(id, { project, discovery: true }, ctx)).data.mode,
+    'discovery',
+  )
+  const changed = await runReport(id, { project, property: '999' }, ctx)
+  assert.equal(changed.data.eventName, null)
+  assert.equal(changed.data.label, null)
+  assert.deepEqual(changed.data.events, events)
+  assert.match(changed.coverage.reasons.join(' '), /different GA4 property/)
+  assert.match(ctx.calls[2].url, /999:runReport$/)
+  assert.equal(ctx.calls[2].body.dimensionFilter, undefined)
+  assert.equal(
+    (await runReport(id, { project, eventName: 'purchase' }, ctx)).data.label,
+    null,
+  )
+  assert.equal(
+    (await runReport(id, { project, property: '999', eventName }, ctx)).data
+      .label,
+    null,
+  )
+  assert.deepEqual(await store.project(project), before)
+})
+
+test('discovery filters aggregate buckets and malformed names, accepts international event names without changing case', async () => {
+  const ctx = fixture(
+    {
+      rows: [
+        row(['(other)'], 55, 0),
+        row(['(not set)'], 21, 0),
+        row(['john@example.test'], 5, 0),
+        row(['予約_登録'], 6, 3),
+      ],
+    },
+    preview,
+  )
+  const result = await runReport(id, { property }, ctx)
+  assert.equal(result.coverage.status, 'partial')
+  assert.equal(result.data.groupedOther, true)
+  assert.deepEqual(result.data.events, [
+    { name: '予約_登録', count: 6, keyEvents: 3 },
+  ])
+  assert.doesNotMatch(JSON.stringify(result), /john/)
+  await runReport(id, { property, eventName: '予約_登録' }, ctx)
+  assert.equal(
+    ctx.calls[1].body.dimensionFilter.filter.stringFilter.value,
+    '予約_登録',
+  )
+})
+
+test('no rows preserve unknown counts, while a returned zero stays zero', async () => {
+  const ctx = fixture(
+    { metadata: { subjectToThresholding: true } },
+    { rows: [row(['/pricing', 'google', 'Organic Search'], 0, 0)] },
+    { rows: [] },
+  )
+  const missing = await runReport(id, { property, eventName }, ctx)
+  assert.equal(missing.coverage.status, 'unavailable')
+  assert.equal(missing.data.observed, false)
+  assert.deepEqual(missing.data.totals, { count: null, keyEvents: null })
+  assert.equal(missing.data.thresholded, true)
+  const zero = await runReport(id, { property, eventName }, ctx)
+  assert.equal(zero.data.observed, true)
+  assert.deepEqual(zero.data.totals, { count: 0, keyEvents: 0 })
+  assert.deepEqual(await conversionEvents(property, ctx), [])
+})
+
+test('partial GA4 data flags sampling, truncation, cardinality and thresholds without claiming property totals', async () => {
+  const ctx = fixture({
+    rowCount: 9,
+    metadata: {
+      subjectToThresholding: true,
+      samplingMetadatas: [{ samplesReadCount: '12', samplingSpaceSize: '24' }],
+      dataLossFromOtherRow: true,
+    },
+    rows: [row(['/guides', 'claude.ai', 'AI Assistant'], 3, 2.5)],
+  })
+  const r = await runReport(id, { property, eventName, limit: 1 }, ctx)
+  assert.equal(r.coverage.status, 'partial')
+  assert.equal(r.data.totalRows, 9)
+  assert.equal(r.data.sampled, true)
+  assert.equal(r.data.thresholded, true)
+  assert.equal(r.data.groupedOther, true)
+  assert.equal(r.data.truncated, true)
+  assert.deepEqual(r.data.totals, { count: 3, keyEvents: 2.5 })
+  assert.equal(ctx.calls[0].body.limit, 1)
+  assert.match(r.coverage.reasons.join(' '), /1 of 9/)
+})
+
+test('assistant host hints never override paid or organic channels, and identifiers stay out of reports', async () => {
+  const ctx = fixture({
+    rows: [
+      row(
+        [
+          '/pricing?token=secret',
+          'https://chatgpt.com/a?key=secret',
+          'Organic Search',
+        ],
+        8,
+        7,
+      ),
+      row(['/user/secret', 'copilot.microsoft.com', 'Paid Search'], 7, 0),
+      row(['/alice%40example.com', 'person@example.com', 'Referral'], 6, 0),
+      row(['/profile/secret', 'chatgpt.com.evil.example', 'Referral'], 5, 0),
+      row(['/orders/1234567', '(not set)', 'Unassigned'], 4, 0),
+      row(['/contact-us', 'google', 'Organic Search'], 3, 0),
+    ],
+  })
+  const r = await runReport(id, { property, eventName }, ctx)
+  assert.doesNotMatch(
+    JSON.stringify(r),
+    /alice|person@|secret|1234567|fixture-only/,
+  )
+  assert.equal(r.data.rows[0].landingPage, '/pricing')
+  assert.equal(r.data.rows[0].channel, 'organic')
+  assert.equal(r.data.rows[1].channel, 'other')
+  assert.equal(r.data.rows[1].assistant, 'Microsoft Copilot')
+  assert.equal(r.data.rows[3].assistant, null)
+  assert.equal(r.data.rows[4].channel, 'unknown')
+  assert.equal(r.data.rows[5].landingPage, '/contact-us')
+  assert.equal(r.coverage.status, 'partial')
+})
+
+test('retry an invalid metric combination once with eventCount, keep key events unknown, propagate auth and quota failures', async () => {
+  const bad = () => new Response('secret diagnostic', { status: 400 })
+  const ctx = fixture(
+    bad(),
+    { rows: [row(['/demo', 'google', 'Organic Search'], 9)] },
+    bad(),
+    { rows: [row(['purchase'], 6)] },
+  )
+  const r = await runReport(id, { property, eventName }, ctx)
+  assert.equal(r.coverage.status, 'partial')
+  assert.equal(r.data.totals.keyEvents, null)
+  assert.equal(r.data.totals.count, 9)
+  assert.deepEqual(ctx.calls[1].body.metrics, [{ name: 'eventCount' }])
+  assert.deepEqual(
+    ctx.calls[1].body.dimensionFilter,
+    ctx.calls[0].body.dimensionFilter,
+  )
+  assert.deepEqual(await conversionEvents(property, ctx), [
+    { name: 'purchase', count: 6, keyEvents: null },
+  ])
+  for (const status of [401, 403, 429, 503]) {
+    const failed = fixture(new Response('secret diagnostic', { status }))
+    await assert.rejects(
+      runReport(id, { property }, failed),
+      (error) =>
+        error.code === 'GOOGLE_API' && !error.message.includes('secret'),
+    )
+    assert.equal(failed.calls.length, 1)
+  }
+})
+
+test('bad setup, invalid dates, malformed event names and invalid rows fail closed', async () => {
+  const ctx = fixture()
+  for (const params of [
+    {},
+    { property: 'G-1234' },
+    { property, eventName, discovery: true },
+    { property, limit: 501 },
+    { property, endDate: '2026-02-30' },
+    { property, startDate: '2026-11-01', endDate: '2026-10-01' },
+    ...['', 'x'.repeat(41), 'foo.bar', '1event', 'a b', '_reserved'].map(
+      (eventName) => ({ property, eventName }),
+    ),
+  ]) {
+    await assert.rejects(runReport(id, params, ctx), (error) =>
+      error.code.startsWith('INVALID'),
+    )
+  }
+  assert.equal(ctx.calls.length, 0)
+  for (const bad of [
+    row(['x'], -1, 0),
+    row(['x'], 1.5, 0),
+    row(['x'], 1, -1),
+    row(['x'], 1),
+    row(['x'], 'NaN', 0),
+  ]) {
+    await assert.rejects(
+      runReport(id, { property }, fixture({ rows: [bad] })),
+      { code: 'GOOGLE_RESPONSE' },
+    )
+  }
+})
+
+test('remember requires a project, an explicit event, a matching property and a positive occurrence', async (t) => {
+  const store = await local(t)
+  const next = {
+    project,
+    eventName: 'sign_up',
+    remember: true,
+    conversionLabel: 'Created a workspace',
+  }
+  const ctx = {
+    ...fixture(
+      { rows: [] },
+      { rows: [row(['/pricing', 'google', 'Organic Search'], 0, 0)] },
+      preview,
+    ),
+    store,
+  }
+  const before = await store.project(project)
+  for (const input of [
+    { property, eventName, remember: true },
+    { ...next, property: '999' },
+    { project, remember: true },
+    { ...next, remember: false },
+  ]) {
+    await assert.rejects(runReport(id, input, ctx), { code: 'INVALID_INPUT' })
+  }
+  assert.equal(ctx.calls.length, 0)
+  for (let i = 0; i < 2; i++) {
+    const result = await runReport(id, next, ctx)
+    assert.equal(result.data.remembered, false)
+    assert.deepEqual(await store.project(project), before)
+  }
+  const result = await runReport(id, next, ctx)
+  assert.equal(result.data.remembered, true)
+  assert.equal(result.data.label, next.conversionLabel)
+  assert.deepEqual(await store.project(project), {
+    ...before,
+    conversionEvent: 'sign_up',
+    conversionLabel: next.conversionLabel,
+  })
+})
+
+test('remember never overwrites a selection changed while reading the preview', async (t) => {
+  const store = await local(t)
+  const changed = {
+    ...(await store.project(project)),
+    conversionEvent: 'contact_sent',
+  }
+  const ctx = fixture(preview)
+  const original = ctx.google.fetch
+  ctx.google.fetch = async (...args) => {
+    await store.putProject(changed)
+    return original(...args)
+  }
+  await assert.rejects(
+    runReport(
+      id,
+      { project, eventName: 'purchase', remember: true },
+      { ...ctx, store },
+    ),
+    { code: 'PROJECT_CHANGED' },
+  )
+  assert.deepEqual(await store.project(project), changed)
+})
+
+test('weekly progress uses the saved goal, reports all returned channels, and preserves it on a GA4 failure', async (t) => {
+  const store = await local(t)
+  const ctx = {
+    ...fixture(preview, new Response('offline', { status: 503 })),
+    store,
+  }
+  const run = () => runReport('reporting.progress', { project }, ctx)
+  const good = await run()
+  assert.deepEqual(ctx.calls[0].body.dateRanges, [
+    { startDate: '2026-12-04', endDate: '2026-12-10' },
+  ])
+  assert.equal(
+    ctx.calls[0].body.dimensionFilter.filter.stringFilter.value,
+    eventName,
+  )
+  assert.equal(good.data.conversionGoal.label, 'Booked demo')
+  assert.equal(good.data.conversionGoal.count, 12)
+  assert.equal(good.data.conversionGoal.keyEvents, 10)
+  const missing = await run()
+  assert.equal(missing.data.conversionGoal.observed, false)
+  assert.equal(missing.data.conversionGoal.count, null)
+  assert.equal((await store.project(project)).conversionEvent, eventName)
+})

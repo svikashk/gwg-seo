@@ -2,6 +2,10 @@ import { z } from 'zod'
 import { GwgError, report } from '../model.js'
 import { Hubspot } from '../providers/hubspot.js'
 import {
+  salesforceCohort,
+  salesforceFieldsSchema,
+} from '../providers/salesforce.js'
+import {
   analyzeCrmPipeline,
   CRM_CONTACT_PROPERTIES,
   CRM_DEAL_PROPERTIES,
@@ -88,6 +92,17 @@ const offline = z.strictObject({
 })
 
 const schema = z.strictObject({
+  provider: z
+    .enum(['hubspot', 'salesforce', 'offline'])
+    .optional()
+    .describe(
+      'Choose one CRM. The default is HubSpot unless offline data is supplied. Salesforce requires explicit selection.',
+    ),
+  salesforceFields: salesforceFieldsSchema
+    .optional()
+    .describe(
+      'Map Salesforce Contact fields and stage or channel values before attributing visits or qualification.',
+    ),
   startDate: z.iso
     .date()
     .optional()
@@ -119,11 +134,11 @@ const schema = z.strictObject({
     .min(1)
     .max(10000)
     .optional()
-    .describe('HubSpot contacts to read oldest first, default 2,000.'),
+    .describe('CRM contacts to read oldest first, default 2,000.'),
   site: site
     .optional()
     .describe(
-      'Optional Search Console property for the HubSpot cohort. Omit when using offline exports.',
+      'Optional Search Console property for the CRM cohort. Omit when using offline exports.',
     ),
   pages: pageRows
     .optional()
@@ -335,6 +350,18 @@ async function run(
       'Use a chronological window of at most 731 days.',
     )
   const window = { startDate, endDate }
+  const provider = input.provider ?? (input.offline ? 'offline' : 'hubspot')
+  if (
+    (provider === 'offline') !== !!input.offline ||
+    (provider !== 'salesforce' && input.salesforceFields) ||
+    (provider !== 'hubspot' &&
+      (input.conversionPageProperty ||
+        input.individualAssociations !== undefined))
+  )
+    throw new GwgError(
+      'INVALID_INPUT',
+      'Choose one CRM and only its own fields. Offline reports require an export and make no provider calls.',
+    )
   const aiOnly = id === 'crm.ai-referral-pipeline'
   if (
     (input.offline &&
@@ -372,14 +399,33 @@ async function run(
   const reasons = [...LIMITS]
   if (
     input.conversionPageProperty ||
+    input.salesforceFields?.conversionPage ||
     input.offline?.contacts.some((c) => c.conversionPage)
   )
     reasons.push(
       'Conversion URLs are a separate view of the same cohort. They do not establish acquisition channel or first landing page. Do not sum the views.',
     )
-  const cohort = input.offline
-    ? exported(input.offline, window, reasons)
-    : await hubspot(input, ctx, window, reasons)
+  let cohort: Cohort
+  if (input.offline) cohort = exported(input.offline, window, reasons)
+  else if (provider === 'salesforce') {
+    const sf = await salesforceCohort(
+      {
+        ...window,
+        maxContacts: input.maxContacts ?? 2000,
+        fields: input.salesforceFields,
+      },
+      ctx,
+    )
+    reasons.push(...sf.reasons)
+    cohort = {
+      contacts: sf.contacts,
+      deals: sf.deals,
+      contactDeals: sf.contactDeals,
+      incompleteContacts: sf.incompleteContacts,
+      incompleteDeals: sf.incompleteDeals,
+      incompleteAssociations: sf.incompleteAssociations,
+    }
+  } else cohort = await hubspot(input, ctx, window, reasons)
   if (aiOnly)
     reasons.push(
       'Assistant signals use first referrer, then utm_source, CRM source drill-down or AI source label. Tags and labels do not prove an assistant visit. Google clicks cannot measure AI conversion.',
@@ -461,7 +507,7 @@ async function run(
     {
       window,
       ...(previousPages ? { previousWindow: prior } : {}),
-      provider: input.offline ? 'offline' : 'hubspot',
+      provider,
       scope: aiOnly
         ? 'ai-signals'
         : input.organicOnly
@@ -485,18 +531,18 @@ export const reports = [
   define({
     id: 'crm.organic-pipeline',
     category: 'reporting',
-    requires: ['hubspot', 'google-search-console'],
+    requires: ['hubspot', 'salesforce', 'google-search-console'],
     description:
-      'Compare CRM source and landing page cohorts from HubSpot or an offline export. Filter to organic search, define qualification and ICP, and review pipeline alongside optional Search Console ranking losses.',
+      'Compare CRM source and landing page cohorts from HubSpot, Salesforce or an offline export. Filter to organic search, define qualification and ICP, and review pipeline alongside optional Search Console ranking losses.',
     schema,
     run: (input, ctx) => run('crm.organic-pipeline', input, ctx),
   }),
   define({
     id: 'crm.ai-referral-pipeline',
     category: 'reporting',
-    requires: ['hubspot', 'google-search-console'],
+    requires: ['hubspot', 'salesforce', 'google-search-console'],
     description:
-      'Compare qualified contacts and attributed deal value by assistant and landing page using first-touch signals from HubSpot or an offline export. Search Console context is optional.',
+      'Compare qualified contacts and attributed deal value by assistant and landing page using first-touch signals from HubSpot, Salesforce or an offline export. Search Console context is optional.',
     schema,
     run: (input, ctx) => run('crm.ai-referral-pipeline', input, ctx),
   }),

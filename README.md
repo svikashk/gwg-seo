@@ -126,6 +126,22 @@ node dist/cli.js reports run site.link-equity --params '{"url":"https://www.exam
 
 The disk-backed crawl writes page CSV and JSONL files plus summary JSON, Markdown and CSV in the local store. The [large crawl guide](docs/large-crawl.md) covers limits, crawler log verification, snapshot comparisons, an agent prompt and the reproducible 100,804-record local crash and recovery test.
 
+## Which action counts as a conversion?
+
+Choose an action you can verify in your business, such as a confirmed meeting or a completed order. In a terminal, start with an existing project. For a new project the first command offers the same setup.
+
+```sh
+gwg-seo project add example --url https://www.example.com/ --property 123456789
+gwg-seo project conversions example
+gwg-seo reports run analytics.conversions --project example
+```
+
+The setup shows recent GA4 event names and counts. Pick a number or enter the exact case-sensitive name. Review the occurrences and key events, give the action a business label and confirm before saving. Weekly progress reads the selected event. Press Enter at the selection step to keep your previous choice. No GA4 configuration changes are made.
+
+I verified discovery against an authorized GA4 property on December 13, 2026. The exact filter for `page_view` reconciled the observed total with the landing-page and source breakdown. I used it to test the filter only. I saved no conversion goal. The [conversion guide](docs/conversions.md) covers examples, testing and how to change your choice.
+
+Choose a CRM only for qualification, pipeline or closed-won amounts. Use one input per run. The two CRM reports accept a pseudonymized offline export, a read-only HubSpot connection or an explicit `provider: "salesforce"` with field mappings. Salesforce coverage is fixture-tested. See [Salesforce setup](docs/salesforce.md). A CRM contact and a GA4 occurrence use different units and dates. Avoid connecting them by page alone.
+
 ## Read-only integration checks
 
 I checked Bing Webmaster Tools on December 13, 2026. A small keyword sample returned 12 weeks and ten related terms. The site overview returned 290 daily rows and 179 crawl rows. The homepage inspection succeeded, failed once on a repeat and succeeded on an isolated retry. The report shows missing sections in `failures`. Absent click totals and unavailable average positions stay null. To reproduce, set `BING_SITE` to a verified site and `BING_WEBMASTER_API_KEY` locally and run `node scripts/verify-bing.mjs`. Set `BING_INDEX_ONLY=1` to retry the site's URL inspection alone.
@@ -146,10 +162,10 @@ I also tested the HubSpot reader on an authorized small cohort. The contact sear
 
 ## Implemented reports
 
-147 reports. `Needs` lists what a report uses: `web` (public
+148 reports. `Needs` lists what a report uses: `web` (public
 HTTP fetches, no key), `google-search-console` / `google-analytics` (your Google
 identity), `bing-webmaster`, `dataforseo`, `ahrefs`, `llm`, `pagespeed` and `google-api-key` (your own provider
-keys), `hubspot` (read-only CRM access via HUBSPOT_ACCESS_TOKEN), `snapshots` (local storage) and `local-file` (operator-approved file reads).
+keys), `hubspot` and `salesforce` (alternative read-only CRM inputs, both optional with an offline export), `snapshots` (local storage) and `local-file` (operator-approved file reads).
 `gwg-seo reports list` prints the same catalog as JSON.
 
 ### Site and crawl (46)
@@ -213,10 +229,11 @@ keys), `hubspot` (read-only CRM access via HUBSPOT_ACCESS_TOKEN), `snapshots` (l
 | `index.inspect` | google-search-console | Google URL Inspection for up to 100 URLs (listed or from a sitemap): verdict, coverage state, canonicals, last crawl. |
 | `search.sitemaps` | google-search-console | Every sitemap submitted in Search Console: when it was last submitted and downloaded, whether it is pending or an index, warnings, errors, and submitted URL counts by type. Optionally fetches each sitemap to count the URLs it lists today. Data from the Search Console Sitemaps API. |
 
-### Search Console, GA4 and Bing (36)
+### Search Console, GA4 and Bing (37)
 
 | ID | Needs | What it does |
 | --- | --- | --- |
+| `analytics.conversions` | google-analytics | List GA4 event names and let the user choose. Preview an exact event and GA4 key events by landing path, session source and channel, including organic search and assistant signals. Read-only access to GA4. Optional remember saves the confirmed event locally. |
 | `bing.overview` | bing-webmaster | Bing Webmaster Tools overview for a verified site: daily clicks and impressions, top queries, top pages, crawl stats, and crawl issues. Free API; needs BING_WEBMASTER_API_KEY. |
 | `bing.query-pages` | bing-webmaster | Which of your pages Bing shows for each query, with clicks, impressions, and average position per page, flagging queries split across pages. Uses Bing Webmaster Tools for a verified site. |
 | `google.analytics` | google-analytics | Read GA4 organic-search landing pages with sessions, engaged sessions, and key events. |
@@ -258,8 +275,8 @@ keys), `hubspot` (read-only CRM access via HUBSPOT_ACCESS_TOKEN), `snapshots` (l
 
 | ID | Needs | What it does |
 | --- | --- | --- |
-| `crm.ai-referral-pipeline` | hubspot, google-search-console | Compare qualified contacts and attributed deal value by assistant and landing page using first-touch signals from HubSpot or an offline export. Search Console context is optional. |
-| `crm.organic-pipeline` | hubspot, google-search-console | Compare CRM source and landing page cohorts from HubSpot or an offline export. Filter to organic search, define qualification and ICP, and review pipeline alongside optional Search Console ranking losses. |
+| `crm.ai-referral-pipeline` | hubspot, salesforce, google-search-console | Compare qualified contacts and attributed deal value by assistant and landing page using first-touch signals from HubSpot, Salesforce or an offline export. Search Console context is optional. |
+| `crm.organic-pipeline` | hubspot, salesforce, google-search-console | Compare CRM source and landing page cohorts from HubSpot, Salesforce or an offline export. Filter to organic search, define qualification and ICP, and review pipeline alongside optional Search Console ranking losses. |
 | `issues.list` | snapshots | List issues in a project ledger, optionally filtered by status, with their evidence, change and history. |
 | `issues.next` | snapshots | What to work on today for the most organic growth: the top issue and two alternates, each with evidence, affected URLs, the exact change, an expected click range, confidence, effort and a why that cites the data and past outcomes. |
 | `issues.outcomes` | snapshots, google-search-console, web | For shipped fixes at 7, 28, 56 and 90 days: confirms the fix is live by re-running the check that raised it, and compares equal Search Console windows before and after with a noise guard and a year-over-year adjustment. |
@@ -270,7 +287,7 @@ keys), `hubspot` (read-only CRM access via HUBSPOT_ACCESS_TOKEN), `snapshots` (l
 | `reporting.action-list` | google-search-console | One ranked action list combining quick wins, CTR gaps, decaying pages, and cannibalization, with optional conversion weighting from supplied organic session counts, evidence and a verification step. Optional audience filter filters by estimated query patterns. |
 | `reporting.month-plan` | google-search-console | Lays the top fixes out as four weekly batches for a month, with a measurement step for each batch. |
 | `reporting.month-review` | google-search-console | A calendar month versus the previous month and the same month a year earlier: totals, page and query movers, devices, and segments. Optional audience filter filters by estimated query patterns. |
-| `reporting.progress` | snapshots | Weekly progress for a project: issues opened, shipped, verified and regressed, outcome checkpoints reached, the top three next fixes, and baseline versus now. |
+| `reporting.progress` | snapshots | Weekly progress for a project: issues opened, shipped, verified and regressed, outcome checkpoints reached, optional saved GA4 event counts, the top three next fixes, and baseline versus now. |
 | `reporting.share-of-voice` | snapshots | Weekly share-of-voice trend per topic group, combining saved rank snapshots (search.rank-tracking, keywords.live-rank), saved AI mention runs, and optionally Search Console clicks. Uses whichever sources are saved and names the missing ones. The score formula is in the output. |
 | `reporting.summary` | google-search-console | A plain-language summary of the overview (totals, change, biggest movers) written from the numbers by fixed rules. No model is called. Optional audience filter filters by estimated query patterns. |
 

@@ -3,6 +3,7 @@ import { encoded, GwgError, type Report } from './model.js'
 import { reports as aeo } from './reports/aeo.js'
 import { reports as ai } from './reports/ai.js'
 import { reports as bing } from './reports/bing-reports.js'
+import { reports as conversions } from './reports/conversions.js'
 import { reports as core } from './reports/core.js'
 import { reports as crawlLarge } from './reports/crawl-large.js'
 import { reports as crm } from './reports/crm.js'
@@ -33,6 +34,7 @@ export type ReportId = string
 const catalog = new Map<string, ReportDefinition>()
 for (const definition of [
   ...core,
+  ...conversions,
   ...technical,
   ...crawlLarge,
   ...search,
