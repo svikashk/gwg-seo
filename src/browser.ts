@@ -49,7 +49,7 @@ export type Renderer = {
 export type RendererFactory = () => Promise<Renderer>
 
 export const RENDER_USER_AGENT =
-  'Mozilla/5.0 (compatible; GWG-SEO/0.6; +https://www.getwickedgrowth.com/seo) HeadlessChromium'
+  'Mozilla/5.0 (compatible; GWG-SEO/0.7; +https://www.getwickedgrowth.com/seo) HeadlessChromium'
 
 let injected: RendererFactory | undefined
 /**
