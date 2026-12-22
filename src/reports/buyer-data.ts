@@ -103,7 +103,7 @@ export const TOPICS: Record<
     guesses: ['/docs', '/developers'],
   },
   contact: {
-    path: /\/(?:contact|contact-us|contact-sales|demo|book-a-demo|book-demo|get-a-demo|get-demo|request-a-demo|request-demo|schedule-a-demo|schedule-demo|talk-to-sales|sales|live-demo|contactsales)$/i,
+    path: /\/(?:contact|contact-us|contact-sales|demo|book-a-demo|book-demo|get-a-demo|get-demo|request-a-demo|request-demo|schedule-a-demo|schedule-demo|talk-to-sales|talk-to-us|sales|live-demo|contactsales)$/i,
     anchor:
       /^(?:(?:book|get|request|schedule|see|watch) (?:a |your |my )?(?:live |free |personalized )?demo|contact(?: us| sales)?|talk to (?:sales|us|an expert)|demo)$/i,
     guesses: ['/contact-sales', '/demo', '/contact'],
@@ -164,7 +164,7 @@ export const AMBIGUOUS_TOOLS = new Set([
 ])
 
 export const PLAN_WORD =
-  /^(?:the )?(?:free|free forever|free trial|hobby|personal|individual|solo|lite|light|starter|basic|essentials?|launch|flex|standard|core|plus|pro|professional|teams?|growth|scale|business|premium|advanced|ultimate|unlimited|agency|company|corporate|max|ultra|enterprise|custom|elite|expert|go)(?: ?\+| plus| plan| tier| edition)?$/i
+  /^(?:the )?(?:free|free forever|free trial|hobby|personal|individual|solo|lite|light|starter|basic|essentials?|launch|flex|standard|core|creator|plus|pro|professional|teams?|growth|scale|business|premium|advanced|ultimate|unlimited|agency|company|corporate|max|ultra|enterprise|custom|elite|expert|go)(?: ?\+| plus| plan| tier| edition)?$/i
 
 /** Billing-unit wording near an amount. */
 export const BILLING =
@@ -174,10 +174,12 @@ export const WITHHELD =
   /\b(?:contact (?:us|sales|our (?:sales )?team)(?: for (?:a )?(?:pricing|quote))?|talk to (?:sales|us|our team|an expert)|(?:get|request) (?:a |your )?(?:custom )?(?:quote|pricing|price|proposal)|custom (?:pricing|quote|price)|pricing (?:is )?(?:available )?(?:up)?on request|tailored pricing|personali[sz]ed (?:quote|pricing)|let['’]s talk|(?:book|request|schedule|get) a demo|quote-based)\b/i
 
 export const LIMIT =
-  /(?<![$€£₹\d.,])\b(?:(?:up to |includes? |with |maximum (?:of )?)?(?:\d[\d,.]*\s?[km]?|unlimited|two|three|five|ten)\+?\s+(?:(?!per\b|in\b|of\b|for\b|to\b|a\b|or\b|and\b|increase\b)[a-z][a-z-]*\s+){0,2}?(?:seats?|users?|credits?|contacts?|emails?|leads?|members?|workspaces?|mailboxes|inboxes|accounts?|records?|tasks?|operations?|executions?|workflows?|minutes?|videos?|projects?|sessions?|conversations?|visitors?|pageviews?|domains?|agents?|integrations?|messages?|requests?|calls?|runs?|exports?|campaigns?|meetings?|sequences?|boards?|documents?|seats included|gb|tb)|(?:seats?|users?|credits?|contacts?|leads?|emails?|mailboxes)\s*:?\s*(?:up to\s+)?(?:\d[\d,.]*\s?[km]?|unlimited))\b/gi
+  /(?<![$€£₹\d.,])\b(?:(?:up to |includes? |with |maximum (?:of )?)?(?:\d[\d,.]*\s?[km]?|unlimited|two|three|five|ten)\+?\s+(?:(?:active|additional|admin|ai|api|automation|automated|annual|business|company|concurrent|connected|core|custom|daily|data|dynamic|editor|email|enrichment|export|flow|free|full|included|included|lead|maximum|mobile|model|monthly|observer|paid|personal|phone|premium|prebuilt|private|production|public|research|sales|sending|shared|standard|team|total|unlimited|user|verified|video|viewer|workflow)\s+){0,2}?(?:seats?|users?|credits?|contacts?|emails?|leads?|members?|workspaces?|mailboxes|inboxes|accounts?|records?|tasks?|operations?|executions?|workflows?|minutes?|videos?|projects?|sessions?|conversations?|visitors?|pageviews?|domains?|agents?|integrations?|messages?|requests?|calls?|runs?|exports?|campaigns?|meetings?|sequences?|boards?|documents?|resolutions?|licen[sc]es?|profiles?|reps|images?|events|rows|connectors|storage|seats included|gb|tb)|(?:seats?|users?|credits?|contacts?|leads?|emails?|mailboxes)\s*:?\s*(?:up to\s+)?(?:\d[\d,.]*\s?[km]?|unlimited))\b/gi
 
 export const TRIAL =
-  /(?:\b(?:\d{1,3}|seven|fourteen|thirty)[- ]days?(?: free)? trial\b|\bfree (?:\d{1,3}[- ]day )?trial\b|\bfree (?:forever|plan|tier|version|account|edition)\b|\bfree for (?:up to|individuals|small|personal|\d)|\b(?:start|get started|sign up|try|begin|join|use)(?: it| now| today| \w{2,20})?(?: for)? free\b(?! demo| consult| guide| audit| course| tool)|\bforever free\b|\btry (?:it )?for free\b|\bfree to (?:start|use|try)\b|[$€£]0(?:\.00)?(?![\d.,]))/i
+  /(?:\b(?:\d{1,3}|seven|fourteen|thirty)[- ]days?(?: free)? trial\b|\bfree (?:\d{1,3}[- ]day )?trial\b|\bfree (?:forever|plan|tier|version|account|edition)\b|\bfree for (?:up to|individuals|small|personal|\d)|\b(?:start|get started|sign up|try|begin|use)(?: it| now| today| \w{2,20})?(?: for)? free\b(?! demo| consult| guide| audit| course| tool)|\bforever free\b|\btry (?:it )?for free\b|\bfree to (?:start|use|try)\b)/i
+/** A plan that stays free, which outranks "no free trial" wording. */
+export const FREE_PLAN = /\b(?:free (?:forever|plan|tier)|forever free)\b/i
 export const NO_TRIAL =
   /\b(?:no|without a|do(?:es)? not (?:offer|have)(?: a)?|don['’]t (?:offer|have)(?: a)?|not offer(?: a)?)\s+(?:free )?(?:trial|plan|tier)\b/i
 

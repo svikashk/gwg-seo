@@ -185,6 +185,8 @@ export function pricesIn(text: string): Price[] {
       let plan = ''
       for (let back = index; back >= Math.max(0, index - 8) && !plan; back--) {
         const candidate = (lines[back] ?? '').replace(/[:*]+$/, '').trim()
+        // A plan that says "Custom" has no amount; the next figure is not its price.
+        if (back < index && WITHHELD.test(candidate)) break
         if (
           PLAN_WORD.test(candidate) &&
           !(amount > 0 && /^free/i.test(candidate))
@@ -212,7 +214,7 @@ export function pricesIn(text: string): Price[] {
 
 // Money that is not the product's price: savings, funding, revenue, credits.
 const NOT_A_PRICE =
-  /\b(?:sav(?:e|es|ed|ing|ings)|raised|funding|revenue|pipeline|valuation|arr|roi|generated|closed|worth|salary|budget|deals? (?:of|worth)|in value|cash ?back|refund)\b/i
+  /\b(?:sav(?:e|es|ed|ing|ings)|raised|funding|revenue|pipeline|valuation|arr|roi|generated|closed|worth|salary|budget|deals? (?:of|worth)|in value|cash ?back|refund|total(?: cost)?:|for example|tip)\b/i
 /** Paid plan prices: a positive amount beside a plan name or a billing unit. */
 export function planPrices(text: string) {
   return pricesIn(text).filter(
@@ -228,7 +230,10 @@ export function limitsIn(text: string) {
     ...new Set(
       [...text.matchAll(LIMIT)]
         .map((m) => m[0].replace(/\s+/g, ' ').trim())
-        .filter((m) => !/\b(?:how|what|which|many|more)\b/i.test(m)),
+        // "2,000+ teams" and "18K+ campaigns" are customer statistics.
+        .filter(
+          (m) => /^(?:up to|includes?)/i.test(m) || !/\d\s?[km]?\+/i.test(m),
+        ),
     ),
   ]
 }
@@ -324,7 +329,7 @@ export type FormEvidence = {
   phones: string[]
 }
 /** Contact routes in one version of a page. Forms are read, never submitted. */
-export function contactIn(html: string): FormEvidence {
+export function contactIn(html: string, site = ''): FormEvidence {
   const { document } = parseHTML(html)
   const forms = Array.from(document.querySelectorAll('form'))
     .slice(0, 20)
@@ -363,12 +368,19 @@ export function contactIn(html: string): FormEvidence {
   ).map(([name]) => name)
   const bookingLinks = [
     ...new Set(
-      Array.from(document.querySelectorAll('a[href],iframe[src]'))
-        .map((el) => el.getAttribute('href') ?? el.getAttribute('src') ?? '')
-        .filter((u) =>
-          /^https?:\/\/(?:[\w-]+\.)*(?:calendly\.com|cal\.com|savvycal\.com|meetings(?:-[a-z0-9]+)?\.hubspot\.com|chilipiper\.com)\/./i.test(
-            u,
-          ),
+      Array.from(document.querySelectorAll('a[href],iframe[src],[data-src]'))
+        .map(
+          (el) =>
+            el.getAttribute('href') ||
+            el.getAttribute('src') ||
+            el.getAttribute('data-src') ||
+            '',
+        )
+        .filter(
+          (u) =>
+            /^(?:https?:)?\/\/(?:[\w-]+\.)*(?:calendly\.com|cal\.com|savvycal\.com|meetings(?:-[a-z0-9]+)?\.hubspot\.com|chilipiper\.com|typeform\.com\/to)\/./i.test(
+              u,
+            ) && !(site && u.split('/')[2]?.endsWith(site)),
         ),
     ),
   ].slice(0, 5)
@@ -474,4 +486,17 @@ export function statementMatch(text: string, pattern: RegExp) {
     if (end?.[0] !== '?') return match[0]
   }
   return ''
+}
+
+/** The reply to "Is there a free trial?" when a page answers it as a FAQ. */
+export function trialReply(text: string) {
+  const match = text.match(
+    /\b(?:is there|do you (?:offer|have)|can i (?:get|have))[^?\n]{0,40}\bfree (?:trial|plan|version)[^?\n]{0,40}\?\s*([^\n]{2,200})/i,
+  )
+  const reply = match?.[1]?.trim() ?? ''
+  return /^(?:no\b|not (?:currently|at)|we (?:do not|don['’]t))/i.test(reply)
+    ? { answer: 'no' as const, reply }
+    : /^(?:yes\b|you can|we (?:do\b|offer)|absolutely)/i.test(reply)
+      ? { answer: 'yes' as const, reply }
+      : undefined
 }

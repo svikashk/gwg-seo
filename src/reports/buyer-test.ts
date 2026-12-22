@@ -14,6 +14,7 @@ import {
 import {
   AUDIENCE,
   CATEGORY,
+  FREE_PLAN,
   HOSTED,
   NO_TRIAL,
   QUESTIONS,
@@ -43,6 +44,7 @@ import {
   securityIn,
   statementMatch,
   toolsIn,
+  trialReply,
   withheldIn,
 } from './buyer-extract.js'
 import { define, type RunContext, url } from './shared.js'
@@ -141,6 +143,16 @@ export function scoreCandidate(
   let score = 0
   if (rules.path.test(path)) score += depth === 1 ? 10 : 6 - Math.min(4, depth)
   if (rules.host?.test(target.hostname)) score += depth ? 5 : 8
+  // Buyers want sales, and a general contact page often lists support only.
+  if (topic === 'contact' && /demo|sales|talk-to/i.test(path) && score)
+    score += 2
+  // A help centre is a last resort: it counts only if it documents the API.
+  if (
+    topic === 'docs' &&
+    !score &&
+    /^(?:help|support|knowledge|kb)\./i.test(target.hostname)
+  )
+    score += 1
   if (rules.anchor.test(anchor)) score += 5
   if (!sameSite) score += score ? -2 : 3
   return score
@@ -171,6 +183,8 @@ type Evidence = {
 const inTopic = (docs: Doc[], ...topics: Doc['topic'][]) =>
   topics.flatMap((t) => docs.filter((d) => d.topic === t))
 
+const PLAIN_CATEGORY =
+  /\b(?:platform|software|crm|tool|app|application|database|assistant|chatbot|suite|workspace|service|extension|copilot|cpq|sdr|solution)\b/i
 function whatFact({ docs, name }: Evidence): Fact | undefined {
   const home = docs.find((d) => d.topic === 'home')
   const llms = docs.find((d) => d.kind === 'llms')
@@ -203,11 +217,17 @@ function whatFact({ docs, name }: Evidence): Fact | undefined {
     ([, value]) => CATEGORY.test(value) || AUDIENCE.test(value),
   )
   const own = useful.filter(([kind]) => kind !== 'llms.txt')
-  const best =
-    own.find(([, v]) => CATEGORY.test(v) && AUDIENCE.test(v)) ??
-    own[0] ??
-    useful[0]
-  if (!best) return undefined
+  // "Agents that turn traffic into pipeline" names no category. Prefer the
+  // source that says what the product is, then the one that says who it is for.
+  const clarity = ([kind, value]: [string, string, string]) =>
+    (PLAIN_CATEGORY.test(value) ? 3 : CATEGORY.test(value) ? 1 : 0) +
+    (AUDIENCE.test(value) ? 2 : 0) +
+    (value.toLowerCase().includes(name.toLowerCase()) ? 1 : 0) -
+    (kind === 'opening text' || kind === 'llms.txt' ? 2 : 0)
+  const best = [...own, ...useful.filter(([k]) => k === 'llms.txt')].sort(
+    (a, b) => clarity(b) - clarity(a),
+  )[0]
+  if (!best || clarity(best) < 1) return undefined
   const kinds = [...new Set(useful.map(([kind]) => kind))]
   return {
     answer: clean(best[1], 260),
@@ -237,8 +257,22 @@ function priceFact({ docs, offers }: Evidence): Fact | undefined {
     )
     if (!found.length) continue
     const seen = new Set<string>()
-    const listed = found.filter((p) => {
-      const key = `${p.plan.toLowerCase()}|${p.amount}`
+    // The first amount under a plan name is its price; later ones are add-ons,
+    // annual totals or comparisons.
+    const named = found.filter(
+      (p) => p.plan && !/^(?:custom|unlimited)$/i.test(p.plan),
+    )
+    const top = Math.max(
+      ...named.filter((p) => !/^enterprise/i.test(p.plan)).map((p) => p.amount),
+      0,
+    )
+    const usable =
+      named.length > 1 || found[0]?.plan
+        ? // An Enterprise figure below the other plans is an add-on or seat fee.
+          named.filter((p) => !/^enterprise/i.test(p.plan) || p.amount >= top)
+        : found
+    const listed = usable.filter((p) => {
+      const key = p.plan ? p.plan.toLowerCase() : String(p.amount)
       return !seen.has(key) && seen.add(key)
     })
     const first = listed.find((p) => p.plan && p.billed) ?? (listed[0] as Price)
@@ -300,9 +334,24 @@ function limitsFact({ docs }: Evidence): Fact | undefined {
   return undefined
 }
 function trialFact({ docs }: Evidence): Fact | undefined {
-  for (const doc of [...inTopic(docs, 'pricing', 'home', 'contact', 'llms')]) {
-    const no = statementMatch(doc.text, NO_TRIAL)
-    const hit = no || statementMatch(doc.text, TRIAL)
+  for (const doc of inTopic(docs, 'pricing', 'home', 'contact')) {
+    const free = statementMatch(doc.text, FREE_PLAN)
+    const reply = trialReply(doc.text)
+    const zero = pricesIn(doc.main).find(
+      (p) => p.amount === 0 && p.plan && doc.topic === 'pricing',
+    )
+    // "No free trial" elsewhere is often a comparison with another vendor.
+    const no =
+      free || zero || doc.topic !== 'pricing'
+        ? ''
+        : reply?.answer === 'no'
+          ? reply.reply
+          : statementMatch(doc.text, NO_TRIAL)
+    const hit =
+      no ||
+      statementMatch(doc.text, TRIAL) ||
+      (reply?.answer === 'yes' ? reply.reply : '') ||
+      (zero ? `${zero.plan} ${money(zero)}` : '')
     if (!hit) continue
     return {
       answer: no ? `No: "${clean(no, 80)}"` : `Yes: "${clean(hit, 80)}"`,
@@ -369,8 +418,30 @@ function securityFact({ docs }: Evidence): Fact | undefined {
   }
   return undefined
 }
+/** /api and help-centre pages can be marketing or plain support articles. */
+export function readsLikeDocs(address: string, text: string) {
+  const { hostname, pathname } = new URL(address)
+  if (
+    /^(?:docs?|developers?|api-?docs)\./i.test(hostname) ||
+    /\/(?:docs|documentation|api-docs|api-reference|developer-docs)(?:\/|$)/i.test(
+      pathname,
+    )
+  )
+    return true
+  const signs = [
+    /\bapi (?:reference|docs|documentation|keys?|tokens?)\b/i,
+    /\bendpoints?\b/i,
+    /\bwebhooks?\b/i,
+    /\b(?:rest|graphql) api\b/i,
+    /\bsdks?\b/i,
+    /\bmcp\b/i,
+    /\bdeveloper (?:docs|documentation|guides?|resources)\b/i,
+    /\bcurl\b|\bauthentication\b/i,
+  ].filter((p) => p.test(text)).length
+  return signs >= 2
+}
 function docsFact({ docs }: Evidence): Fact | undefined {
-  const doc = inTopic(docs, 'docs')[0]
+  const doc = inTopic(docs, 'docs').find((d) => readsLikeDocs(d.url, d.text))
   if (!doc) return undefined
   const title = doc.page?.title || doc.url
   const thin = doc.text.split(/\s+/).length < 60
@@ -389,7 +460,10 @@ function docsFact({ docs }: Evidence): Fact | undefined {
 }
 function salesFact({ docs }: Evidence): Fact | undefined {
   const candidates = inTopic(docs, 'contact', 'home', 'pricing')
-  const read = candidates.map((doc) => ({ doc, found: contactIn(doc.html) }))
+  const read = candidates.map((doc) => ({
+    doc,
+    found: contactIn(doc.html, siteOf(new URL(doc.url).hostname)),
+  }))
   for (const { doc, found } of read) {
     const form = doc.topic === 'contact' ? found.forms[0] : undefined
     const link = found.bookingLinks[0]
@@ -426,7 +500,7 @@ function salesFact({ docs }: Evidence): Fact | undefined {
       found.phones[0] ??
       (doc.topic === 'contact'
         ? doc.main.match(
-            /\b(?:sales|hello|contact|info|hi|team|partners)@[a-z0-9.-]+\.[a-z]{2,}\b/i,
+            /(?:sales|hello|contact|info|hi|team|partners)@[a-z0-9.-]+\.[a-z]{2,}\b/i,
           )?.[0]
         : undefined)
     if (address)
@@ -761,12 +835,13 @@ export async function buyerTest(
       for (const entry of entries)
         if (entry.kind === 'page') consider(entry.url, '', 'sitemap', -1)
     } catch {}
-  for (const topic of missing())
-    for (const path of TOPICS[topic].guesses)
-      candidates.set(topic, [
-        ...(candidates.get(topic) ?? []),
-        { url: origin + path, score: 1, via: 'common path' },
-      ])
+  const guesses = (topic: Topic): Candidate[] =>
+    [
+      ...(topic === 'docs'
+        ? [`https://docs.${site}/`, `https://developers.${site}/`]
+        : []),
+      ...TOPICS[topic].guesses.map((path) => origin + path),
+    ].map((address) => ({ url: address, score: 0, via: 'common path' }))
   if (input.pricingUrl) {
     const target = webUrl(input.pricingUrl)
     if (siteOf(new URL(target).hostname) !== site)
@@ -780,22 +855,23 @@ export async function buyerTest(
     list.sort((a, b) => b.score - a.score || a.url.length - b.url.length)
 
   // Best page per topic first, then the next candidate where the best failed.
+  // A guessed address that does not exist costs a request, not a page.
+  const answered = () =>
+    pages.filter(
+      (p) => p.via !== 'common path' || !/^(?:HTTP_4|NETWORK|DNS)/.test(p.code),
+    ).length
   const tried = new Set<string>([homeRow.url, homeRow.finalUrl])
   const solved = new Set<Topic>()
-  for (let round = 0; round < 3; round++) {
+  for (let round = 0; round < 5; round++) {
     const batch: [Topic, Candidate][] = []
     for (const topic of Object.keys(TOPICS) as Topic[]) {
       if (solved.has(topic)) continue
       const list = candidates.get(topic) ?? []
-      const guesses = TOPICS[topic].guesses.map((path) => ({
-        url: origin + path,
-        score: 1,
-        via: 'common path',
-      }))
-      const next = [...list, ...(round ? guesses : [])].find(
-        (c) => !tried.has(c.url),
-      )
-      if (!next || pages.length + batch.length >= maxPages) continue
+      const next = [
+        ...list,
+        ...(round || !list.length ? guesses(topic) : []),
+      ].find((c) => !tried.has(c.url))
+      if (!next || answered() + batch.length >= maxPages) continue
       tried.add(next.url)
       batch.push([topic, next])
     }
@@ -804,7 +880,9 @@ export async function buyerTest(
       batch.map(([topic, c]) => load(topic, c.url, c.via)),
     )
     batch.forEach(([topic], i) => {
-      if (loaded[i]) solved.add(topic)
+      const doc = loaded[i]
+      if (doc && (topic !== 'docs' || readsLikeDocs(doc.url, doc.text)))
+        solved.add(topic)
     })
   }
   const pricing = docs.find((d) => d.topic === 'pricing')
@@ -1051,7 +1129,7 @@ export async function buyerTest(
       }
     if (q.id === 'sales') {
       const embedded = topicDocs
-        .map((d) => ({ d, found: contactIn(d.html) }))
+        .map((d) => ({ d, found: contactIn(d.html, site) }))
         .find((x) => x.found.embeds.length)
       if (embedded)
         return {
@@ -1065,7 +1143,9 @@ export async function buyerTest(
           fix: BUYER_FIX.sales,
         }
     }
-    const refusal = topicRows.find((r) => REFUSED.includes(r.code))
+    const refusal = topicRows.find(
+      (r) => r.via !== 'common path' && REFUSED.includes(r.code),
+    )
     if (refusal && !topicDocs.length)
       return {
         ...base,
