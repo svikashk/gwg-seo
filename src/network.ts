@@ -86,6 +86,7 @@ export class Network {
     input: string,
     maxBody = 2_000_000,
     redirectGuard?: (url: string) => Promise<boolean>,
+    accept?: string,
   ): Promise<ResponseData> {
     let url = webUrl(input)
     const redirects: ResponseData['redirects'] = []
@@ -93,6 +94,9 @@ export class Network {
       const response = await this.once(
         url,
         Math.min(maxBody, this.byteLimit - this.bytes),
+        'GET',
+        false,
+        { accept },
       )
       if (
         [301, 302, 303, 307, 308].includes(response.status) &&
