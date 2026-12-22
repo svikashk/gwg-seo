@@ -22,6 +22,7 @@ export function mcpConfig() {
 // Never derive filesystem paths from Markdown supplied at runtime.
 const skillGuides = [
   'commercial-priority.md',
+  'buyer-test.md',
   'competitive-research.md',
   'conversions.md',
   'crm.md',
