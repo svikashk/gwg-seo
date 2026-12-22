@@ -13,10 +13,10 @@ gwg-seo reports run ai.buyer-test --params '{"url":"https://www.example.com/"}'
 | What is it and who is it for? | A category or audience phrase in the H1, meta description, JSON-LD, title, opening text or llms.txt |
 | How much does it cost? | A currency amount beside a plan name or billing unit |
 | What do the plans include or limit? | Quantities with a plan unit on the pricing page |
-| Is there a free trial or free plan? | Free trial, free plan or zero-price wording outside a question |
+| Is there a free trial or free plan? | Trial or free plan wording, a zero-price plan, or a pricing FAQ that answers yes or no |
 | Does it integrate with my tools? | Two known tools on the integrations page, or three in another passage about integrations |
 | Is it secure and compliant? | SOC 2, ISO 27001, ISO 42001, HIPAA, PCI DSS or FedRAMP; GDPR and CCPA on a security page only |
-| Is there documentation or an API? | A docs, developer or API page that returns HTTP 200 with content |
+| Is there documentation or an API? | A docs site, or a developer, API or help-centre page with at least two API signals such as keys, endpoints or webhooks |
 | How do I talk to sales or book a demo? | A form with two or more fields, a booking link, an email address or a phone number |
 
 ## Statuses
@@ -49,5 +49,5 @@ methods, so use the rank to compare your own pages over time.
 ## Known gaps
 
 The rules recognise English. Product names come from a fixed dictionary. Documentation
-kept in a help centre or on another domain is often missed. Prices in images, PDFs or
+the homepage does not link to is often missed. Prices in images, PDFs or
 calculators are not read.

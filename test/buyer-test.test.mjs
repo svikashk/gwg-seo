@@ -321,3 +321,62 @@ test('discovery scores and passage ranking are stable', () => {
     /price is low/,
   )
 })
+
+test('figures next to other numbers do not become limits, integrations or contacts', async () => {
+  const x = await import('../dist/reports/buyer-extract.js')
+  assert.deepEqual(
+    x.limitsIn(
+      'US$ 149\nAI agents\n$899\nContact sales\nGet started in 2 minutes',
+    ),
+    [],
+  )
+  assert.deepEqual(
+    x.limitsIn('How 2,000+ teams run revenue\nTrusted on 18K+ campaigns'),
+    [],
+  )
+  assert.deepEqual(x.limitsIn('Up to 5 users'), ['Up to 5 users'])
+  assert.deepEqual(x.toolsIn('Copper works with Zapier', false, 'Copper CRM'), [
+    'Zapier',
+  ])
+  assert.deepEqual(x.toolsIn('Ashby and Slack', false, 'Ashbyhq'), ['Slack'])
+})
+
+test('a pricing FAQ answers the trial question in either direction', async () => {
+  const { trialReply } = await import('../dist/reports/buyer-extract.js')
+  assert.equal(
+    trialReply('Is there a free trial?\nNo. Setup needs our team.')?.answer,
+    'no',
+  )
+  assert.equal(
+    trialReply('Do you offer a free trial? Yes, 14 days.')?.answer,
+    'yes',
+  )
+  assert.equal(trialReply('Is there a free trial?\nPricing'), undefined)
+})
+
+test('marketing API pages and help centres need API content to count as docs', async () => {
+  const { readsLikeDocs, scoreCandidate } = await import(
+    '../dist/reports/buyer-test.js'
+  )
+  assert.equal(readsLikeDocs('https://docs.example.com/', ''), true)
+  assert.equal(
+    readsLikeDocs('https://help.example.com/', 'Reset your password'),
+    false,
+  )
+  assert.equal(
+    readsLikeDocs(
+      'https://help.example.com/',
+      'Create API keys. Subscribe to webhooks.',
+    ),
+    true,
+  )
+  assert.equal(
+    scoreCandidate(
+      'contact',
+      'https://example.com/cdn-cgi/l/email-protection',
+      'Contact us',
+      'example.com',
+    ),
+    0,
+  )
+})

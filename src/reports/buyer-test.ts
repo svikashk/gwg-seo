@@ -132,6 +132,7 @@ export function scoreCandidate(
     )
   )
     return 0
+  if (target.pathname.startsWith('/cdn-cgi/')) return 0
   const path = barePath(target)
   const depth = path.split('/').filter(Boolean).length
   if (
@@ -266,11 +267,15 @@ function priceFact({ docs, offers }: Evidence): Fact | undefined {
       ...named.filter((p) => !/^enterprise/i.test(p.plan)).map((p) => p.amount),
       0,
     )
-    const usable =
-      named.length > 1 || found[0]?.plan
-        ? // An Enterprise figure below the other plans is an add-on or seat fee.
-          named.filter((p) => !/^enterprise/i.test(p.plan) || p.amount >= top)
-        : found
+    // An Enterprise figure at or below the others is their price or an add-on.
+    const real = (p: Price) =>
+      !/^enterprise/i.test(p.plan) ||
+      (p.amount > top &&
+        !found.some((q) => q !== p && !q.plan && q.amount === p.amount))
+    const usable = (named.length > 1 || found[0]?.plan ? named : found).filter(
+      real,
+    )
+    if (!usable.length) continue
     const listed = usable.filter((p) => {
       const key = p.plan ? p.plan.toLowerCase() : String(p.amount)
       return !seen.has(key) && seen.add(key)
@@ -402,7 +407,12 @@ function securityFact({ docs }: Evidence): Fact | undefined {
     'docs',
     'contact',
   )) {
-    const found = securityIn(doc.text, doc.topic === 'security')
+    // Footer links such as "CCPA" are not a compliance statement.
+    const found = securityIn(doc.text, false).concat(
+      doc.topic === 'security'
+        ? securityIn(doc.main, true).filter((f) => /GDPR|CCPA/.test(f.label))
+        : [],
+    )
     if (!found.length) continue
     return {
       answer: found.map((f) => f.match).join(', '),
@@ -493,7 +503,7 @@ function salesFact({ docs }: Evidence): Fact | undefined {
     const address =
       found.emails.find(
         (e) =>
-          !/privacy|legal|security|press|jobs|careers|support|help|billing|accounting|dpo|abuse/i.test(
+          !/privacy|legal|security|press|jobs|careers|support|help|billing|accounting|dpo|abuse|people|talent|recruit|\bhr@/i.test(
             e,
           ),
       ) ??

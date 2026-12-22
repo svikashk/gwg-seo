@@ -258,10 +258,12 @@ const TOOL_PATTERNS = TOOL_NAMES.map(
 )
 /** Named products in text. Everyday words count only when `strict` is false. */
 export function toolsIn(text: string, strict: boolean, own = '') {
-  const self = own.toLowerCase()
+  const plain = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const self = plain(own)
   return TOOL_PATTERNS.filter(
     ([name, pattern]) =>
-      name.toLowerCase() !== self &&
+      // Its own name is not an integration, also as "Copper CRM" or "ashbyhq".
+      !(name.length > 3 && self.startsWith(plain(name))) &&
       !(strict && AMBIGUOUS_TOOLS.has(name)) &&
       pattern.test(text),
   ).map(([name]) => name)
