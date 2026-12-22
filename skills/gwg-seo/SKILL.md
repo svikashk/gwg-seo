@@ -56,6 +56,10 @@ Pick reports by question:
 - Search breakdowns: `search.branded-split`, `search.surfaces` (Web, Image,
   Video, News, Discover, Google News), `search.appearance` (rich results),
   `search.hourly` (fresh drops in the last 24 hours).
+- Buyer questions: `ai.buyer-test` checks what a buyer's agent can learn about
+  price, limits, trial, integrations, security, docs and sales contact. Quote the
+  excerpt and URL. Report `not-found` as unknown, never as absent. Offer
+  `render: true` only when Playwright is installed. See `docs/buyer-test.md`.
 - AI visibility: `ai.crawlability`, `ai.answerability`, `ai.llms-txt-check`,
   `ai.entity-signals`, `ai.entity-graph` (Google Knowledge Graph entity match,
   needs GOOGLE_API_KEY), `search.ai-referrals`, `search.ai-features` (AI Overviews

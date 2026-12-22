@@ -41,7 +41,10 @@ type Line = { text: string; heading: boolean; chrome: boolean }
 
 /** Text in reading order, one line per block. Image alt text is kept. */
 export function linesOf(html: string): Line[] {
-  const { document } = parseHTML(html)
+  // Body tags are optional in HTML; the parser needs them to keep the content.
+  const { document } = parseHTML(
+    /<body[\s>]/i.test(html) ? html : `<html><body>${html}</body></html>`,
+  )
   const root = document.body ?? document.documentElement
   if (!root) return []
   const lines: Line[] = []

@@ -230,7 +230,7 @@ export class Network {
               }
             : {}),
           headers: {
-            'User-Agent': 'GWG-SEO/0.6',
+            'User-Agent': 'GWG-SEO/0.7',
             Accept:
               extra.accept ??
               'text/html,application/xml,text/plain,application/json',
