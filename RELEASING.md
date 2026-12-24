@@ -51,7 +51,7 @@ the main skill to `seo-aeo-toolkit`.
    manifest in `release/`, compare its commit to `git rev-parse HEAD`, and retain
    the archive checksum. Verify its name and version are the intended release.
 6. If the approved release includes public source, change the visibility of
-   `svikashk/gwg-seo-toolkit` and verify it. Then publish the exact prepared archive with
+   `svikashk/seo-aeo-toolkit` and verify it. Then publish the exact prepared archive with
    `npm publish ./release/<archive>.tgz --access public --registry=https://registry.npmjs.org`.
    Complete any account authentication or 2FA prompts locally. Do not publish a
    directory that may have changed after validation.

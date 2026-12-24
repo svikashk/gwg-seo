@@ -11,7 +11,7 @@ Requires Node.js 22.19 or newer. Public HTML audits need no account or API key.
 To use it from Claude Code, Codex, Grok Build or another agent, add the skill:
 
 ```sh
-npx skills add svikashk/gwg-seo-toolkit --skill seo-aeo-toolkit
+npx skills add svikashk/seo-aeo-toolkit --skill seo-aeo-toolkit
 ```
 
 The installer asks which agents should get it. Then ask your agent an SEO question.
@@ -702,9 +702,9 @@ Install the few you need. Every installed skill adds its description to your
 agent's context, and a long list makes it harder to pick the right one:
 
 ```sh
-npx skills add svikashk/gwg-seo-toolkit --skill seo-aeo-toolkit
-npx skills add svikashk/gwg-seo-toolkit --skill page-not-indexed
-npx skills add svikashk/gwg-seo-toolkit --list
+npx skills add svikashk/seo-aeo-toolkit --skill seo-aeo-toolkit
+npx skills add svikashk/seo-aeo-toolkit --skill page-not-indexed
+npx skills add svikashk/seo-aeo-toolkit --list
 ```
 
 `scripts/build-skills.mjs` writes them all except `seo-aeo-toolkit`. Task skills are
