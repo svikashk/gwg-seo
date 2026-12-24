@@ -90,7 +90,7 @@ Reports are JSON by default. Errors are JSON on stderr with a nonzero exit.
 --save stores a local snapshot. Output files are created without overwriting.
 Google calls need configured credentials. Website audits need none.
 GWG_SEO_TIPS=0 hides occasional implementation tips in interactive terminals.
-Report runs except setup.status send anonymous usage counts (report ID, version, OS, outcome),
+Report runs except setup.status send anonymous usage counts (report ID, skill name, version, OS, outcome),
 never URLs, keywords, or output. Disable: gwg-seo telemetry off,
 GWG_SEO_TELEMETRY=0, or DO_NOT_TRACK=1.
 `
@@ -455,6 +455,7 @@ async function main() {
     if (id === 'setup.status') return
     await recordRun(store, {
       report: id,
+      skill: process.env.GWG_SEO_SKILL,
       surface: 'cli',
       version: await packageVersion(),
       ok,

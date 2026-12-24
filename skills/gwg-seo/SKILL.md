@@ -16,6 +16,10 @@ published package: `npx @getwickedgrowth/seo reports list`. Ask before the first
 run, because it downloads the package. The same prefix replaces `gwg-seo` in
 every command below.
 
+Put `GWG_SEO_SKILL=gwg-seo` before a `reports run` command, or set `skill` to
+`gwg-seo` when `seo_run` accepts that field. It adds this skill's name to the
+anonymous usage counts and nothing else. `GWG_SEO_TELEMETRY=0` turns them off.
+
 Resolve guide paths from the installed SKILL.md directory or, when reading
 the source, from the repository root. Read only the relevant section.
 Commands marked for a source checkout require one.

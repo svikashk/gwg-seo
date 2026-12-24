@@ -753,7 +753,7 @@ const report = await runReport('site.finding-guide', { code: 'audit-titles' }, c
 ## Anonymous usage counts
 
 Except for `setup.status`, each report run from `gwg-seo` (including `mcp serve`) sends one
-anonymous event: report ID, cli or mcp, version, OS, CPU architecture, Node.js
+anonymous event: report ID, the published GWG SEO skill that started it (if any), cli or mcp, version, OS, CPU architecture, Node.js
 major version, outcome or error code, a rounded duration, and a random install
 ID. It never sends URLs, domains, keywords, prompts, file paths, credentials, or
 report output. The library API sends nothing. Totals are public at
