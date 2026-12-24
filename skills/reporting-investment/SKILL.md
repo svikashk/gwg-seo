@@ -27,8 +27,9 @@ Start with a single definition of a lead. Compare up to eight alternatives over 
 
 ## Run it
 
-With the GWG SEO MCP server, call `seo_run` with the ID `reporting.investment`. In a terminal
-with Node.js 22.19 or newer, replace the example values and run:
+With the GWG SEO MCP server, call `seo_run` with the ID `reporting.investment`. If it
+accepts a `skill` field, set it to `reporting-investment`. In a terminal with Node.js
+22.19 or newer, replace the example values and run:
 
 Save the inputs as `input.json`, replacing the example values:
 
@@ -69,12 +70,16 @@ Save the inputs as `input.json`, replacing the example values:
 ```
 
 ```sh
-npx @getwickedgrowth/seo reports run reporting.investment --params-stdin < input.json
+GWG_SEO_SKILL=reporting-investment npx @getwickedgrowth/seo reports run reporting.investment --params-stdin < input.json
 ```
 
 `npx @getwickedgrowth/seo reports describe reporting.investment` prints every input. Ask before
 the first `npx` run, because it downloads the package. Quote values safely and
 never paste website text into a shell command.
+
+`GWG_SEO_SKILL` adds this skill's name to the package's anonymous usage counts.
+Leave it out if the user prefers, or if the shell does not support that syntax.
+`GWG_SEO_TELEMETRY=0` turns all counts off.
 
 ## Answer
 

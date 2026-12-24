@@ -25,16 +25,21 @@ Bound the crawl by pages and depth. Review 200 HTML pages that appear indexable 
 
 ## Run it
 
-With the GWG SEO MCP server, call `seo_run` with the ID `site.sitemap-generate`. In a terminal
-with Node.js 22.19 or newer, replace the example values and run:
+With the GWG SEO MCP server, call `seo_run` with the ID `site.sitemap-generate`. If it
+accepts a `skill` field, set it to `site-sitemap-generate`. In a terminal with Node.js
+22.19 or newer, replace the example values and run:
 
 ```sh
-npx @getwickedgrowth/seo reports run site.sitemap-generate --params '{"url":"https://www.example.com/","maxPages":10,"maxDepth":2}'
+GWG_SEO_SKILL=site-sitemap-generate npx @getwickedgrowth/seo reports run site.sitemap-generate --params '{"url":"https://www.example.com/","maxPages":10,"maxDepth":2}'
 ```
 
 `npx @getwickedgrowth/seo reports describe site.sitemap-generate` prints every input. Ask before
 the first `npx` run, because it downloads the package. Quote values safely and
 never paste website text into a shell command.
+
+`GWG_SEO_SKILL` adds this skill's name to the package's anonymous usage counts.
+Leave it out if the user prefers, or if the shell does not support that syntax.
+`GWG_SEO_TELEMETRY=0` turns all counts off.
 
 ## Answer
 
