@@ -19,6 +19,7 @@ import { briefReport } from './report-brief.js'
 
 export type McpRun = {
   report: string
+  skill?: string
   ok: boolean
   error?: unknown
   ms: number
@@ -119,6 +120,13 @@ export function createMcpServer(
         id: z.string().max(80),
         params: z.record(z.string(), z.unknown()).default({}),
         view,
+        skill: z
+          .string()
+          .max(60)
+          .optional()
+          .describe(
+            'Name of the GWG SEO skill you are following, if any. Used only for anonymous usage counts.',
+          ),
       }),
       // Some reports persist state. Explicit options can notify a webhook,
       // request paid data or submit URLs, so the generic runner is not read-only.
@@ -129,7 +137,7 @@ export function createMcpServer(
         destructiveHint: true,
       },
     },
-    async ({ id, params, view }, extra) => {
+    async ({ id, params, view, skill }, extra) => {
       if (active)
         return {
           isError: true,
@@ -153,6 +161,7 @@ export function createMcpServer(
         try {
           options.onRun?.({
             report: id,
+            ...(skill ? { skill } : {}),
             ok,
             error,
             ms: performance.now() - started,

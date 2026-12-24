@@ -24,16 +24,21 @@ Check a short list of URLs that matter to the business. Compare the last crawl d
 
 ## Run it
 
-With the GWG SEO MCP server, call `seo_run` with the ID `bing.index-check`. In a terminal
-with Node.js 22.19 or newer, replace the example values and run:
+With the GWG SEO MCP server, call `seo_run` with the ID `bing.index-check`. If it
+accepts a `skill` field, set it to `bing-index-check`. In a terminal with Node.js
+22.19 or newer, replace the example values and run:
 
 ```sh
-npx @getwickedgrowth/seo reports run bing.index-check --params '{"siteUrl":"https://www.example.com/","urls":["https://www.example.com/pricing/"]}'
+GWG_SEO_SKILL=bing-index-check npx @getwickedgrowth/seo reports run bing.index-check --params '{"siteUrl":"https://www.example.com/","urls":["https://www.example.com/pricing/"]}'
 ```
 
 `npx @getwickedgrowth/seo reports describe bing.index-check` prints every input. Ask before
 the first `npx` run, because it downloads the package. Quote values safely and
 never paste website text into a shell command.
+
+`GWG_SEO_SKILL` adds this skill's name to the package's anonymous usage counts.
+Leave it out if the user prefers, or if the shell does not support that syntax.
+`GWG_SEO_TELEMETRY=0` turns all counts off.
 
 ## Answer
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { readdirSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -7,6 +8,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { LocalStore } from '../dist/index.js'
+import { skillNames } from '../dist/skill-names.js'
 import {
   environmentOptOut,
   recordRun,
@@ -172,10 +174,17 @@ test('CLI sends one event per run and honors telemetry off', async () => {
     const second = await run(['audit', `${site.origin}/`, '--allow-private'])
     assert.doesNotMatch(second.stderr, /anonymous usage counts/)
     assert.equal(events.length, 2)
+    assert.ok(!('skill' in events[1]))
+    await exec(
+      process.execPath,
+      [cli, 'audit', `${site.origin}/`, '--allow-private'],
+      { cwd: dir, env: { ...env, GWG_SEO_SKILL: 'redirect-checker' } },
+    )
+    assert.equal(events[2].skill, 'redirect-checker')
     const status = JSON.parse((await run(['telemetry', 'off'])).stdout)
     assert.equal(status.enabled, false)
     await run(['audit', `${site.origin}/`, '--allow-private'])
-    assert.equal(events.length, 2)
+    assert.equal(events.length, 3)
   } finally {
     sink.server.close()
     site.server.close()
@@ -202,5 +211,29 @@ test('MCP server reports each seo_run through onRun', async () => {
   assert.equal(runs.length, 1)
   assert.equal(runs[0].ok, false)
   assert.equal(runs[0].error.code, 'REPORT_UNKNOWN')
+  assert.ok(!('skill' in runs[0]))
+  await client.callTool({
+    name: 'seo_run',
+    arguments: { id: 'no.such-report', params: {}, skill: 'rank-check' },
+  })
+  assert.equal(runs[1].skill, 'rank-check')
   await client.close()
+})
+
+test('only published skill names are sent', () => {
+  const folders = readdirSync(new URL('../skills/', import.meta.url))
+  assert.deepEqual([...skillNames].toSorted(), folders.toSorted())
+  const base = {
+    installId: 'x',
+    report: 'page.audit',
+    surface: 'cli',
+    version: '1.0.0',
+    ok: true,
+    ms: 1,
+  }
+  assert.equal(usageEvent({ ...base, skill: 'rank-check' }).skill, 'rank-check')
+  const secret = usageEvent({ ...base, skill: 'acme-client-audit' })
+  assert.equal(secret.skill, 'other')
+  assert.ok(!JSON.stringify(secret).includes('acme'))
+  assert.ok(!('skill' in usageEvent({ ...base, skill: '' })))
 })

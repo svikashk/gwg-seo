@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { listReports } from './registry.js'
+import { skillNames } from './skill-names.js'
 import type { LocalStore } from './store.js'
 
 /**
@@ -7,7 +8,9 @@ import type { LocalStore } from './store.js'
  *
  * One event per report run: report ID, surface, package version, OS, CPU
  * architecture, Node major version, outcome, error code, and a rounded
- * duration, plus a random install ID kept in the local store. Never URLs,
+ * duration, plus a random install ID kept in the local store. When a published
+ * skill started the run, its name is included; any other name becomes `other`.
+ * Never URLs,
  * domains, keywords, prompts, file paths, credentials, or report output.
  *
  * Library calls to runReport() send nothing. Sending is bounded by a short
@@ -22,6 +25,7 @@ export type UsageEvent = {
   schema: 1
   install: string
   report: string
+  skill?: string
   surface: 'cli' | 'mcp'
   version: string
   os: string
@@ -76,7 +80,7 @@ export async function telemetryStatus(
     environmentOptOut: blocked ?? null,
     endpoint: env.GWG_SEO_TELEMETRY_URL || usageEndpoint,
     sends:
-      'Report ID, cli or mcp, package version, OS, CPU architecture, Node major version, ok or error code, rounded duration, random install ID.',
+      'Report ID, the published GWG SEO skill that started the run (if any), cli or mcp, package version, OS, CPU architecture, Node major version, ok or error code, rounded duration, random install ID.',
     neverSends:
       'URLs, domains, keywords, prompts, file paths, credentials, or report output.',
     disable:
@@ -90,8 +94,8 @@ export async function setTelemetry(store: LocalStore, enabled: boolean) {
   return telemetryStatus(store)
 }
 
-const notice = `GWG SEO sends anonymous usage counts: report ID, version, OS, and
-whether the run succeeded. Never URLs, keywords, or report output.
+const notice = `GWG SEO sends anonymous usage counts: report ID, GWG SEO skill
+name, version, OS, and whether the run succeeded. Never URLs, keywords, or report output.
 Turn it off with: gwg-seo telemetry off  (or GWG_SEO_TELEMETRY=0)
 Details: https://www.getwickedgrowth.com/seo/usage/
 `
@@ -108,6 +112,7 @@ export function usageEvent(
   input: {
     installId: string
     report: string
+    skill?: string
     surface: 'cli' | 'mcp'
     version: string
     ok: boolean
@@ -121,6 +126,9 @@ export function usageEvent(
     schema: 1,
     install: input.installId,
     report: known.has(input.report) ? input.report : 'unknown',
+    ...(input.skill
+      ? { skill: skillNames.has(input.skill) ? input.skill : 'other' }
+      : {}),
     surface: input.surface,
     version: input.version,
     os: process.platform,
