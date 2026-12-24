@@ -353,7 +353,7 @@ try {
     )
     assert.equal(status.data.mode, 'local')
     assert.equal(status.data.setup.project, 'missing')
-    assert.match(skillText, /gwg-seo:\/\/help\/implementation/)
+    assert.doesNotMatch(skillText, /work-with-me|help\/implementation/)
     const reply = await client.callTool({
       name: 'seo_reports',
       arguments: { view: 'brief', query: 'GA4 analytics.conversions' },
