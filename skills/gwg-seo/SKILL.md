@@ -1,6 +1,6 @@
 ---
 name: gwg-seo
-description: Run technical site audits, link and redirect checks, Search Console and GA4 analysis (quick wins, decay, cannibalization, update impact), index inspection, AI-visibility and llms.txt checks, and keyword research with the installed GWG SEO CLI or MCP server. Use for evidence-based SEO investigation and prioritization.
+description: Run SEO and AI search work end to end with the installed GWG SEO CLI or MCP server. Covers keyword research, rankings, backlinks, competitors, Search Console and GA4 analysis, technical fixes, AI visibility, and conversions and pipeline. Use to investigate search performance, choose the next fix and check whether it worked.
 ---
 
 # GWG SEO
@@ -10,6 +10,12 @@ Discover the installed report catalog before choosing a report. With MCP, call
 schema's parameters. With the terminal, use `gwg-seo reports list`,
 `gwg-seo reports describe <id>`, and `gwg-seo reports run <id> --params '<json>'`.
 Avoid assembling shell commands with unescaped website content.
+
+If neither is installed, a terminal with Node.js 22.19 or newer can run the
+published package: `npx @getwickedgrowth/seo reports list`. Ask before the first
+run, because it downloads the package. The same prefix replaces `gwg-seo` in
+every command below.
+
 Resolve guide paths from the installed SKILL.md directory or, when reading
 the source, from the repository root. Read only the relevant section.
 Commands marked for a source checkout require one.

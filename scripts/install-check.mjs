@@ -103,7 +103,7 @@ try {
   const names = packed.files.map((f) => f.path)
   for (const path of names)
     assert(
-      /^(dist\/|docs\/(?:[a-z0-9-]+\.md|(?:large-crawl-benchmark|benchmark-results|captured-answers|rollout-sample)\.json)$|skills\/gwg-seo\/SKILL\.md$|package\.json$|README\.md$|PRIVACY\.md$|RELEASING\.md$|LICENSE$)/.test(
+      /^(dist\/|docs\/(?:[a-z0-9-]+\.md|(?:large-crawl-benchmark|benchmark-results|captured-answers|rollout-sample)\.json)$|skills\/[a-z-]+\/SKILL\.md$|package\.json$|README\.md$|PRIVACY\.md$|RELEASING\.md$|LICENSE$)/.test(
         path,
       ),
       `Unexpected package file: ${path}`,

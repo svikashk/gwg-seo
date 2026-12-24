@@ -1,7 +1,9 @@
 # GWG SEO
 
-Local website audits and search reports for the terminal, Node.js applications,
-and agents with an MCP client. Reports separate observations from recommendations
+Open source SEO and AI search toolkit for your AI agent: research keywords, track rankings and backlinks, fix pages, and tie the work to pipeline. It runs
+in the terminal, in Node.js applications and in any agent with an MCP client.
+Keyword, backlink, live rank and AI model data comes from your own provider
+accounts, after you approve the cost. Reports separate observations from recommendations
 and include the limits of the acquired evidence.
 
 Requires Node.js 22.19 or newer. Public HTML audits need no account or API key.
@@ -674,6 +676,31 @@ can use dynamic `import()`. The library performs no CLI work on import. Google
 functions accept a `GoogleContext` with an optional `LocalStore`, explicit access
 token, or injected fetch implementation for integration testing. Keep tokens in
 server-side code. This is a Node runtime package, not a browser bundle.
+
+## Skills for one job at a time
+
+`skills/` holds:
+
+- `gwg-seo`, the full skill. Start here if you want only one.
+- 20 wide skills, such as `page-not-indexed`, that together cover every report.
+- 24 task skills, such as `content-brief-writer`, that run a few reports in order
+  and end in one deliverable.
+- One skill per report, named after its ID: `site.redirects` is `site-redirects`.
+
+Install the few you need. Every installed skill adds its description to your
+agent's context, and a long list makes it harder to pick the right one:
+
+```sh
+npx skills add svikashk/gwg-seo --list
+npx skills add svikashk/gwg-seo --skill page-not-indexed
+```
+
+`scripts/build-skills.mjs` writes them all except `gwg-seo`. Task skills are
+defined in `scripts/task-skills.mjs` and report skills in
+`scripts/report-skills.json`. A new report needs an entry there. Edit those files, run
+`npm run build && node scripts/build-skills.mjs`, and commit the result. A test
+fails when a report belongs to no skill, two narrow skills overlap, or a file is
+out of date.
 
 ## MCP and agent skill
 
