@@ -8,7 +8,7 @@ and include the limits of the acquired evidence.
 
 Requires Node.js 22.19 or newer. Public HTML audits need no account or API key.
 
-To use it from Claude Code, Codex, Cursor or another agent, add the skill:
+To use it from Claude Code, Codex, Grok Build or another agent, add the skill:
 
 ```sh
 npx skills add svikashk/gwg-seo --skill gwg-seo
