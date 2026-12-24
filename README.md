@@ -8,6 +8,17 @@ and include the limits of the acquired evidence.
 
 Requires Node.js 22.19 or newer. Public HTML audits need no account or API key.
 
+To use it from Claude Code, Codex, Cursor or another agent, add the skill:
+
+```sh
+npx skills add svikashk/gwg-seo --skill gwg-seo
+```
+
+The installer asks which agents should get it. Then ask your agent an SEO question.
+The skill picks the report. If GWG SEO is not installed, your agent asks first and
+then runs it with `npx`.
+To use GWG SEO as a command, a library or an MCP server, see [Install](#install).
+
 For command examples and output formats, see the [CLI guide](https://www.getwickedgrowth.com/seo/cli/).
 To check a site in your browser, open the [SEO tools directory](https://www.getwickedgrowth.com/seo/tools/).
 For HTTP status, log coverage and performance examples, read [how to verify technical findings](docs/technical-evidence.md).
@@ -691,9 +702,13 @@ Install the few you need. Every installed skill adds its description to your
 agent's context, and a long list makes it harder to pick the right one:
 
 ```sh
-npx skills add svikashk/gwg-seo --list
+npx skills add svikashk/gwg-seo --skill gwg-seo
 npx skills add svikashk/gwg-seo --skill page-not-indexed
+npx skills add svikashk/gwg-seo --list
 ```
+
+The terminal commands in every skill set `GWG_SEO_TELEMETRY=0`, so those runs send
+no [usage counts](#anonymous-usage-counts).
 
 `scripts/build-skills.mjs` writes them all except `gwg-seo`. Task skills are
 defined in `scripts/task-skills.mjs` and report skills in
@@ -761,7 +776,7 @@ const report = await runReport('site.finding-guide', { code: 'audit-titles' }, c
 ## Anonymous usage counts
 
 Except for `setup.status`, each report run from `gwg-seo` (including `mcp serve`) sends one
-anonymous event: report ID, the published GWG SEO skill that started it (if any), cli or mcp, version, OS, CPU architecture, Node.js
+anonymous event: report ID, the GWG SEO skill name if the caller supplies one, cli or mcp, version, OS, CPU architecture, Node.js
 major version, outcome or error code, a rounded duration, and a random install
 ID. It never sends URLs, domains, keywords, prompts, file paths, credentials, or
 report output. The library API sends nothing. Totals are public at

@@ -34,9 +34,8 @@ The toolkit displays a plain link and does not request the destination.
 
 When you run a report other than `setup.status` with the `gwg-seo` command (including `gwg-seo mcp serve`),
 it sends one small event to `https://www.getwickedgrowth.com/api/usage`. The
-event contains: the report ID (for example `page.audit`), the name of the published GWG SEO skill that
-started the run if there was one (any other skill name is sent as `other`),
-whether it ran from the
+event contains: the report ID (for example `page.audit`), the name of a published GWG SEO skill if the
+caller supplies one (any other skill name is sent as `other`), whether it ran from the
 command line or MCP, the package version, the operating system and CPU
 architecture, the Node.js major version, `ok` or an error code such as
 `FETCH_FAILED`, the duration rounded to a coarse bucket, and a random install ID
@@ -51,6 +50,10 @@ The server keeps only daily totals per field and a count of distinct install
 IDs (it hashes them and does not store the raw ID). Your IP address is hashed
 for rate limiting and is not stored with the event. The totals are public at
 https://www.getwickedgrowth.com/seo/usage/.
+
+The terminal commands in the published skills set `GWG_SEO_TELEMETRY=0`, so those
+runs send no event. An older copy of a skill, with `GWG_SEO_SKILL=` in its commands,
+still sends its name. Update it with `npx skills update` or use a setting below.
 
 The first counted report run prints a notice to stderr. To turn sending off:
 

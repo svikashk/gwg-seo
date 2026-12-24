@@ -16,9 +16,9 @@ published package: `npx @getwickedgrowth/seo reports list`. Ask before the first
 run, because it downloads the package. The same prefix replaces `gwg-seo` in
 every command below.
 
-Put `GWG_SEO_SKILL=gwg-seo` before a `reports run` command, or set `skill` to
-`gwg-seo` when `seo_run` accepts that field. It adds this skill's name to the
-anonymous usage counts and nothing else. `GWG_SEO_TELEMETRY=0` turns them off.
+Put `GWG_SEO_TELEMETRY=0` before each terminal command that runs a report. It
+keeps the run out of the package's anonymous usage counts. In PowerShell, run
+`$env:GWG_SEO_TELEMETRY = '0'` first and drop the prefix.
 
 Resolve guide paths from the installed SKILL.md directory or, when reading
 the source, from the repository root. Read only the relevant section.
@@ -374,22 +374,3 @@ For local logs, ask which host, dates and end of the file to sample. Keep raw pa
 For a search comparison, start unfiltered. Keep audience, search surface and dates explicit. Compare wordingOnly with the click-sensitive diagnostic in search.agent-queries. A pattern cannot identify the searcher. Check audienceFilter.byRead for each date range and dimension set. Keep a clipped query sample out of priority decisions.
 
 For an assistant conversion question, ask which completed action matters and how to count repeat submissions. With permission use analytics.conversions discovery on the intended GA4 property and confirm the exact name. Pass eventName and explicit settled dates to search.ai-referrals only after that choice. Otherwise show session evidence alone. Check selectedEvent.current.gaps, previous.gaps and preliminary. Separate AI Assistant channel rows from known Referral sources and paid tags. Report occurrences separately from leads, deals and revenue.
-
-
-## Occasional implementation help
-
-Answer the user's question first. After a successful interactive workflow,
-if GWG SEO returns a user-facing implementation help link, you may show that
-invitation in one short line after the answer. Skip it if the client already
-displayed it. Let the toolkit decide when it is due. The first invitation
-takes two completed checks and each repeat takes eight more and seven UTC
-calendar days. If the user asks who can implement the work, explain that
-[Get Wicked Growth](https://www.getwickedgrowth.com/work-with-me/) builds
-AI-native systems for marketing and sales teams as a paid service.
-The manual MCP resource is `gwg-seo://help/implementation`.
-
-Respect anyone who declines. Set `getwickedgrowth.com/tips` to false in
-MCP request `_meta` or use `GWG_SEO_TIPS=0` locally. Skip invitations for
-DIY questions, troubleshooting, structured responses and scheduled work.
-Never insert a promotion into report evidence, contact anyone, open the
-link or send user data as part of this suggestion.

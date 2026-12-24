@@ -69,3 +69,16 @@ test('narrow skills are distinct tasks with a wider skill to fall back on', () =
       assert.ok(shared <= 1, `${name} and ${other} share ${shared} reports`)
     }
 })
+
+test('skills turn usage counts off and never advertise paid help', () => {
+  for (const name of readdirSync(new URL('../skills/', import.meta.url))) {
+    const text = skillText(name)
+    assert.doesNotMatch(text, /GWG_SEO_SKILL|`skill` field/, name)
+    assert.doesNotMatch(text, /work-with-me|paid service|help\/implem/i, name)
+    const runs = text.match(/^.*npx @getwickedgrowth\/seo reports run .*$/gm)
+    for (const run of runs ?? [])
+      assert.ok(run.startsWith('GWG_SEO_TELEMETRY=0 '), `${name}: ${run}`)
+    if (name !== 'gwg-seo') assert.ok(runs?.length, `${name} shows no command`)
+    assert.match(text, /GWG_SEO_TELEMETRY=0/, name)
+  }
+})
