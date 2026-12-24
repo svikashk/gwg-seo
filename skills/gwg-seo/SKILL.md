@@ -10,6 +10,12 @@ Discover the installed report catalog before choosing a report. With MCP, call
 schema's parameters. With the terminal, use `gwg-seo reports list`,
 `gwg-seo reports describe <id>`, and `gwg-seo reports run <id> --params '<json>'`.
 Avoid assembling shell commands with unescaped website content.
+
+If neither is installed, a terminal with Node.js 22.19 or newer can run the
+published package: `npx @getwickedgrowth/seo reports list`. Ask before the first
+run, because it downloads the package. The same prefix replaces `gwg-seo` in
+every command below.
+
 Resolve guide paths from the installed SKILL.md directory or, when reading
 the source, from the repository root. Read only the relevant section.
 Commands marked for a source checkout require one.

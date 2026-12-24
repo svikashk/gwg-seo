@@ -675,6 +675,21 @@ functions accept a `GoogleContext` with an optional `LocalStore`, explicit acces
 token, or injected fetch implementation for integration testing. Keep tokens in
 server-side code. This is a Node runtime package, not a browser bundle.
 
+## Skills for one job at a time
+
+`skills/` holds 20 short skills, each for one job such as `page-not-indexed` or
+`ai-crawler-access`, plus the full `gwg-seo` skill. Together they cover every
+report. Install all of them, or only the ones you need:
+
+```sh
+npx skills add svikashk/gwg-seo
+npx skills add svikashk/gwg-seo --skill page-not-indexed
+```
+
+`scripts/build-skills.mjs` writes the 20 job skills. Edit that file, run
+`npm run build && node scripts/build-skills.mjs`, and commit the result. A test
+fails when a report belongs to no skill or a file is out of date.
+
 ## MCP and agent skill
 
 ```sh
