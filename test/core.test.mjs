@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  mkdir,
   mkdtemp,
   readFile,
   rm,
@@ -255,7 +256,7 @@ test('skill install is standalone and will not overwrite existing content', asyn
   const r = await installSkill(parent)
   assert.match(
     await readFile(join(r.installed, 'SKILL.md'), 'utf8'),
-    /name: gwg-seo/,
+    /^name: seo-aeo-toolkit$/m,
   )
   for (const name of [
     'project-safety.md',
@@ -273,6 +274,25 @@ test('skill install is standalone and will not overwrite existing content', asyn
   await writeFile(saved, 'local edits')
   await assert.rejects(installSkill(parent), { code: 'SKILL_EXISTS' })
   assert.equal(await readFile(saved, 'utf8'), 'local edits')
+})
+test('skill install points out a copy under the former name and keeps it', async () => {
+  const parent = join(dir, 'renamed-skills')
+  const old = join(parent, 'gwg-seo')
+  await mkdir(old, { recursive: true })
+  await writeFile(join(old, 'SKILL.md'), '---\nname: gwg-seo\n---\nmine\n')
+  const r = await installSkill(parent)
+  assert.equal(r.installed, join(parent, 'seo-aeo-toolkit'))
+  assert.equal(r.olderCopy, old)
+  assert.match(r.note, /used to be called gwg-seo/)
+  assert.match(await readFile(join(old, 'SKILL.md'), 'utf8'), /mine/)
+
+  // Someone else's folder with that name is not ours to mention.
+  const other = join(dir, 'other-skills')
+  await mkdir(join(other, 'gwg-seo'), { recursive: true })
+  await writeFile(join(other, 'gwg-seo', 'SKILL.md'), '---\nname: x\n---\n')
+  assert.deepEqual(await installSkill(other), {
+    installed: join(other, 'seo-aeo-toolkit'),
+  })
 })
 test('HTML export escapes untrusted text and prohibits external resources', () => {
   const r = report(

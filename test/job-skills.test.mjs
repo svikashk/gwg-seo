@@ -3,7 +3,12 @@ import { readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import { describeReport, listReports } from '../dist/index.js'
-import { allSkills, JOBS, SHARED } from '../scripts/build-skills.mjs'
+import {
+  allSkills,
+  JOBS,
+  MAIN_SKILL,
+  SHARED,
+} from '../scripts/build-skills.mjs'
 import { REPORTS, skillName } from '../scripts/report-skills.mjs'
 import { TASKS } from '../scripts/task-skills.mjs'
 
@@ -17,7 +22,7 @@ test('every report belongs to exactly one wide skill', () => {
     ...Object.values(JOBS).flatMap(([, , rows]) => rows.map(([, id]) => id)),
   ]
   assert.deepEqual(placed.toSorted(), [...reports.keys()].toSorted())
-  for (const id of SHARED) assert.ok(skillText('gwg-seo').includes(id))
+  for (const id of SHARED) assert.ok(skillText(MAIN_SKILL).includes(id))
 })
 
 test('skill files match their source and the skills.sh format', () => {
@@ -28,7 +33,10 @@ test('skill files match their source and the skills.sh format', () => {
     Object.keys(JOBS).length + Object.keys(TASKS).length + reports.size,
     'two skills share a name',
   )
-  assert.deepEqual(folders.toSorted(), ['gwg-seo', ...skills.keys()].toSorted())
+  assert.deepEqual(
+    folders.toSorted(),
+    [MAIN_SKILL, ...skills.keys()].toSorted(),
+  )
   const descriptions = new Set()
   for (const [name, text] of skills) {
     const description = JSON.parse(text.match(/^description: (.*)$/m)[1])
@@ -78,7 +86,7 @@ test('skills turn usage counts off and never advertise paid help', () => {
     const runs = text.match(/^.*npx @getwickedgrowth\/seo reports run .*$/gm)
     for (const run of runs ?? [])
       assert.ok(run.startsWith('GWG_SEO_TELEMETRY=0 '), `${name}: ${run}`)
-    if (name !== 'gwg-seo') assert.ok(runs?.length, `${name} shows no command`)
+    if (name !== MAIN_SKILL) assert.ok(runs?.length, `${name} shows no command`)
     assert.match(text, /GWG_SEO_TELEMETRY=0/, name)
   }
 })

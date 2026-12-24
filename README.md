@@ -11,7 +11,7 @@ Requires Node.js 22.19 or newer. Public HTML audits need no account or API key.
 To use it from Claude Code, Codex, Grok Build or another agent, add the skill:
 
 ```sh
-npx skills add svikashk/gwg-seo --skill gwg-seo
+npx skills add svikashk/gwg-seo --skill seo-aeo-toolkit
 ```
 
 The installer asks which agents should get it. Then ask your agent an SEO question.
@@ -692,7 +692,7 @@ server-side code. This is a Node runtime package, not a browser bundle.
 
 `skills/` holds:
 
-- `gwg-seo`, the full skill. Start here if you want only one.
+- `seo-aeo-toolkit`, the full skill. Start here if you want only one.
 - 20 wide skills, such as `page-not-indexed`, that together cover every report.
 - 24 task skills, such as `content-brief-writer`, that run a few reports in order
   and end in one deliverable.
@@ -702,7 +702,7 @@ Install the few you need. Every installed skill adds its description to your
 agent's context, and a long list makes it harder to pick the right one:
 
 ```sh
-npx skills add svikashk/gwg-seo --skill gwg-seo
+npx skills add svikashk/gwg-seo --skill seo-aeo-toolkit
 npx skills add svikashk/gwg-seo --skill page-not-indexed
 npx skills add svikashk/gwg-seo --list
 ```
@@ -710,7 +710,7 @@ npx skills add svikashk/gwg-seo --list
 The terminal commands in every skill set `GWG_SEO_TELEMETRY=0`, so those runs send
 no [usage counts](#anonymous-usage-counts).
 
-`scripts/build-skills.mjs` writes them all except `gwg-seo`. Task skills are
+`scripts/build-skills.mjs` writes them all except `seo-aeo-toolkit`. Task skills are
 defined in `scripts/task-skills.mjs` and report skills in
 `scripts/report-skills.json`. A new report needs an entry there. Edit those files, run
 `npm run build && node scripts/build-skills.mjs`, and commit the result. A test
@@ -734,10 +734,12 @@ the `command` and `args` values. Regenerate the entry if you move the installati
 `seo_describe`, and `seo_run`. Calls share the same engine and schemas as the CLI.
 The server runs one report at a time and rejects overlapping calls as busy. The
 packaged skill explains evidence interpretation and tool use. The installer
-puts `SKILL.md` and its linked guides together in `gwg-seo/`. The agent can
+puts `SKILL.md` and its linked guides together in `seo-aeo-toolkit/`. The agent can
 read `docs/project-safety.md` and `docs/competitive-research.md` relative
 to the installed skill, even outside the source checkout. Installation
-refuses to replace an existing `gwg-seo` skill directory.
+refuses to replace an existing `seo-aeo-toolkit` skill directory. The skill was
+called `gwg-seo` up to version 0.7.0. If that folder is still there, the installer
+says so. Delete it, or your agent loads both.
 
 ## Implementation help
 
