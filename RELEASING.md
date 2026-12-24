@@ -22,6 +22,13 @@ HubSpot sample contained no associated deals. Positive deal attribution,
 business conversion outcomes and paid provider responses remain fixture-tested.
 The local benchmark compares GWG builds only.
 
+The 0.7.0 release is prepared and awaits the owner's approval to publish. It adds
+194 agent skills (one per report, plus wide and task skills), optional anonymous
+counts of report runs by skill (see PRIVACY.md), a new package description, and
+updated dependencies. `npm run check` accepts one documented `domutils` advisory
+group that this package cannot reach; `scripts/audit-dependencies.mjs` explains
+why and fails if that changes.
+
 1. Review the replacement's implementation, evidence limits, license, README,
    privacy policy, and packed files. Run a live Google account and property smoke
    test if Google reports will be part of the release promise. Automated tests
