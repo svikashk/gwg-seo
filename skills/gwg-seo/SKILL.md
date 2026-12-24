@@ -1,6 +1,6 @@
 ---
 name: gwg-seo
-description: Run technical site audits, link and redirect checks, Search Console and GA4 analysis (quick wins, decay, cannibalization, update impact), index inspection, AI-visibility and llms.txt checks, and keyword research with the installed GWG SEO CLI or MCP server. Use for evidence-based SEO investigation and prioritization.
+description: Run SEO and AI search work end to end with the installed GWG SEO CLI or MCP server. Covers keyword research, rankings, backlinks, competitors, Search Console and GA4 analysis, technical fixes, AI visibility, and conversions and pipeline. Use to investigate search performance, choose the next fix and check whether it worked.
 ---
 
 # GWG SEO
