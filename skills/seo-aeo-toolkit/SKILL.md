@@ -1,5 +1,5 @@
 ---
-name: gwg-seo
+name: seo-aeo-toolkit
 description: Run SEO and AI search work end to end with the installed GWG SEO CLI or MCP server. Covers keyword research, rankings, backlinks, competitors, Search Console and GA4 analysis, technical fixes, AI visibility, and conversions and pipeline. Use to investigate search performance, choose the next fix and check whether it worked.
 ---
 

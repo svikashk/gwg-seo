@@ -222,7 +222,11 @@ test('MCP server reports each seo_run through onRun', async () => {
 
 test('only published skill names are sent', () => {
   const folders = readdirSync(new URL('../skills/', import.meta.url))
-  assert.deepEqual([...skillNames].toSorted(), folders.toSorted())
+  // Copies of the main skill installed before its rename still send gwg-seo.
+  assert.deepEqual(
+    [...skillNames].toSorted(),
+    [...folders, 'gwg-seo'].toSorted(),
+  )
   const base = {
     installId: 'x',
     report: 'page.audit',

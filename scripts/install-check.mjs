@@ -119,7 +119,7 @@ try {
     'docs/report-exports.md',
     'docs/captured-answers.json',
     'docs/rollout-sample.json',
-    'skills/gwg-seo/SKILL.md',
+    'skills/seo-aeo-toolkit/SKILL.md',
     'LICENSE',
     'README.md',
     'PRIVACY.md',
@@ -267,7 +267,7 @@ try {
   )
   // Traverse the installed skill, including links between guides, outside
   // the source checkout. Only read package-local Markdown filenames.
-  const skillDir = join(temp, 'agent-skills', 'gwg-seo')
+  const skillDir = join(temp, 'agent-skills', 'seo-aeo-toolkit')
   const skillText = await readFile(join(skillDir, 'SKILL.md'), 'utf8')
   const guides = new Set(
     Array.from(

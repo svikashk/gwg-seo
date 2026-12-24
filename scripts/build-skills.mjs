@@ -320,6 +320,9 @@ export const JOBS = {
 }
 
 // Reports the general gwg-seo skill keeps: they serve every job above.
+// The full skill, written by hand. It was called gwg-seo up to version 0.7.0.
+export const MAIN_SKILL = 'seo-aeo-toolkit'
+
 export const SHARED = ['setup.status', 'site.finding-guide']
 
 const ACCESS = {
@@ -451,7 +454,7 @@ export function renderReport(id, reports) {
   const report = reports.get(id)
   const parent =
     Object.keys(JOBS).find((name) => JOBS[name][2].some(([, r]) => r === id)) ??
-    'gwg-seo'
+    MAIN_SKILL
   const body = reportBody(id, accessLabels(report), parent)
   const paid = report.requires.some((need) =>
     ['dataforseo', 'ahrefs', 'llm'].includes(need),

@@ -1,7 +1,8 @@
 /**
  * Published skills that may be counted by name. Any other value is sent as
  * `other`, so a private skill's name never leaves the machine. Keep in step
- * with skills/ and with api/_skill-names.js on the website.
+ * with skills/ and with api/_skill-names.js on the website. `gwg-seo` is the
+ * former name of `seo-aeo-toolkit`, which copies up to 0.7.0 still send.
  */
 export const skillNames: ReadonlySet<string> = new Set([
   'agent-vs-human-search',
@@ -149,6 +150,7 @@ export const skillNames: ReadonlySet<string> = new Set([
   'search-traffic-drop',
   'search-update-impact',
   'search-update-winners-losers',
+  'seo-aeo-toolkit',
   'seo-budget-case',
   'seo-pipeline-report',
   'setup-status',

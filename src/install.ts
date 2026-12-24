@@ -33,17 +33,21 @@ const skillGuides = [
   'scheduled-evidence.md',
 ]
 
+const mainSkill = 'seo-aeo-toolkit'
+// The same skill's name up to version 0.7.0.
+const formerName = 'gwg-seo'
+
 export async function installSkill(parent: string) {
   const root = resolve(parent)
   await mkdir(root, { recursive: true })
-  const target = join(root, 'gwg-seo')
+  const target = join(root, mainSkill)
   try {
     await mkdir(target)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST')
       throw new GwgError(
         'SKILL_EXISTS',
-        'The gwg-seo skill directory already exists. Review it before replacing it.',
+        `The ${mainSkill} skill directory already exists. Review it before replacing it.`,
       )
     throw error
   }
@@ -63,11 +67,21 @@ export async function installSkill(parent: string) {
     )
   }
   await copyFile(
-    fileURLToPath(new URL('../skills/gwg-seo/SKILL.md', import.meta.url)),
+    fileURLToPath(new URL(`../skills/${mainSkill}/SKILL.md`, import.meta.url)),
     join(target, 'SKILL.md'),
     constants.COPYFILE_EXCL,
   )
-  return { installed: target }
+  // Two names for one skill would both load, so point out the earlier copy.
+  const olderCopy = join(root, formerName)
+  const older = await readFile(join(olderCopy, 'SKILL.md'), 'utf8').catch(
+    () => '',
+  )
+  if (!/^name: gwg-seo\r?$/m.test(older)) return { installed: target }
+  return {
+    installed: target,
+    olderCopy,
+    note: `This skill used to be called ${formerName}. Delete the older copy, or your agent loads both.`,
+  }
 }
 export async function packageVersion() {
   return (
