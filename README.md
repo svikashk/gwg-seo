@@ -1,7 +1,9 @@
 # GWG SEO
 
-Local website audits and search reports for the terminal, Node.js applications,
-and agents with an MCP client. Reports separate observations from recommendations
+Open source SEO and AI search toolkit for your AI agent: research keywords, track rankings and backlinks, fix pages, and tie the work to pipeline. It runs
+in the terminal, in Node.js applications and in any agent with an MCP client.
+Keyword, backlink, live rank and AI model data comes from your own provider
+accounts, after you approve the cost. Reports separate observations from recommendations
 and include the limits of the acquired evidence.
 
 Requires Node.js 22.19 or newer. Public HTML audits need no account or API key.

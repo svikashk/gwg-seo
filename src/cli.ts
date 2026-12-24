@@ -43,7 +43,7 @@ import { installSchedule, runScheduledJob, scheduleFiles } from './schedule.js'
 import { compareReports, LocalStore } from './store.js'
 import { recordRun, setTelemetry, telemetryStatus } from './telemetry.js'
 
-const help = `GWG SEO: local website audits and search reports
+const help = `GWG SEO: SEO and AI search toolkit for you and your AI agent
 
   gwg-seo start                         Interactive page audit
   gwg-seo audit <url>                   Inspect one page
