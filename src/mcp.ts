@@ -19,7 +19,6 @@ import { briefReport } from './report-brief.js'
 
 export type McpRun = {
   report: string
-  skill?: string
   ok: boolean
   error?: unknown
   ms: number
@@ -27,7 +26,7 @@ export type McpRun = {
 export type McpOptions = {
   /** Hide optional user-facing resource links in automated clients. */
   implementationTips?: boolean
-  /** Called after each seo_run except setup.status. The CLI uses it for usage counts. */
+  /** Called after each seo_run except setup.status. `gwg-seo mcp serve` does not use it. */
   onRun?: (run: McpRun) => void
 }
 // Users can open this separately. Never insert it into tool instructions or evidence.
@@ -124,9 +123,7 @@ export function createMcpServer(
           .string()
           .max(60)
           .optional()
-          .describe(
-            'Name of the GWG SEO skill you are following, if any. Used only for anonymous usage counts.',
-          ),
+          .describe('Ignored. Skills from version 0.7.0 still send it.'),
       }),
       // Some reports persist state. Explicit options can notify a webhook,
       // request paid data or submit URLs, so the generic runner is not read-only.
@@ -137,7 +134,7 @@ export function createMcpServer(
         destructiveHint: true,
       },
     },
-    async ({ id, params, view, skill }, extra) => {
+    async ({ id, params, view }, extra) => {
       if (active)
         return {
           isError: true,
@@ -161,7 +158,6 @@ export function createMcpServer(
         try {
           options.onRun?.({
             report: id,
-            ...(skill ? { skill } : {}),
             ok,
             error,
             ms: performance.now() - started,

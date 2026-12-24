@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { readdirSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -8,7 +7,6 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { LocalStore } from '../dist/index.js'
-import { skillNames } from '../dist/skill-names.js'
 import {
   environmentOptOut,
   recordRun,
@@ -40,6 +38,9 @@ test('environment opt-outs', () => {
   assert.equal(environmentOptOut({ DO_NOT_TRACK: '0' }), undefined)
   assert.equal(environmentOptOut({ CI: 'true' }), 'CI')
   assert.equal(environmentOptOut({ NODE_TEST_CONTEXT: 'child' }), 'test runner')
+  for (const name of ['AI_AGENT', 'CLAUDECODE', 'CODEX_SANDBOX', 'GEMINI_CLI'])
+    assert.equal(environmentOptOut({ [name]: '1' }), 'coding agent')
+  assert.equal(environmentOptOut({ CLAUDECODE: '0' }), undefined)
 })
 
 test('events carry no inputs and round durations', () => {
@@ -47,7 +48,6 @@ test('events carry no inputs and round durations', () => {
     {
       installId: '00000000-0000-4000-8000-000000000000',
       report: 'page.audit',
-      surface: 'cli',
       version: '9.9.9',
       ok: false,
       error: { code: 'FETCH_FAILED', message: 'https://secret.example/path' },
@@ -75,7 +75,6 @@ test('events carry no inputs and round durations', () => {
     {
       installId: 'x',
       report: 'https://x.test',
-      surface: 'mcp',
       version: '1',
       ok: false,
       error: new Error('boom'),
@@ -98,15 +97,30 @@ test('recordRun: notice once, opt-out respected, failures swallowed', async () =
     return new Response('{}', { status: 202 })
   }
   const notes = []
-  const opts = { env: {}, fetch, stderr: (t) => notes.push(t) }
+  const opts = {
+    env: {},
+    fetch,
+    stderr: (t) => notes.push(t),
+    terminal: true,
+  }
   const run = {
     report: 'page.audit',
-    surface: 'cli',
     version: '1.0.0',
     ok: true,
     ms: 50,
   }
   try {
+    // Nobody could read the notice, so nothing is sent or remembered.
+    assert.equal(
+      await recordRun(store, run, { ...opts, terminal: false }),
+      false,
+    )
+    const agent = { ...opts, env: { CLAUDECODE: '1' } }
+    assert.equal(await recordRun(store, run, agent), false)
+    assert.deepEqual(
+      [notes, sent, await store.read('telemetry')],
+      [[], [], undefined],
+    )
     assert.equal(await recordRun(store, run, opts), true)
     assert.equal(await recordRun(store, run, opts), true)
     assert.equal(notes.length, 1)
@@ -121,13 +135,18 @@ test('recordRun: notice once, opt-out respected, failures swallowed', async () =
       throw new Error('offline')
     }
     assert.equal(await recordRun(store, run, { ...opts, fetch: broken }), false)
-    assert.equal((await telemetryStatus(store, {})).enabled, true)
+    assert.equal((await telemetryStatus(store, {}, true)).enabled, true)
+    const unseen = await telemetryStatus(store, {}, false)
+    assert.deepEqual(
+      [unseen.enabled, unseen.environmentOptOut],
+      [false, 'no terminal'],
+    )
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
 })
 
-test('CLI sends one event per run and honors telemetry off', async () => {
+test('only a person at a terminal is counted, and telemetry off is honored', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gwg-tel-cli-'))
   const events = []
   const sink = await listen((req, res) => {
@@ -150,41 +169,70 @@ test('CLI sends one event per run and honors telemetry off', async () => {
       '<!doctype html><html lang="en"><head><title>Fixture page</title></head><body><h1>Hi</h1></body></html>',
     )
   })
+  // Built from scratch: the variables of whoever runs the tests must not leak in.
   const env = {
-    ...process.env,
+    PATH: process.env.PATH,
+    HOME: dir,
     GWG_SEO_HOME: join(dir, 'data'),
     GWG_SEO_TELEMETRY_URL: `${sink.origin}/usage`,
   }
-  for (const k of [
-    'NODE_TEST_CONTEXT',
-    'CI',
-    'DO_NOT_TRACK',
-    'GWG_SEO_TELEMETRY',
-  ])
-    delete env[k]
-  const run = (args) =>
-    exec(process.execPath, [cli, ...args], { cwd: dir, env })
+  const terminal = [
+    '--import',
+    'data:text/javascript,process.stderr.isTTY=true',
+  ]
+  const start = (node, args, more = {}) =>
+    exec(process.execPath, [...node, cli, ...args], {
+      cwd: dir,
+      env: { ...env, ...more },
+    })
+  const audit = ['audit', `${site.origin}/`, '--allow-private']
   try {
-    const first = await run(['audit', `${site.origin}/`, '--allow-private'])
-    assert.match(first.stderr, /anonymous usage counts/)
+    const script = await start([], audit)
+    assert.equal(JSON.parse(script.stdout).id, 'page.audit')
+    assert.equal(script.stderr, '')
+    const agent = await start(terminal, audit, { CLAUDECODE: '1' })
+    assert.doesNotMatch(agent.stderr, /usage counts/)
+
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
+    const { StdioClientTransport } = await import(
+      '@modelcontextprotocol/sdk/client/stdio.js'
+    )
+    const client = new Client({ name: 't', version: '1' })
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [...terminal, cli, 'mcp', 'serve', '--allow-private'],
+        cwd: dir,
+        env,
+        stderr: 'ignore',
+      }),
+    )
+    const served = await client.callTool({
+      name: 'seo_run',
+      arguments: { id: 'page.audit', params: { url: `${site.origin}/` } },
+    })
+    assert.ok(!served.isError)
+    await client.close()
+    assert.deepEqual(events, [])
+
+    const first = await start(terminal, audit, {
+      GWG_SEO_SKILL: 'redirect-checker',
+    })
+    assert.match(first.stderr, /usage counts for reports you run in a terminal/)
     assert.equal(events.length, 1)
     assert.equal(events[0].report, 'page.audit')
     assert.equal(events[0].surface, 'cli')
+    assert.ok(!('skill' in events[0]))
     assert.ok(!JSON.stringify(events[0]).includes('127.0.0.1'))
-    const second = await run(['audit', `${site.origin}/`, '--allow-private'])
-    assert.doesNotMatch(second.stderr, /anonymous usage counts/)
+    const second = await start(terminal, audit)
+    assert.doesNotMatch(second.stderr, /usage counts/)
     assert.equal(events.length, 2)
-    assert.ok(!('skill' in events[1]))
-    await exec(
-      process.execPath,
-      [cli, 'audit', `${site.origin}/`, '--allow-private'],
-      { cwd: dir, env: { ...env, GWG_SEO_SKILL: 'redirect-checker' } },
+    const status = JSON.parse(
+      (await start(terminal, ['telemetry', 'off'])).stdout,
     )
-    assert.equal(events[2].skill, 'redirect-checker')
-    const status = JSON.parse((await run(['telemetry', 'off'])).stdout)
     assert.equal(status.enabled, false)
-    await run(['audit', `${site.origin}/`, '--allow-private'])
-    assert.equal(events.length, 3)
+    await start(terminal, audit)
+    assert.equal(events.length, 2)
   } finally {
     sink.server.close()
     site.server.close()
@@ -211,33 +259,12 @@ test('MCP server reports each seo_run through onRun', async () => {
   assert.equal(runs.length, 1)
   assert.equal(runs[0].ok, false)
   assert.equal(runs[0].error.code, 'REPORT_UNKNOWN')
-  assert.ok(!('skill' in runs[0]))
+  // Skills from 0.7.0 still name themselves. The call works and the name is dropped.
   await client.callTool({
     name: 'seo_run',
     arguments: { id: 'no.such-report', params: {}, skill: 'rank-check' },
   })
-  assert.equal(runs[1].skill, 'rank-check')
+  assert.equal(runs[1].error.code, 'REPORT_UNKNOWN')
+  assert.ok(!('skill' in runs[1]))
   await client.close()
-})
-
-test('only published skill names are sent', () => {
-  const folders = readdirSync(new URL('../skills/', import.meta.url))
-  // Copies of the main skill installed before its rename still send gwg-seo.
-  assert.deepEqual(
-    [...skillNames].toSorted(),
-    [...folders, 'gwg-seo'].toSorted(),
-  )
-  const base = {
-    installId: 'x',
-    report: 'page.audit',
-    surface: 'cli',
-    version: '1.0.0',
-    ok: true,
-    ms: 1,
-  }
-  assert.equal(usageEvent({ ...base, skill: 'rank-check' }).skill, 'rank-check')
-  const secret = usageEvent({ ...base, skill: 'acme-client-audit' })
-  assert.equal(secret.skill, 'other')
-  assert.ok(!JSON.stringify(secret).includes('acme'))
-  assert.ok(!('skill' in usageEvent({ ...base, skill: '' })))
 })

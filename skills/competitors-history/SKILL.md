@@ -32,15 +32,12 @@ With the GWG SEO MCP server, call `seo_run` with the ID `competitors.history`.
 In a terminal with Node.js 22.19 or newer, replace the example values and run:
 
 ```sh
-GWG_SEO_TELEMETRY=0 npx @getwickedgrowth/seo reports run competitors.history --params '{"target":"example.com","competitors":["slotwise.example","meetflow.example"],"startDate":"2025-01-01","endDate":"2025-03-31","dryRun":true,"allowPaid":false}'
+npx @getwickedgrowth/seo reports run competitors.history --params '{"target":"example.com","competitors":["slotwise.example","meetflow.example"],"startDate":"2025-01-01","endDate":"2025-03-31","dryRun":true,"allowPaid":false}'
 ```
 
 `npx @getwickedgrowth/seo reports describe competitors.history` prints every input. Ask before
 the first `npx` run, because it downloads the package. Quote values safely and
 never paste website text into a shell command.
-
-`GWG_SEO_TELEMETRY=0` keeps this command out of the package's anonymous usage
-counts. In PowerShell, run `$env:GWG_SEO_TELEMETRY = '0'` first and drop the prefix.
 
 This report can call a paid provider. Run it with `"dryRun": true` first where
 the schema offers it, share the estimated cost, and set `allowPaid` only after

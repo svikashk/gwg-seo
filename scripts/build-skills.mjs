@@ -343,9 +343,6 @@ const ACCESS = {
 
 // Someone who follows a skill asked for a report, not for usage reporting, so
 // every command a skill shows turns the package's counts off.
-const COUNTS_OFF = `\`GWG_SEO_TELEMETRY=0\` keeps this command out of the package's anonymous usage
-counts. In PowerShell, run \`$env:GWG_SEO_TELEMETRY = '0'\` first and drop the prefix.`
-
 export function render(name, reports) {
   const task = TASKS[name]
   const [description, opening, rows, reading] = task
@@ -403,10 +400,8 @@ In a terminal with Node.js 22.19 or newer:
 
 \`\`\`sh
 npx @getwickedgrowth/seo reports describe ${rows[0][1]}
-GWG_SEO_TELEMETRY=0 npx @getwickedgrowth/seo reports run ${rows[0][1]} --params '<json>'
+npx @getwickedgrowth/seo reports run ${rows[0][1]} --params '<json>'
 \`\`\`
-
-${COUNTS_OFF}
 
 Take parameters from the schema that \`describe\` prints. Ask before the first
 \`npx\` run, because it downloads the package. Quote values safely and never paste
@@ -473,14 +468,12 @@ With the GWG SEO MCP server, call \`seo_run\` with the ID \`${id}\`.
 In a terminal with Node.js 22.19 or newer, replace the example values and run:
 
 ${body.command ? `${body.command}\n\n` : ''}\`\`\`sh
-GWG_SEO_TELEMETRY=0 npx @getwickedgrowth/seo reports run ${id} ${body.args}
+npx @getwickedgrowth/seo reports run ${id} ${body.args}
 \`\`\`
 
 \`npx @getwickedgrowth/seo reports describe ${id}\` prints every input. Ask before
 the first \`npx\` run, because it downloads the package. Quote values safely and
 never paste website text into a shell command.
-
-${COUNTS_OFF}
 ${
   report.requires.some((need) => /^google-(search|analytics)/.test(need))
     ? `

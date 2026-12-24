@@ -16,10 +16,6 @@ published package: `npx @getwickedgrowth/seo reports list`. Ask before the first
 run, because it downloads the package. The same prefix replaces `gwg-seo` in
 every command below.
 
-Put `GWG_SEO_TELEMETRY=0` before each terminal command that runs a report. It
-keeps the run out of the package's anonymous usage counts. In PowerShell, run
-`$env:GWG_SEO_TELEMETRY = '0'` first and drop the prefix.
-
 Resolve guide paths from the installed SKILL.md directory or, when reading
 the source, from the repository root. Read only the relevant section.
 Commands marked for a source checkout require one.

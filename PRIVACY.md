@@ -32,36 +32,41 @@ The toolkit displays a plain link and does not request the destination.
 
 ## Anonymous usage counts
 
-When you run a report other than `setup.status` with the `gwg-seo` command (including `gwg-seo mcp serve`),
-it sends one small event to `https://www.getwickedgrowth.com/api/usage`. The
-event contains: the report ID (for example `page.audit`), the name of a published GWG SEO skill if the
-caller supplies one (any other skill name is sent as `other`), whether it ran from the
-command line or MCP, the package version, the operating system and CPU
+When you run a report other than `setup.status` with `gwg-seo` in a terminal, the
+command sends one small event to `https://www.getwickedgrowth.com/api/usage`. The
+event contains: the report ID (for example `page.audit`), the word `cli`, the
+package version, the operating system and CPU
 architecture, the Node.js major version, `ok` or an error code such as
 `FETCH_FAILED`, the duration rounded to a coarse bucket, and a random install ID
 generated on your machine and stored in `telemetry.json` in the local storage
 directory.
 
 It never contains URLs, domains, keywords, prompts, file paths, credentials,
-project names, error messages, or report output. Importing the package as a
-library (`runReport`, `auditPage`, and so on) sends nothing.
+project names, error messages, or report output.
+
+Only runs a person can see are counted. From version 0.7.1 nothing is sent for:
+
+- `gwg-seo mcp serve`
+- a coding agent, recognized by a variable it sets, such as `CLAUDECODE`
+- a script, scheduled job or anything else without a terminal on stderr
+- CI, recognized by the `CI` variable
+- code that imports the package as a library (`runReport`, `auditPage`, and so on)
+
+Versions 0.3.0 to 0.7.0 also counted runs by coding agents and `mcp serve`, and
+0.7.0 could include the name of a published GWG SEO skill. Update to stop that.
 
 The server keeps only daily totals per field and a count of distinct install
 IDs (it hashes them and does not store the raw ID). Your IP address is hashed
 for rate limiting and is not stored with the event. The totals are public at
 https://www.getwickedgrowth.com/seo/usage/.
 
-The terminal commands in the published skills set `GWG_SEO_TELEMETRY=0`, so those
-runs send no event. An older copy of a skill, with `GWG_SEO_SKILL=` in its commands,
-still sends its name. Update it with `npx skills update` or use a setting below.
-
 The first counted report run prints a notice to stderr. To turn sending off:
 
 - `gwg-seo telemetry off` (saved in the local storage directory), or
 - set `GWG_SEO_TELEMETRY=0` or `DO_NOT_TRACK=1`.
 
-It is also skipped when `CI` is set. `gwg-seo telemetry status` shows the current
-state. Sending uses a 1.5 second timeout and failures are ignored, so it never
+`gwg-seo telemetry status` shows whether a run from the same place would be
+counted. Sending uses a 1.5 second timeout and failures are ignored, so it never
 changes a report or its exit code.
 
 Website reports send GET requests to the selected website, its robots.txt, and

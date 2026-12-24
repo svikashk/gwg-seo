@@ -90,8 +90,9 @@ Reports are JSON by default. Errors are JSON on stderr with a nonzero exit.
 --save stores a local snapshot. Output files are created without overwriting.
 Google calls need configured credentials. Website audits need none.
 GWG_SEO_TIPS=0 hides occasional implementation tips in interactive terminals.
-Report runs except setup.status send anonymous usage counts (report ID, skill name, version, OS, outcome),
-never URLs, keywords, or output. Disable: gwg-seo telemetry off,
+Reports you run in a terminal, except setup.status, send anonymous usage counts (report ID,
+version, OS, outcome), never URLs, keywords, or output. Runs by coding agents, mcp serve,
+scripts and CI send nothing. Disable: gwg-seo telemetry off,
 GWG_SEO_TELEMETRY=0, or DO_NOT_TRACK=1.
 `
 async function main() {
@@ -455,8 +456,6 @@ async function main() {
     if (id === 'setup.status') return
     await recordRun(store, {
       report: id,
-      skill: process.env.GWG_SEO_SKILL,
-      surface: 'cli',
       version: await packageVersion(),
       ok,
       error,
@@ -872,24 +871,12 @@ async function main() {
       return
     }
     if (action === 'serve') {
-      const version = await packageVersion()
-      await serveMcp(
-        {
-          network: { allowPrivate: flags['allow-private'] },
-          google: { store },
-          store,
-          allowFiles: flags['allow-files'] === true,
-        },
-        {
-          onRun: (run) =>
-            void recordRun(
-              store,
-              { ...run, surface: 'mcp', version },
-              // stdout carries the MCP protocol; the notice goes to stderr.
-              { stderr: (text) => process.stderr.write(text) },
-            ),
-        },
-      )
+      await serveMcp({
+        network: { allowPrivate: flags['allow-private'] },
+        google: { store },
+        store,
+        allowFiles: flags['allow-files'] === true,
+      })
       return
     }
   }
