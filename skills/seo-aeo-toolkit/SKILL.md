@@ -16,10 +16,6 @@ published package: `npx @getwickedgrowth/seo reports list`. Ask before the first
 run, because it downloads the package. The same prefix replaces `gwg-seo` in
 every command below.
 
-Put `GWG_SEO_TELEMETRY=0` before each terminal command that runs a report. It
-keeps the run out of the package's anonymous usage counts. In PowerShell, run
-`$env:GWG_SEO_TELEMETRY = '0'` first and drop the prefix.
-
 Resolve guide paths from the installed SKILL.md directory or, when reading
 the source, from the repository root. Read only the relevant section.
 Commands marked for a source checkout require one.
@@ -208,8 +204,8 @@ Fix first, then verify (saved project needed):
    Preview an authorized retry with `recheckControls: true` and `record: false`.
    For GA4, ask which completed action matters. Verify the exact saved property, event, single origin and distinct path scope. Ask permission for the reads. Preview with `record: false` and `outcomeGoal` set to those values. Only enable future reads using `project checkpoints` or a saved profile after explicit approval. Show the organic before and after counts independently of search clicks. Keep missing pages unknown and avoid adding overlapping checks.
    Check `checkpointStatus.state` before interpreting earlier measurements. A paused choice requires fresh approval even if the original event returns. Never reactivate it automatically. Check `checkpointMode` to distinguish a one-run request from a standing choice.
-   On `PROJECT_CHANGED`, stop. Check offline project status and prior saved
-   checkpoints privately before retrying. A failed step can leave later steps
+   On `PROJECT_CHANGED`, stop. Check the offline project status and the saved
+   checkpoints, and tell the user what changed before retrying. A failed step can leave later steps
    skipped. Never reinstate approval automatically. Unknown organic comparisons
    include pending retries. A completed deployment check alone says nothing
    about conversion coverage.
@@ -335,7 +331,7 @@ that preserves the need without naming a vendor.
 
 For independent review use `ai.visibility-score` with one authorized local
 snapshot. Pick `review.seed` and `review.size` (1 to 50) before inspecting
-answers. Export CSV privately. Wait for independent decisions in
+answers. Export the CSV to a local file. Wait for independent decisions in
 `review.labelsCsv` or `review.labels` with original IDs and nullable
 `mentioned` and `cited` booleans. Keep the seed, size and snapshot fixed.
 Check clipped excerpts against original records. Show eligible and selected

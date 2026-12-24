@@ -33,15 +33,12 @@ With the GWG SEO MCP server, call `seo_run` with the ID `site.crawl-budget`.
 In a terminal with Node.js 22.19 or newer, replace the example values and run:
 
 ```sh
-GWG_SEO_TELEMETRY=0 npx @getwickedgrowth/seo reports run site.crawl-budget --params '{"file":"./access.log","url":"https://www.example.com/","verify":false,"importantUrls":["https://www.example.com/guide/"]}'
+npx @getwickedgrowth/seo reports run site.crawl-budget --params '{"file":"./access.log","url":"https://www.example.com/","verify":false,"importantUrls":["https://www.example.com/guide/"]}'
 ```
 
 `npx @getwickedgrowth/seo reports describe site.crawl-budget` prints every input. Ask before
 the first `npx` run, because it downloads the package. Quote values safely and
 never paste website text into a shell command.
-
-`GWG_SEO_TELEMETRY=0` keeps this command out of the package's anonymous usage
-counts. In PowerShell, run `$env:GWG_SEO_TELEMETRY = '0'` first and drop the prefix.
 
 ## Answer
 

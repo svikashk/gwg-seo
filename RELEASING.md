@@ -22,12 +22,16 @@ HubSpot sample contained no associated deals. Positive deal attribution,
 business conversion outcomes and paid provider responses remain fixture-tested.
 The local benchmark compares GWG builds only.
 
-The 0.7.0 release is prepared and awaits the owner's approval to publish. It adds
+The owner published 0.7.0 on 2026-12-24. It added
 194 agent skills (one per report, plus wide and task skills), optional anonymous
 counts of report runs by skill (see PRIVACY.md), a new package description, and
 updated dependencies. `npm run check` accepts one documented `domutils` advisory
 group that this package cannot reach; `scripts/audit-dependencies.mjs` explains
 why and fails if that changes.
+
+The owner approved 0.7.1 on 2026-12-24. It counts only reports a person runs in
+a terminal, so agent skills need no instruction about usage counts, and renames
+the main skill to `seo-aeo-toolkit`.
 
 1. Review the replacement's implementation, evidence limits, license, README,
    privacy policy, and packed files. Run a live Google account and property smoke
@@ -47,7 +51,7 @@ why and fails if that changes.
    manifest in `release/`, compare its commit to `git rev-parse HEAD`, and retain
    the archive checksum. Verify its name and version are the intended release.
 6. If the approved release includes public source, change the visibility of
-   `svikashk/gwg-seo` and verify it. Then publish the exact prepared archive with
+   `svikashk/seo-aeo-toolkit` and verify it. Then publish the exact prepared archive with
    `npm publish ./release/<archive>.tgz --access public --registry=https://registry.npmjs.org`.
    Complete any account authentication or 2FA prompts locally. Do not publish a
    directory that may have changed after validation.

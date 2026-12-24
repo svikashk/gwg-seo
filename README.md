@@ -11,7 +11,7 @@ Requires Node.js 22.19 or newer. Public HTML audits need no account or API key.
 To use it from Claude Code, Codex, Grok Build or another agent, add the skill:
 
 ```sh
-npx skills add svikashk/gwg-seo --skill seo-aeo-toolkit
+npx skills add svikashk/seo-aeo-toolkit --skill seo-aeo-toolkit
 ```
 
 The installer asks which agents should get it. Then ask your agent an SEO question.
@@ -54,7 +54,7 @@ out of process arguments and shell history. It does not authorize sharing the ou
 
 ## Install
 
-Install the latest published npm release in the project where you want to use the CLI, library, or MCP server. Check the installed version before following a version-specific example. The [installation guide](https://www.getwickedgrowth.com/seo/installation/) covers the public package. The examples below target version 0.7.0.
+Install the latest published npm release in the project where you want to use the CLI, library, or MCP server. Check the installed version before following a version-specific example. The [installation guide](https://www.getwickedgrowth.com/seo/installation/) covers the public package. The examples below target version 0.7.1.
 
 ```sh
 npm install @getwickedgrowth/seo@latest
@@ -74,7 +74,7 @@ package automatically edits your agent configuration or installs a global link.
 
 ## Build from source
 
-For the 0.7.0 source version described below, build from this repository:
+For the 0.7.1 source version described below, build from this repository:
 
 ```sh
 npm ci
@@ -86,7 +86,7 @@ npm pack
 Install the resulting archive in another project:
 
 ```sh
-npm install /absolute/path/to/getwickedgrowth-seo-0.7.0.tgz
+npm install /absolute/path/to/getwickedgrowth-seo-0.7.1.tgz
 npx --no-install gwg-seo --help
 npx --no-install gwg-seo audit https://www.example.com/
 ```
@@ -702,13 +702,10 @@ Install the few you need. Every installed skill adds its description to your
 agent's context, and a long list makes it harder to pick the right one:
 
 ```sh
-npx skills add svikashk/gwg-seo --skill seo-aeo-toolkit
-npx skills add svikashk/gwg-seo --skill page-not-indexed
-npx skills add svikashk/gwg-seo --list
+npx skills add svikashk/seo-aeo-toolkit --skill seo-aeo-toolkit
+npx skills add svikashk/seo-aeo-toolkit --skill page-not-indexed
+npx skills add svikashk/seo-aeo-toolkit --list
 ```
-
-The terminal commands in every skill set `GWG_SEO_TELEMETRY=0`, so those runs send
-no [usage counts](#anonymous-usage-counts).
 
 `scripts/build-skills.mjs` writes them all except `seo-aeo-toolkit`. Task skills are
 defined in `scripts/task-skills.mjs` and report skills in
@@ -777,15 +774,17 @@ const report = await runReport('site.finding-guide', { code: 'audit-titles' }, c
 
 ## Anonymous usage counts
 
-Except for `setup.status`, each report run from `gwg-seo` (including `mcp serve`) sends one
-anonymous event: report ID, the GWG SEO skill name if the caller supplies one, cli or mcp, version, OS, CPU architecture, Node.js
-major version, outcome or error code, a rounded duration, and a random install
-ID. It never sends URLs, domains, keywords, prompts, file paths, credentials, or
-report output. The library API sends nothing. Totals are public at
-https://www.getwickedgrowth.com/seo/usage/.
+Except for `setup.status`, each report you run with `gwg-seo` in a terminal sends
+one anonymous event: report ID, version, OS, CPU architecture, Node.js major
+version, outcome or error code, a rounded duration, and a random install ID. It
+never sends URLs, domains, keywords, prompts, file paths, credentials, or report
+output. Totals are public at https://www.getwickedgrowth.com/seo/usage/.
+
+Reports run by a coding agent, `mcp serve`, a script, a scheduled job or CI send
+nothing, and neither does the library.
 
 Turn it off with `gwg-seo telemetry off`, `GWG_SEO_TELEMETRY=0`, or
-`DO_NOT_TRACK=1`. It is skipped when `CI` is set. Details are in
+`DO_NOT_TRACK=1`. Details are in
 [PRIVACY.md](PRIVACY.md).
 
 ## Acquisition limits and interpretation

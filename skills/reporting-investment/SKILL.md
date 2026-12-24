@@ -69,15 +69,12 @@ Save the inputs as `input.json`, replacing the example values:
 ```
 
 ```sh
-GWG_SEO_TELEMETRY=0 npx @getwickedgrowth/seo reports run reporting.investment --params-stdin < input.json
+npx @getwickedgrowth/seo reports run reporting.investment --params-stdin < input.json
 ```
 
 `npx @getwickedgrowth/seo reports describe reporting.investment` prints every input. Ask before
 the first `npx` run, because it downloads the package. Quote values safely and
 never paste website text into a shell command.
-
-`GWG_SEO_TELEMETRY=0` keeps this command out of the package's anonymous usage
-counts. In PowerShell, run `$env:GWG_SEO_TELEMETRY = '0'` first and drop the prefix.
 
 ## Answer
 
