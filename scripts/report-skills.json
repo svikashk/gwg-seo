@@ -1,0 +1,1662 @@
+{
+  "ai.answer-compare": {
+    "name": "AEO head-to-head comparison",
+    "question": "How does your page compare with competitor pages on the signals answer engines use to pick a source?",
+    "method": "Match exact buyer intent and language before comparing up to three competitor pages. Look at what the opening answers, then check headings, attribution and supporting evidence. A structural gap can guide a rewrite. It gives no evidence of actual assistant preference.",
+    "deliver": "Show the side-by-side matrix and the gaps where competitors pass and the user's page fails, most important first.",
+    "params": {
+      "url": "https://www.example.com/",
+      "competitors": ["https://www.competitor.example/guide/"]
+    }
+  },
+  "ai.answerability": {
+    "name": "AI answerability check",
+    "question": "Are your pages easy for AI assistants to quote as answers?",
+    "method": "Pick pages that should each answer one buyer question, and write that question down first. The report counts question headings, direct answers, lists, dates and authors in raw HTML. A page can pass every count and still answer the wrong question, so read the opening paragraph yourself.",
+    "deliver": "List which pages are hard to quote and the specific fix for each.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "ai.bing-citations": {
+    "name": "Bing Copilot citations analysis",
+    "question": "Which of your pages does Bing cite in Copilot and AI answers, and is that rising or falling?",
+    "method": "Start from the authorized Bing AI Performance export. Inspect the columns and date range before calculating shares. Citation counts concern the reported Bing surfaces and can include repeated references. Keep landing-page clicks and actual sessions in other columns.",
+    "deliver": "Show citations by page and by day, the week-over-week change and how concentrated citations are.",
+    "params": {
+      "file": "./bing-ai-performance.csv"
+    }
+  },
+  "ai.citation-readiness": {
+    "name": "AI citation readiness",
+    "question": "How quotable are your pages for AI answers, passage by passage?",
+    "method": "Compare pages of the same type. The score adds fixed weights for things such as an early answer, named sources and specific numbers. Work on the fixes worth the most points, then check that the quoted passages are true and still current.",
+    "deliver": "Give each page's score, the three fixes worth the most points and the most quotable passages.",
+    "params": {
+      "urls": ["https://www.example.com/", "https://www.example.com/pricing/"]
+    }
+  },
+  "ai.citations": {
+    "name": "AI citation ledger",
+    "question": "Which of your pages do AI answers cite, for which prompts, and is that rising or falling?",
+    "method": "Use saved prompt runs collected with search turned on, because an answer without search has no sources to cite. Compare only runs with the same prompts, providers and sample counts. A link in an answer shows a citation and says nothing about whether anyone clicked it.",
+    "deliver": "Compare eligible search samples with expected samples before calling any citation lost, separate provider annotations from verified destinations and GA4 sessions, and flag missing evidence.",
+    "params": {
+      "domain": "example.com",
+      "snapshots": ["snapshot-example"],
+      "allowPaid": false
+    }
+  },
+  "ai.competitor-gaps": {
+    "name": "AI competitor gap finder",
+    "question": "Where do AI answers mention competitors but not you?",
+    "method": "Confirm the competitor names and domains before reading a gap, since short names can match ordinary words. Check how many answers were eligible for each prompt. A gap seen once in a single sample is a reason to run it again.",
+    "deliver": "List the prompts where competitors appear without the user's brand and the sources those answers cite.",
+    "params": {
+      "snapshot": "snapshot-example",
+      "allowPaid": false
+    }
+  },
+  "ai.crawlability": {
+    "name": "AI crawlability check",
+    "question": "Can AI crawlers and agents actually read your site?",
+    "method": "Read the crawler rules, raw HTML and llms.txt results as separate checks. robots.txt states a policy, and a firewall can still block a bot it allows. Decide with the owner whether training crawlers should be allowed before calling a block a fault.",
+    "deliver": "Summarise what blocks AI crawlers or agents and what to fix first.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "ai.entity-graph": {
+    "name": "Knowledge Graph entity check",
+    "question": "Does Google's Knowledge Graph know your brand, and does it point to your site?",
+    "method": "Search the exact brand name and supply the official domain so the report can tell your company from a lookalike. The score orders matches and is not a measure of authority. No match is common for smaller companies and is not a penalty.",
+    "deliver": "Say whether a matching entity exists, whether it points to the user's domain, and any lookalike entities.",
+    "params": {
+      "name": "Example Analytics",
+      "domain": "example.com"
+    }
+  },
+  "ai.entity-signals": {
+    "name": "Brand entity signal check",
+    "question": "Does your site tell machines clearly who the organization or person behind it is?",
+    "method": "Start from the homepage and the about page. Check that the name, logo, address and profile links agree in the markup and in the visible text. Add only profiles the company controls, and never invent an award, founder or address to fill a field.",
+    "deliver": "List missing or inconsistent entity signals and the markup to add.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "ai.fact-check": {
+    "name": "Review AI answers against your facts",
+    "question": "Which numbers in saved answers disagree with the evidence I supply?",
+    "method": "Choose a saved answer set and one claim per fact. Give the correct wording, the words likely to identify that claim and an optional reference. The report compares sentences offline. It compares explicit currency, amount, units and billing periods. A bare dollar sign cannot establish USD. Open the reference yourself to verify the date and the plan terms. Read the whole sentence. A question, a denial or a claim about a rival can contain the right words. The English text rules can miss paraphrases, especially when the subject changes.",
+    "deliver": "Quote the conflicting sentence, state the supplied correction and identify what still needs a human check.",
+    "params": {
+      "snapshot": "snapshot-example",
+      "facts": [
+        {
+          "claim": "Monthly price",
+          "correct": "$15 per seat monthly",
+          "keywords": ["seat"],
+          "source": "https://www.example.com/pricing/"
+        }
+      ]
+    }
+  },
+  "ai.llms-coverage": {
+    "name": "llms.txt coverage check",
+    "question": "Does your llms.txt cover the sections of your site that matter, and do its links still work?",
+    "method": "Compare the URLs in llms.txt with the sampled sitemap. Calculate coverage against a deliberate list of important resources as well as the full inventory. A short curated file can leave out filters and campaign archives without losing a useful reference.",
+    "deliver": "Show coverage by section, dead or redirected links, and the sections llms.txt leaves out.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "ai.llms-txt-check": {
+    "name": "llms.txt checker",
+    "question": "Is your llms.txt well formed, and do its links work?",
+    "method": "Open the exact file and inspect the heading, optional summary, sections and links. The format is a proposed convention. A readable file does not tell you which assistants consult it. Check actual requests independently in your logs.",
+    "deliver": "Report structure problems and broken links in llms.txt.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "ai.llms-txt-draft": {
+    "name": "llms.txt draft generator",
+    "question": "What would a sensible llms.txt for your site contain?",
+    "method": "Use the crawl or sitemap as a starting inventory. Remove stale, private, duplicate and low-information links from the draft. Add concise descriptions describing what a reader can learn. Save a reviewed file separately if you decide to publish it.",
+    "deliver": "Draft an llms.txt the user can edit, grouped by section.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "ai.prompt-changes": {
+    "name": "AI answer change tracker",
+    "question": "What changed in AI answers about your brand since the last run?",
+    "method": "Compare two runs with the same prompts, providers and sample counts. One lost mention in a small sample is ordinary variation. Look for the same change across several prompts or in the next run before acting.",
+    "deliver": "Show gained and lost mentions and citations since the previous run.",
+    "params": {
+      "snapshot": "snapshot-example",
+      "allowPaid": false
+    }
+  },
+  "ai.prompt-run": {
+    "name": "AI prompt run",
+    "question": "Do ChatGPT, Claude and Perplexity mention or cite your brand for the prompts buyers ask?",
+    "method": "Choose up to 25 distinct prompts and one to ten samples per prompt and provider. Use mode search for web-enabled APIs. Model-only excludes Perplexity. With mode omitted, only Gemini and Perplexity use search by default. A provider may return no retrieval evidence. Preview with estimateOnly before considering a paid run.",
+    "deliver": "Summarise mention and citation rates per provider and per competitor.",
+    "params": {
+      "brand": "Example",
+      "domain": "example.com",
+      "prompts": ["Which calendar works for sales teams?"],
+      "providers": ["openai"],
+      "samples": 3,
+      "mode": "search",
+      "estimateOnly": true,
+      "allowPaid": false
+    }
+  },
+  "ai.query-coverage": {
+    "name": "Query coverage check",
+    "question": "Which search queries a page already appears for are missing from its copy?",
+    "method": "Choose a page that already has impressions. A missing term matters only if the page should answer that search. Add the missing answer in plain words, and skip terms that belong on another page.",
+    "deliver": "List the missing query terms and where on the page each belongs.",
+    "params": {
+      "url": "https://www.example.com/",
+      "site": "sc-domain:example.com"
+    }
+  },
+  "ai.visibility-score": {
+    "name": "AI share of voice score",
+    "question": "How often do AI assistants mention and cite you versus competitors?",
+    "method": "Score a run whose prompts leave the brand name out, or the brand will look better than it is. Read mention rate, citation rate and position separately for each provider. State the number of answers behind every percentage.",
+    "deliver": "Show mention rate, citation rate and average position per provider.",
+    "params": {
+      "snapshot": "snapshot-example",
+      "allowPaid": false
+    }
+  },
+  "analytics.conversions": {
+    "name": "Choose a GA4 conversion event and compare landing pages",
+    "question": "Which landing pages brought visits that included the action your business cares about?",
+    "method": "Start with a sentence someone outside marketing could check. For a demo team, a visitor saw a booking confirmation. For a store, checkout returned a successful order. A click that opens a calendar or starts checkout tells you something different. The report asks which event records that action before you compare pages. Use your own GA4 property. You can do this without a CRM.",
+    "deliver": "Ask the user what successful action matters and which exact event records it. Show observed choices first, wait for their selection, then break down that event by landing page and session source. Keep the local project unchanged unless the user confirms the preview.",
+    "params": {
+      "property": "123456789",
+      "discovery": true
+    }
+  },
+  "bing.backlinks": {
+    "name": "Bing backlink checker",
+    "question": "Which of your pages earn links according to Bing, from which domains, with what anchor text?",
+    "method": "The site must be verified in Bing Webmaster Tools. Bing reports the links it knows, which can be few or none for a small site. Treat an empty result as thin coverage, and never as proof that no one links to the site.",
+    "deliver": "List the most linked pages, the top referring domains and the anchor text mix.",
+    "params": {
+      "siteUrl": "https://www.example.com/"
+    }
+  },
+  "bing.index-check": {
+    "name": "Bing index checker",
+    "question": "When did Bing last crawl your key URLs, and did it get an error?",
+    "method": "Check a short list of URLs that matter to the business. Compare the last crawl date with the date the page last changed. A URL Bing has never seen needs a link or a sitemap entry before it needs a rewrite.",
+    "deliver": "List each URL's last crawl, discovery date and status, and flag stale or failing URLs.",
+    "params": {
+      "siteUrl": "https://www.example.com/",
+      "urls": ["https://www.example.com/pricing/"]
+    }
+  },
+  "bing.keywords": {
+    "name": "Bing keyword research",
+    "question": "How many Bing impressions does a keyword get each week, and what related keywords do people search?",
+    "method": "Start with a small list of related phrases. Inspect the reporting weeks, market and returned suggestions. Compare patterns within Bing. An impression count describes an observed result set and cannot support a Google search-volume estimate.",
+    "deliver": "Show weekly impressions, the 12-week trend and the related keywords with the most impressions.",
+    "params": {
+      "keywords": ["meeting scheduler"]
+    }
+  },
+  "bing.overview": {
+    "name": "Bing Webmaster overview",
+    "question": "How is your site doing in Bing, which also feeds Copilot and other assistants?",
+    "method": "Bing groups some rows by week, so compare full weeks with full weeks. Read crawl errors next to the date they were reported, because an old error may already be fixed. Keep Bing totals apart from Google totals.",
+    "deliver": "Summarise Bing clicks, top queries, top pages and crawl issues.",
+    "params": {
+      "siteUrl": "https://www.example.com/"
+    }
+  },
+  "bing.query-pages": {
+    "name": "Bing query to page map",
+    "question": "Which of your pages does Bing show for each query, and where is a query split across pages?",
+    "method": "Start with one verified Bing site. Inspect each query and the pages appearing for it. Compare destinations with the task behind the phrase. Two URLs can satisfy different tasks without competing for the same buyer.",
+    "deliver": "List the pages per query with clicks, impressions and position, and the split queries.",
+    "params": {
+      "siteUrl": "https://www.example.com/"
+    }
+  },
+  "competitors.history": {
+    "name": "Compare competitor visibility over time",
+    "question": "Did one competitor gain search visibility while the rest of the market moved together?",
+    "method": "Choose a target and up to 20 competing domains. Keep market and language fixed and request at most five years beginning October 2020 or later. The monthly observations are estimated organic traffic and ranking keyword counts. Check both before deciding which section deserves a closer look.",
+    "deliver": "Compare matched months by domain and flag missing intervals or changes in keyword coverage.",
+    "params": {
+      "target": "example.com",
+      "competitors": ["slotwise.example", "meetflow.example"],
+      "startDate": "2025-01-01",
+      "endDate": "2025-03-31",
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "competitors.monitor": {
+    "name": "Track competitor page and ranking changes",
+    "question": "Which buying queries changed hands, and did the ranking page itself change?",
+    "method": "Start with up to 30 queries and five rivals. The offline review ranks paired results using your business priorities and optional saved page and answer evidence. A successful live run samples the first ten organic results per query and saves a local baseline. Keep the same market, terms, domains and storage location. Check savedBaseline before relying on a future comparison. Set checkPages to zero to skip HTML or choose up to 20.",
+    "deliver": "Identify the highest-priority comparison from supplied ranks or separate rank movement, URL changes and observed HTML changes in live samples.",
+    "params": {
+      "target": "example.com",
+      "competitors": ["slotwise.example", "meetflow.example"],
+      "keywords": ["meeting scheduler", "round robin scheduling"],
+      "checkPages": 3,
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "competitors.top-pages": {
+    "name": "Find a competitor’s top organic pages",
+    "question": "Which estimated traffic leaders compete for the same customers as my site?",
+    "method": "Select one provider. Use market and language with DataForSEO or country and date with Ahrefs. Request up to 200 rows. Start with a narrow sample, then separate editorial guides, product pages and branded support traffic. Treat every traffic value as a provider estimate.",
+    "deliver": "Rank candidate URLs by estimated traffic, describe their intent and recommend one page to inspect.",
+    "params": {
+      "target": "example.com",
+      "provider": "dataforseo",
+      "limit": 10,
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "crm.ai-referral-pipeline": {
+    "name": "Compare qualified AI referral contacts",
+    "question": "Which assistants appear in the first-touch evidence for qualified buyers?",
+    "method": "Use the same creation window and currency as the organic report. The first matching signal wins in this order, first referrer, landing URL campaign source, CRM source detail, then AI source label. The evidence counts show which signal supplied the attribution. Google clicks never provide an AI conversion denominator. A conversion page tells you where a form was submitted. Supply conversionPage on an exported contact or use conversionPageProperty for the HubSpot URL field. Read byConversionPage separately from the landing rows. A blank first visit stays unknown. If a batch omits associations, use individualAssociations with maxContacts set to 25 or fewer to check a small sample. Choose one input source. Use an approved local export, HubSpot or Salesforce. The Salesforce option reads Contacts, Opportunity Contact Roles and Opportunities. Confirm the field mappings before interpreting a source or qualification stage. GA4 event counts describe a separate population.",
+    "deliver": "Compare referrer and campaign signals by assistant, distinguishing associated deals from credited value.",
+    "params": {
+      "startDate": "2026-11-01",
+      "endDate": "2026-11-30",
+      "currency": "USD",
+      "offline": {
+        "complete": true,
+        "contacts": [
+          {
+            "id": "a",
+            "createdAt": "2026-11-02T00:00:00Z",
+            "landingPage": "https://www.example.com/guide/",
+            "conversionPage": "https://www.example.com/signup/",
+            "source": "ORGANIC_SEARCH",
+            "stage": "sql",
+            "industry": "Software",
+            "dealIds": ["w", "p"]
+          },
+          {
+            "id": "b",
+            "createdAt": "2026-11-03T00:00:00Z",
+            "landingPage": "https://www.example.com/pricing/",
+            "source": "AI_REFERRALS",
+            "referrer": "https://chatgpt.com/",
+            "stage": "mql",
+            "dealIds": ["w"]
+          }
+        ],
+        "deals": [
+          {
+            "id": "w",
+            "status": "won",
+            "amount": 5000,
+            "currency": "USD"
+          },
+          {
+            "id": "p",
+            "status": "open",
+            "amount": 2000,
+            "currency": "USD"
+          }
+        ]
+      }
+    }
+  },
+  "crm.organic-pipeline": {
+    "name": "Connect organic landing pages to pipeline",
+    "question": "Which pages brought qualified contacts and still have open deals while rankings decline?",
+    "method": "The default includes all sources. Set organicOnly for an organic cohort. Contact creation dates select the cohort and current deal state determines the amount. Choose the qualifying stage and optional industry values. To compare rankings, supply current and previous page rows with impressions and average position or enable compareRankings on an authorized property. A conversion page tells you where a form was submitted. Supply conversionPage on an exported contact or use conversionPageProperty for the HubSpot URL field. Read byConversionPage separately from the landing rows. A blank first visit stays unknown. If a batch omits associations, use individualAssociations with maxContacts set to 25 or fewer to check a small sample. Choose one input source. Use an approved local export, HubSpot or Salesforce. The Salesforce option reads Contacts, Opportunity Contact Roles and Opportunities. Confirm the field mappings before interpreting a source or qualification stage. GA4 event counts describe a separate population.",
+    "deliver": "Show qualified organic pipeline, credited won value, page costs and matching search periods, marking missing evidence.",
+    "params": {
+      "startDate": "2026-11-01",
+      "endDate": "2026-11-30",
+      "currency": "USD",
+      "offline": {
+        "complete": true,
+        "contacts": [
+          {
+            "id": "a",
+            "createdAt": "2026-11-02T00:00:00Z",
+            "landingPage": "https://www.example.com/guide/",
+            "conversionPage": "https://www.example.com/signup/",
+            "source": "ORGANIC_SEARCH",
+            "stage": "sql",
+            "industry": "Software",
+            "dealIds": ["w", "p"]
+          },
+          {
+            "id": "b",
+            "createdAt": "2026-11-03T00:00:00Z",
+            "landingPage": "https://www.example.com/pricing/",
+            "source": "AI_REFERRALS",
+            "referrer": "https://chatgpt.com/",
+            "stage": "mql",
+            "dealIds": ["w"]
+          }
+        ],
+        "deals": [
+          {
+            "id": "w",
+            "status": "won",
+            "amount": 5000,
+            "currency": "USD"
+          },
+          {
+            "id": "p",
+            "status": "open",
+            "amount": 2000,
+            "currency": "USD"
+          }
+        ]
+      },
+      "organicOnly": true,
+      "icpIndustries": ["Software"],
+      "pages": [
+        {
+          "page": "https://www.example.com/guide/",
+          "clicks": 150,
+          "impressions": 1000,
+          "position": 7.6
+        }
+      ],
+      "previousPages": [
+        {
+          "page": "https://www.example.com/guide/",
+          "clicks": 200,
+          "impressions": 1000,
+          "position": 4
+        }
+      ],
+      "investments": [
+        {
+          "page": "https://www.example.com/guide/",
+          "amount": 1000,
+          "currency": "USD"
+        }
+      ]
+    }
+  },
+  "google.analytics": {
+    "name": "GA4 organic landing pages",
+    "question": "Which landing pages bring organic sessions and key events?",
+    "method": "Use a GA4 property ID, which is a number, and complete days. Sessions here are organic sessions that reached the site, so they will not match Search Console clicks. Ask which key event stands for real business value before ranking pages by it.",
+    "deliver": "Rank landing pages by engaged sessions and key events.",
+    "params": {
+      "property": "123456789",
+      "startDate": "2026-11-01",
+      "endDate": "2026-11-28"
+    }
+  },
+  "google.search": {
+    "name": "Search Console data export",
+    "question": "What are the raw Search Console rows for a date range and set of dimensions?",
+    "method": "Choose the smallest set of dimensions that answers the question, since each added dimension hides more rare queries. Rows will not add up to the property total. Final data usually trails by two or three days, so end the range before that.",
+    "deliver": "Return the rows as a table the user can sort.",
+    "params": {
+      "site": "sc-domain:example.com",
+      "startDate": "2026-11-01",
+      "endDate": "2026-11-28"
+    }
+  },
+  "google.sites": {
+    "name": "Search Console property list",
+    "question": "Which Search Console properties can this Google identity read?",
+    "method": "Use the identity authorized for this project and read only the properties it can see. A domain property and a URL-prefix property can overlap. Choose the entry covering the exact protocol, hostname and section you intend to investigate.",
+    "deliver": "List the properties and the permission level on each.",
+    "params": {}
+  },
+  "index.action-plan": {
+    "name": "Indexing action plan",
+    "question": "Why are some of your pages not indexed, and what should you do about each?",
+    "method": "Give it URLs that should be indexed. Group the results by cause, and fix a shared cause once in the template. For \"crawled, not indexed\", compare the page with what already ranks before asking Google to look again.",
+    "deliver": "Group the URLs by indexing problem with the next action for each group.",
+    "params": {
+      "site": "sc-domain:example.com",
+      "urls": ["https://www.example.com/guide/"]
+    }
+  },
+  "index.changes": {
+    "name": "Index change monitor",
+    "question": "Which pages changed indexing status since the last check?",
+    "method": "Run it on the same URL list each time. Confirm a dropped page on the live site first: a noindex, redirect or canonical may have been added on purpose. Google's recorded status can be days older than the page.",
+    "deliver": "List pages that dropped out of or entered the index, and canonical changes.",
+    "params": {
+      "site": "sc-domain:example.com",
+      "urls": ["https://www.example.com/guide/"]
+    }
+  },
+  "index.inspect": {
+    "name": "URL inspection in bulk",
+    "question": "What does Google's URL Inspection say about up to 100 of your URLs?",
+    "method": "The daily quota is limited, so inspect one page per template plus the pages that earn revenue. Compare the canonical you declared with the one Google chose. The verdict describes the last time Google visited, which may be before your fix.",
+    "deliver": "Summarise verdicts, coverage states and canonical mismatches.",
+    "params": {
+      "site": "sc-domain:example.com",
+      "urls": ["https://www.example.com/guide/"]
+    }
+  },
+  "issues.list": {
+    "name": "Review the saved SEO issue ledger",
+    "question": "Which recommendations are open, accepted, dismissed or already shipped?",
+    "method": "Select one saved project. Filter by status when assigning work and use the full ledger when auditing history. Read the source report, finding code and URL together. An issue can include several affected pages. Keep the stable identifier with the ticket so a later sync can reconcile the same finding.",
+    "deliver": "Show issue IDs, affected pages, evidence and the latest status change without modifying the ledger.",
+    "params": {
+      "project": "example"
+    }
+  },
+  "issues.next": {
+    "name": "Choose the next SEO task",
+    "question": "What should I work on today to grow organic traffic, and why?",
+    "method": "Start from a recent sync and a profile that identifies the pages the business values. Read expected impact, confidence and effort together. The score compares tasks inside this project. An entered page value is a planning weight. Prior verified outcomes can adjust the estimate without turning the relative score into money. Run the daily menu to compare that baseline with a single outcome. Confirm the event or sales stage, check the time window and read the evidence behind any change in order.",
+    "deliver": "Give the leading action and two alternatives with page evidence, effort, uncertainty and a specific verification step.",
+    "params": {
+      "project": "example"
+    }
+  },
+  "issues.outcomes": {
+    "name": "Measure a shipped SEO change",
+    "question": "Did the fix hold, and how did search performance move after deployment?",
+    "method": "Start with a shipped issue. Set record to false for a preview. Each checkpoint compares equally long windows on either side of the release, excluding deployment day. Allow three days for reporting lag. The verifier needs fresh evidence for originally affected URLs. Click gains alone cannot verify the implementation.",
+    "deliver": "Separate deployment checks from paired search windows at 7, 28, 56 and 90 days, with explicit missing evidence.",
+    "params": {
+      "project": "example",
+      "record": false
+    }
+  },
+  "issues.sync": {
+    "name": "Refresh the SEO issue ledger",
+    "question": "Which findings are new, which persist and which returned after a fix?",
+    "method": "Choose the project and a bounded crawl. The default can include search actions and conversion-page index inspections when a property is configured. Restrict sources for a technical-only run. Saving a sync updates local history. Historical snapshots can introduce issues but cannot independently verify or reopen existing findings.",
+    "deliver": "Separate new, repeated, verified and regressed issues, and report skipped checks without sending notifications.",
+    "params": {
+      "project": "example",
+      "sources": ["site.seo-audit"],
+      "maxPages": 10,
+      "notify": false
+    }
+  },
+  "issues.update": {
+    "name": "Record a decision on an SEO issue",
+    "question": "How do I preserve the reason, release date and evidence behind an issue change?",
+    "method": "First read the issue with issues.list and match its 12-character ID to the page. Accept work you intend to own, dismiss a review with a reason, reopen a decision or record an actual shipment. A ship entry should include the real date and change note. Changing the ledger does not deploy website code.",
+    "deliver": "Show the proposed transition, ask for explicit approval, then read the updated issue back if authorized.",
+    "params": {
+      "project": "example",
+      "id": "000000000000",
+      "action": "accept"
+    }
+  },
+  "keywords.ai-overview": {
+    "name": "AI Overview checker",
+    "question": "Does Google show an AI Overview for your keywords, and does it cite you?",
+    "method": "AI Overviews vary by country, device and day, so record all three. Check the cited URLs as well as whether the box appears. Preview the cost with a dry run and keep the list to searches a buyer would make.",
+    "deliver": "List keywords with an AI Overview, whether the user's site is cited, and who is.",
+    "params": {
+      "target": "example.com",
+      "keywords": ["meeting scheduler", "round robin scheduling"],
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "keywords.competitor-only": {
+    "name": "Competitor-only keywords",
+    "question": "Which keywords do competitors rank for where you do not?",
+    "method": "Pick competitors that sell to the same buyers. Remove their brand names and support searches before counting opportunities. Each remaining keyword still needs a reason your company should answer it.",
+    "deliver": "Rank the gaps by volume and show which competitor holds each.",
+    "params": {
+      "domain": "example.com",
+      "competitors": ["slotwise.example", "meetflow.example"],
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "keywords.content-brief": {
+    "name": "Build a search-backed content brief",
+    "question": "What do ranking pages actually cover, and what evidence would help our readers decide?",
+    "method": "Choose a query, market and language. The report samples the first ten organic results and checks up to five pages by default. Set pages between zero and ten. Keep observed headings separate from People Also Ask questions and related searches. The intent label uses English patterns, so review it manually in other languages.",
+    "deliver": "Cite the URLs and headings behind each recommendation and separate related searches from answered questions.",
+    "params": {
+      "keyword": "meeting scheduler for sales teams",
+      "pages": 3,
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "keywords.domain-rankings": {
+    "name": "Domain ranking keywords",
+    "question": "Which keywords does a domain rank for, and with which pages?",
+    "method": "Set the country and language first. Positions and traffic are provider estimates from its own keyword set, so small sites can look emptier than they are. Sort by page as well as keyword to see what earns the visibility.",
+    "deliver": "Show the top keywords with position, URL and estimated traffic.",
+    "params": {
+      "domain": "example.com",
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "keywords.domain-summary": {
+    "name": "Domain search footprint",
+    "question": "Roughly how visible is a domain in organic and paid search, and who competes with it?",
+    "method": "Use it to compare domains in the same country, never as a measure of real visits. The listed competitors share keywords, which often makes them publishers and not rivals. Check the top few by hand.",
+    "deliver": "Identify the closest organic competitors and report the scope and assumptions behind any estimated visibility.",
+    "params": {
+      "domain": "example.com",
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "keywords.ideas": {
+    "name": "Keyword ideas",
+    "question": "What related keywords exist for your seed terms, and how competitive are they?",
+    "method": "Start from words customers use in calls and support tickets. Group ideas by what the searcher wants to do before sorting by volume. Difficulty is a provider score, so check the live results for the few you intend to pursue.",
+    "deliver": "Group the ideas by intent with volume and difficulty.",
+    "params": {
+      "seeds": ["meeting scheduler"],
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "keywords.lists": {
+    "name": "Saved keyword lists",
+    "question": "Which keyword lists have you saved locally for tracking?",
+    "method": "Begin with action list and inspect the saved set before requesting changes. Group terms by the decisions they support and preserve a version for repeat comparisons. Editing the inputs can change a ranking report even when no ranking changed.",
+    "deliver": "Show the saved lists and their keywords.",
+    "params": {
+      "action": "list"
+    }
+  },
+  "keywords.live-rank": {
+    "name": "Live rank tracker",
+    "question": "Where does your domain rank in live Google results for a keyword list?",
+    "method": "Each keyword is one paid request, so preview the cost first. Fix the country, language and device, and save the settings with the result. One live position is a snapshot. Repeat it under the same settings before reporting a trend.",
+    "deliver": "Show positions and the ranking URL for each keyword.",
+    "params": {
+      "domain": "example.com",
+      "keywords": ["bike locks"],
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "keywords.new-targets": {
+    "name": "New keyword targets",
+    "question": "Which keywords could you target that you get no impressions for yet?",
+    "method": "The report leaves out keywords your site already appears for. Read the score as a sorting aid. Remove anything your product does not solve, then check who ranks today before committing a writer.",
+    "deliver": "Rank new targets by score with volume and difficulty.",
+    "params": {
+      "seeds": ["meeting scheduler"],
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "keywords.serp": {
+    "name": "Live SERP lookup",
+    "question": "Who ranks in Google right now for one keyword, and which SERP features appear?",
+    "method": "Use one query, market and language. Read the ordered organic results separately from ads, answer features and question boxes. Preserve the observation date and provider settings. A single provider result is a sample and cannot reproduce every searcher’s screen.",
+    "deliver": "List the top results and the SERP features present.",
+    "params": {
+      "keyword": "meeting scheduler for sales teams",
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "keywords.serp-clusters": {
+    "name": "Cluster keywords by shared ranking URLs",
+    "question": "Which queries share enough of the same organic pages to justify one content brief?",
+    "method": "Use keywordList with optional volume for a wording review, rankings for saved results, or keywords for a separately approved provider search. For ranking overlap, supply two to 30 queries with up to ten organic URLs each. The default threshold is three distinct shared results. Use match exact to preserve product parameters. The CLI defaults to path and the browser starts with Exact URL. Each member must qualify against its primary. Other members can share fewer pages with each other.",
+    "deliver": "Show shared URLs for each primary query, flag isolated terms and explain when to keep two pages.",
+    "params": {
+      "threshold": 2,
+      "rankings": [
+        {
+          "keyword": "bike locks",
+          "urls": ["https://a.example/locks", "https://b.example/guide"]
+        },
+        {
+          "keyword": "best bike locks",
+          "urls": ["https://www.a.example/locks/", "https://b.example/guide"]
+        },
+        {
+          "keyword": "replace lock key",
+          "urls": ["https://b.example/guide", "https://c.example/keys"]
+        }
+      ],
+      "allowPaid": false
+    }
+  },
+  "keywords.serp-domains": {
+    "name": "SERP competitor domains",
+    "question": "Which domains show up most across your keyword set?",
+    "method": "Use a list of 10 to 50 keywords from one topic, or the count will mix unrelated markets. Separate companies that sell what you sell from publishers and forums. A forum that appears often suggests buyers want firsthand opinions.",
+    "deliver": "Rank the domains by appearances and average position.",
+    "params": {
+      "keywords": ["meeting scheduler", "round robin scheduling"],
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "keywords.volume": {
+    "name": "Search volume lookup",
+    "question": "What are the search volume, CPC and competition for a keyword list?",
+    "method": "Volumes are monthly averages from ad data and are grouped across close variants, so similar phrases can share one number. Competition describes advertisers, not how hard it is to rank. Use volume to compare keywords, and never as a traffic promise.",
+    "deliver": "Return volume, CPC and competition for each keyword.",
+    "params": {
+      "keywords": ["meeting scheduler", "round robin scheduling"],
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "links.anchors": {
+    "name": "Anchor text distribution",
+    "question": "What anchor text do sites use when they link to you?",
+    "method": "Supply your brand terms, including common misspellings, so branded links are recognized. Count referring domains and not raw links, because one footer can repeat an anchor thousands of times. A high share of exact-match anchors is worth reading by hand.",
+    "deliver": "Group anchors into branded, URL, generic and other with referring domains.",
+    "params": {
+      "target": "example.com",
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "links.broken-opportunities": {
+    "name": "Verify broken backlink opportunities",
+    "question": "Which competitor backlinks are still present and lead to a missing resource?",
+    "method": "Start with one competitor domain. The backlink index supplies leads. The report checks the source HTML for the link and checks the destination status. Preserve the referring passage and the original topic before deciding whether you have a useful replacement. No outreach is sent.",
+    "deliver": "List only confirmed source links with 404 or 410 destinations and suggest a relevant replacement for human review.",
+    "params": {
+      "competitor": "rival.example",
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "links.gap": {
+    "name": "Link gap finder",
+    "question": "Which sites link to competitors but not to you?",
+    "method": "Choose two to five close competitors. A site that links to several of them is a better lead than one that links to the largest. Open the linking page to learn why it linked, since many are directories or scraped copies.",
+    "deliver": "Rank the referring domains by how many competitors they link to.",
+    "params": {
+      "target": "example.com",
+      "competitors": ["slotwise.example", "meetflow.example"],
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "links.lost": {
+    "name": "Lost backlink recovery",
+    "question": "Which backlinks did you lose, and which point at pages that are now broken?",
+    "method": "Set a date window that starts after your last review. Open the source page before calling a link lost, because a crawler can miss a page that is still there. Links that point at your own 404 pages come first: a redirect can recover them.",
+    "deliver": "List lost links grouped by target page, with broken targets first.",
+    "params": {
+      "target": "example.com",
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "links.overview": {
+    "name": "Backlink overview",
+    "question": "What does a domain's backlink profile look like, and is it growing?",
+    "method": "Read referring domains before total links. Compare new and lost links over several months, as one month can swing on a single site. Totals differ between providers, so track one provider over time.",
+    "deliver": "Summarise backlinks, referring domains and monthly new versus lost.",
+    "params": {
+      "target": "example.com",
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "links.referring-domains": {
+    "name": "Referring domains",
+    "question": "Which domains link to you most, and how strong are they?",
+    "method": "Sort by relevance to your buyers before any strength metric. Vendor scores are not used by Google. Group the domains into customers, partners, press, directories and unknown to see which kind of work earns links.",
+    "deliver": "Show source and destination evidence and separate supplied link patterns from any vendor metrics.",
+    "params": {
+      "target": "example.com",
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "links.unlinked-mentions": {
+    "name": "Check unlinked brand mentions",
+    "question": "Which independent articles mention my brand without a link to my site?",
+    "method": "Use up to 25 public article URLs for a direct check or preview paid discovery. Supply the exact brand and its official domain. Inspect current HTML for the name and a destination on that site. A publisher may use a tracking redirect, a script or another spelling. Confirm the visible context yourself.",
+    "deliver": "Quote the surrounding passage and identify already-linked, blocked and unresolved pages before recommending any outreach.",
+    "params": {
+      "brand": "Example",
+      "target": "example.com",
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "local.business-profiles": {
+    "name": "Compare local business profiles",
+    "question": "How does one branch compare with nearby businesses using verified Place IDs?",
+    "method": "Use an exact Place ID for your branch and up to nine competitors. Select rivals from the same service area. Observe public category, rating, review count and listed site. Cross-check the branch address independently. Nothing in this comparison changes a listing.",
+    "deliver": "Compare only matched branches and mark missing profiles, categories and website destinations for review.",
+    "params": {
+      "placeId": "ChIJTarget",
+      "competitors": ["ChIJOther"],
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "local.maps-grid": {
+    "name": "Measure Maps visibility across a grid",
+    "question": "Where does my exact location appear in organic Google Maps results?",
+    "method": "Set the centre coordinates, exact Place ID, search phrase and distance from centre to edge. A side length of three, five or seven produces 9, 25 or 49 points. Rows run north to south. Organic matches use the requested branch ID. The defaults are zoom 15 and depth 20.",
+    "deliver": "Show requested, measured, missing and failed grid points and average position only where the branch appeared.",
+    "params": {
+      "keyword": "bike repair",
+      "placeId": "ChIJTarget",
+      "latitude": 42,
+      "longitude": -73,
+      "radiusKm": 2,
+      "size": 3,
+      "dryRun": true,
+      "allowPaid": false
+    }
+  },
+  "page.audit": {
+    "name": "Single page SEO audit",
+    "question": "Is one page's on-page SEO in order: title, headings, canonical, links, images and schema?",
+    "method": "Test the exact public URL, including the trailing slash. Compare the returned HTML with what you see in the browser if content seems to be missing. Ask whether a noindex or canonical is deliberate before listing it as a fault.",
+    "deliver": "List the issues on this page in priority order.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "page.favicon": {
+    "name": "Check a page’s favicon declarations",
+    "question": "Which icon files does the page declare, and can a crawler read them?",
+    "method": "Start with the public page URL. The report checks the first ten icon declarations in raw HTML. It considers ordinary, shortcut, Apple touch and mask icons. If no ordinary icon is declared, it can also check /favicon.ico. Each asset read stops at 65,536 bytes. Supported headers include PNG, GIF, JPEG, WebP, SVG, ICO and AVIF. Headers can reveal dimensions and format without confirming how a browser displays the image.",
+    "deliver": "Show each icon declaration, observed status, file format and dimensions, keeping cross-origin fetches disabled unless the user authorizes them.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "page.meta": {
+    "name": "Check page titles, headings and directives",
+    "question": "What title, description, outline and index instructions did the page actually return?",
+    "method": "Fetch a public page and inspect its raw HTML and response headers. The title width estimate uses a 20 pixel font with budgets of 600 desktop and 660 mobile pixels. Description estimates use 14 pixels and budgets of 920 and 680. Search engines can rewrite either field. The report also checks heading order, robots instructions, canonicals, viewport, language and image alternatives.",
+    "deliver": "Show the exact conflicting fields, their source and one template-level correction to test.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "page.social-cards": {
+    "name": "Check social sharing previews",
+    "question": "Which title, image and description can a sharing crawler pick up?",
+    "method": "Read Open Graph properties and the direct X card fields first. Trace which values X inherits when a field is absent. The image probe follows the X choice and reads format and dimensions from up to 64 KB of file headers. If Open Graph names another image, check it separately.",
+    "deliver": "Show explicit tags and fallback values separately and trace the resolved image response.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "page.text": {
+    "name": "Review readability and keyword placement",
+    "question": "Which passages are hard to read and where does the target phrase actually appear?",
+    "method": "Use either a URL or pasted text. The report counts words and sentences, estimates English reading ease and grade level, lists long sentences and highlights possible passive phrasing. URL mode also checks title, H1, opening 100 words and subheadings. Pasted text isolates the passage from repeated navigation.",
+    "deliver": "Quote the longest relevant sentence and suggest a shorter version while preserving the factual conditions.",
+    "params": {
+      "text": "Customers can cancel a monthly plan from their account. Annual plans renew on January 1. We send a reminder before renewal.",
+      "keyword": "monthly plan"
+    }
+  },
+  "project.baseline": {
+    "name": "Capture a project baseline",
+    "question": "What did search and site health look like before the next release?",
+    "method": "Choose a stable project and record the period before the change. By default the report uses 28 days ending three days ago. It checks search coverage and can use an audit when Google data is unavailable. Save the baseline only after checking that the URL and property identify the intended business.",
+    "deliver": "State the baseline period, property, sampled pages and available evidence, naming missing comparisons.",
+    "params": {
+      "project": "example"
+    }
+  },
+  "project.profile": {
+    "name": "Set business priorities for SEO",
+    "question": "Which products, customers and conversion pages should influence the work queue?",
+    "method": "Use action view first. The profile can hold goals, offerings, buyers, brand terms, competitors, update dates and weighted pages. Set merges supplied fields and replaces whole arrays. Exact same-origin URLs or paths can be inspected. Wildcards help prioritization. The default inspection set takes at most 100 eligible URLs. The optional outcomeGoal lets weekly jobs read a confirmed GA4 event for organic landing pages. Ask the property owner before enabling it. Use null to stop future checks and retain existing observations.",
+    "deliver": "Show the current profile and propose only missing priorities in a consistent unit, without writing secrets.",
+    "params": {
+      "project": "example",
+      "action": "view"
+    }
+  },
+  "reporting.action-list": {
+    "name": "SEO action list",
+    "question": "What are the highest-value SEO fixes this month, with evidence for each?",
+    "method": "Set a project profile first so the ranking reflects pages the business cares about. Challenge the top item: read its evidence and ask what would change if you skipped it. Cut the list to what the team can ship this month.",
+    "deliver": "Give the ranked action list with the evidence and how to verify each fix.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "reporting.investment": {
+    "name": "Compare SEO investments",
+    "question": "Which SEO budget can cover its costs if visits come in below plan?",
+    "method": "Start with a single definition of a lead. Compare up to eight alternatives over one to 60 months. For each one, supply the extra organic visits at full output, time to reach them, stage conversion rates, close delay, first-year deal value, gross margin and costs. The model puts setup in month one and charges recurring costs throughout. Use the same unit of money and the same cohort rules across plans.",
+    "deliver": "Compare each alternative on contribution, payback, delayed deal value, break-even traffic and a 25% shortfall in visits, then name the assumption to verify first.",
+    "params": {
+      "conversion": "Confirmed demo request",
+      "currency": "USD",
+      "months": 6,
+      "plans": [
+        {
+          "name": "Launch",
+          "visits": 1000,
+          "ramp": 2,
+          "visitToLead": 2,
+          "leadToOpp": 25,
+          "winRate": 20,
+          "dealSize": 10000,
+          "cycle": 1,
+          "monthlyCost": 4000,
+          "setupCost": 6000,
+          "margin": 75
+        },
+        {
+          "name": "Pilot",
+          "visits": 400,
+          "ramp": 2,
+          "visitToLead": 2,
+          "leadToOpp": 25,
+          "winRate": 20,
+          "dealSize": 10000,
+          "cycle": 1,
+          "monthlyCost": 1500,
+          "setupCost": 1000,
+          "margin": 75
+        }
+      ]
+    }
+  },
+  "reporting.month-plan": {
+    "name": "Monthly SEO plan",
+    "question": "How should the top fixes be split across the weeks of a month?",
+    "method": "Tell the team's real capacity before splitting the work. Put fixes that other tasks depend on in the first week. Give each batch one owner and one measurement that can be read within the plan's time frame.",
+    "deliver": "Lay out four weekly batches with a measurement step for each.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "reporting.month-review": {
+    "name": "Monthly SEO review",
+    "question": "How did last month compare with the month before and the same month last year?",
+    "method": "Use complete calendar months. Read the year-earlier comparison first for a seasonal business. Months differ in length and number of weekdays, so check daily averages before calling a small change real.",
+    "deliver": "Summarise totals and the biggest page and query movers.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "reporting.progress": {
+    "name": "Read weekly SEO progress",
+    "question": "What changed this week, what has been verified and what should happen next?",
+    "method": "Choose the saved project and a reporting period. Review the baseline separately from issue events in the selected days. A release and its later verification can appear in different weeks. Start with notify disabled. Share only reviewed aggregates and remove sensitive URL parameters before sending to anyone. The selected GA4 event summary includes all channels. Each shipment check covers Organic Search sessions that started on the affected pages. The windows and pages can overlap. Read each check separately.",
+    "deliver": "Summarize opened, shipped, verified and regressed work against the baseline with the top three follow-ups.",
+    "params": {
+      "project": "example",
+      "days": 7,
+      "notify": false
+    }
+  },
+  "reporting.share-of-voice": {
+    "name": "Share of voice trend",
+    "question": "Is your share of voice across search and AI answers growing by topic?",
+    "method": "The trend needs several saved runs with the same topics and settings. Check which sources were present each week, because a missing source can look like a drop. Report the inputs beside the combined score.",
+    "deliver": "Show the weekly trend per topic group and name any missing sources.",
+    "params": {
+      "groups": [
+        {
+          "name": "scheduling",
+          "keywords": ["meeting scheduler", "round robin scheduling"]
+        }
+      ]
+    }
+  },
+  "reporting.summary": {
+    "name": "Plain-language SEO summary",
+    "question": "What happened in search this period, in plain language?",
+    "method": "The text is written from the numbers by fixed rules and does not explain causes. Add what the team knows about launches, outages and campaigns. Check the biggest mover against the page itself before repeating it to others.",
+    "deliver": "Write the summary and list the biggest movers.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.agent-queries": {
+    "name": "Agent vs human query split",
+    "question": "Which queries look like prompts, and how often did two reviewers agree?",
+    "method": "Classify query wording as a heuristic. Inspect uncertain phrases and high-impression examples before using the groups. People can type long, structured requests and agents can issue short searches. The text cannot identify the person or software behind it.",
+    "deliver": "Explain the wording groups, the limits of the sample and the next record to inspect.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.ai-features": {
+    "name": "AI Overviews and AI Mode traffic",
+    "question": "Which pages get clicks from Google AI Overviews and AI Mode, which are shown but rarely clicked, and which are declining?",
+    "method": "Inspect which Google AI feature data the selected property actually returns. Compare page clicks and impressions at the available granularity. Keep aggregated feature evidence separate from direct samples of assistant answers, GA4 referral sessions and individual citations.",
+    "deliver": "List the pages earning AI clicks, the ones shown in AI answers but rarely clicked, and any declining, with what to check on each.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.ai-referrals": {
+    "name": "AI assistant referrals",
+    "question": "How many visits do ChatGPT, Perplexity, Claude and Gemini send you, and to which pages?",
+    "method": "This counts visits that carried an assistant's referrer or tag, so visits from apps that strip it are missing. Read the total as a minimum. Compare landing pages with the questions they answer to see what assistants send people for.",
+    "deliver": "Compare sessions by assistant and landing page across both windows, separate source matches from the GA4 channel and preserve unknown counts.",
+    "params": {
+      "property": "123456789"
+    }
+  },
+  "search.appearance": {
+    "name": "Search appearance breakdown",
+    "question": "Which rich results and search features bring you clicks, and did any disappear?",
+    "method": "Compare each result type with its own earlier period. A type can vanish because markup broke, because Google retired it, or because demand changed. Validate the markup on one affected page before deciding.",
+    "deliver": "Show clicks and impressions by search appearance, the top pages for each, and appearances that dropped.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.before-after": {
+    "name": "Before and after a change",
+    "question": "How did clicks and rankings move on the pages you changed?",
+    "method": "Choose URLs that changed on one known date and exclude other releases if possible. Equal windows still differ by season, so pick unchanged pages as a comparison. Wait until enough days have passed for Google to recrawl them.",
+    "deliver": "Compare equal windows before and after the change date.",
+    "params": {
+      "site": "sc-domain:example.com",
+      "changeDate": "2026-11-23",
+      "pageRegex": "/integrations/",
+      "days": 14
+    }
+  },
+  "search.branded-split": {
+    "name": "Branded vs non-branded split",
+    "question": "How much of your search traffic is people looking for your brand, and is non-branded search growing?",
+    "method": "Collect brand names, spellings and distinctive products. Check ambiguous matches in a small sample before comparing segments. Preserve the exact term list between periods. Search Console can omit queries, so classified totals need not equal all site clicks.",
+    "deliver": "Split clicks and impressions into branded and non-branded, compare with the previous period and list the non-branded winners.",
+    "params": {
+      "site": "sc-domain:example.com",
+      "brandTerms": ["example"]
+    }
+  },
+  "search.cannibalization": {
+    "name": "Keyword cannibalization finder",
+    "question": "Which queries are split across two or more of your pages?",
+    "method": "Two pages sharing a query can be healthy when they serve different needs. Open both and ask whether a reader would want each. Act when they swap places over time or when the weaker one takes the clicks.",
+    "deliver": "List the split queries and which page should own each.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.ctr-gaps": {
+    "name": "CTR gap finder",
+    "question": "Which pages get fewer clicks than their position should earn on your site?",
+    "method": "The curve comes from this site's own data, which makes it fairer than an industry average. Check the live results for ads, AI answers or a map above the listing before rewriting a title. Skip pairs with few impressions.",
+    "deliver": "List the query and page pairs furthest below the site's CTR curve.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.daily-anomalies": {
+    "name": "Daily traffic anomaly detector",
+    "question": "Which days had unusual clicks or impressions?",
+    "method": "Match each unusual day with releases, outages, holidays and campaigns. Clicks falling while impressions hold suggests a snippet or result-page change. Both falling suggests indexing or demand. The latest days may be incomplete.",
+    "deliver": "List the anomalous days with how far each was from normal.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.decay": {
+    "name": "Content decay finder",
+    "question": "Which pages are losing clicks, and how fast?",
+    "method": "Compare equal periods long enough to smooth out weekly noise. Check whether impressions fell too: if so, demand may have dropped for everyone. Read the page's queries before deciding to update, merge or leave it.",
+    "deliver": "Rank decaying pages by clicks lost, then pull the queries behind the biggest losses with the page queries report.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.faq-brief": {
+    "name": "FAQ brief from Search Console",
+    "question": "Which questions are people and AI agents already asking that your pages do not answer?",
+    "method": "Keep questions a buyer would really ask and drop odd machine-written phrases. Answer each on the page that already ranks for it. Put the answer in the body where it helps, and do not add an FAQ block just to hold keywords.",
+    "deliver": "List per page the questions with impressions, whether the page answers each, and suggested FAQ wording.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.forecast": {
+    "name": "Forecast weekly search clicks",
+    "question": "How many clicks would this page or query receive if its current weekday pattern held?",
+    "method": "Choose exact pages or queries, one search surface and four to sixteen weeks of history. The report needs at least four complete seven-day blocks including the last. It repeats each weekday’s median clicks for one to thirteen future weeks. This baseline assumes stable visibility, demand and click-through rates.",
+    "deliver": "Show weekday assumptions, missing dates, historical weekly range and last-week holdout error for each target.",
+    "params": {
+      "site": "sc-domain:example.com",
+      "pages": ["https://www.example.com/guide/"],
+      "historyWeeks": 8,
+      "horizonWeeks": 4
+    }
+  },
+  "search.forum-queries": {
+    "name": "Community proof queries",
+    "question": "Which searches look for reviews, comparisons, alternatives or Reddit-style proof?",
+    "method": "These searchers want proof from other people. Check which of your pages appears and whether it includes named customers, limits and honest comparisons. Never post fake reviews or undisclosed promotion in a community.",
+    "deliver": "Group the queries by type and the page that ranks for each.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.hourly": {
+    "name": "Hourly Search traffic",
+    "question": "Did something break in the last day, before the daily data shows it?",
+    "method": "Compare the same reporting hours across days before assigning a drop to a release. Recent data can arrive late. Separate completed hours from provisional observations and record the reporting timezone when matching release and search activity.",
+    "deliver": "Compare the latest 24 hours with the same hours a week earlier and flag drops.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.local-queries": {
+    "name": "Local search queries",
+    "question": "Which of your searches include a place or a near-me modifier?",
+    "method": "Add the towns and districts you serve, since place names differ by market. Separate places you can serve from places you cannot. A query with a city name does not need its own page unless you have something real to say about it.",
+    "deliver": "Group local queries by modifier and place.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.opportunities": {
+    "name": "Ranking opportunities",
+    "question": "Which queries sit at positions 4 to 20 with enough impressions to matter?",
+    "method": "Filter to queries your product can satisfy. Read the live results for the first few, as position 8 under several ads behaves like page two. Choose one change per page so you can tell what worked.",
+    "deliver": "Rank the opportunities and say what to change on each page.",
+    "params": {
+      "site": "sc-domain:example.com",
+      "startDate": "2026-11-01",
+      "endDate": "2026-11-28"
+    }
+  },
+  "search.overview": {
+    "name": "Search Console overview",
+    "question": "How are clicks, impressions, CTR and position trending versus the previous period?",
+    "method": "Check the split between brand and non-brand, and between people and agent-style queries, before explaining a change. Average position can fall when you start ranking for new terms, which is good news. Use complete days only.",
+    "deliver": "Summarise the change and the top queries and pages.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.page-queries": {
+    "name": "Page query breakdown",
+    "question": "For one page, which queries are wins, which are close, and which under-click?",
+    "method": "Pass the exact URL as Google reports it. Handle the three groups differently: protect the wins, improve the answer for close queries, and rewrite the snippet for low click-through. Rare queries are hidden, so the rows will not match the page total.",
+    "deliver": "Split the page's queries into wins, striking distance and CTR gaps.",
+    "params": {
+      "site": "sc-domain:example.com",
+      "page": "https://www.example.com/pricing/"
+    }
+  },
+  "search.page-two": {
+    "name": "Page two finder",
+    "question": "Which pages average positions 10 to 20, and which queries hold them there?",
+    "method": "A page average can hide one strong query and many weak ones, so read the queries underneath. Improve pages that nearly answer the search already. A page ranking for a topic it does not cover needs a different page.",
+    "deliver": "List the pages and the queries to work on for each.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.prompt-drafts": {
+    "name": "Search query to AI prompt drafts",
+    "question": "What would your top search queries look like as prompts people ask AI assistants?",
+    "method": "Start with actual search queries and preserve each original phrase beside its proposed question. The report creates candidate prompts. Generated wording cannot establish that anyone used it in an assistant. Remove sensitive terms before sharing a draft with a provider.",
+    "deliver": "Group the prompt drafts by intent so the user can test them.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.query-clusters": {
+    "name": "Query clusters",
+    "question": "Which topics do your search queries group into, and how big is each?",
+    "method": "Read the highest-impression examples in each group before acting on a topic label. Shared wording can unite unrelated tasks. Confirm whether the same landing pages serve the group and use observed search results when deciding whether to combine pages.",
+    "deliver": "List the clusters with totals and their top queries.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.query-pages": {
+    "name": "Query to page lookup",
+    "question": "Which of your pages rank for a query or a query pattern?",
+    "method": "Use a pattern to include spelling variants. If several pages appear, look at which one Google shows most and whether it is the one you would choose. Internal links and titles usually explain the difference.",
+    "deliver": "List the pages and their metrics for the query.",
+    "params": {
+      "site": "sc-domain:example.com",
+      "query": "meeting scheduler"
+    }
+  },
+  "search.quick-wins": {
+    "name": "Quick wins finder",
+    "question": "Which page-one rankings get fewer clicks than they should?",
+    "method": "These pages already rank on page one, so the snippet is the first thing to test. Change the title or description on a few pages, note the date, and leave the rest alone as a comparison. Ads and AI answers can hold clicks down whatever you write.",
+    "deliver": "List the quick wins with the title or snippet change to try first.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.rank-tracking": {
+    "name": "Search Console rank tracking",
+    "question": "What are your Search Console positions for a saved keyword list, and how did they move?",
+    "method": "Save a keyword list first and use the same list each time. Positions are averages for searches where you appeared, so a keyword with no row means no impressions. Compare saved runs that cover equal periods.",
+    "deliver": "Show current positions and the change since the last saved run.",
+    "params": {
+      "site": "sc-domain:example.com",
+      "list": "core-product"
+    }
+  },
+  "search.refresh-queue": {
+    "name": "Content refresh queue",
+    "question": "Which pages should you refresh first, and why?",
+    "method": "Read the reasons behind each score, since a page can rank high for lost clicks or for untapped impressions, and the work differs. Take the first three. Update facts, examples and the opening answer before touching the date.",
+    "deliver": "Rank the pages with the reason behind each score.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.segment-trends": {
+    "name": "Segment trends",
+    "question": "Which sections, devices or countries moved this period?",
+    "method": "Look for the segment that moved while others stayed flat. A fall on mobile only suggests layout or speed. A fall in one folder suggests a template. Small countries swing widely, so check the click counts.",
+    "deliver": "Show the segments with the biggest changes.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.sitemaps": {
+    "name": "Search Console sitemaps status",
+    "question": "Which sitemaps has Google read, when, and with what errors?",
+    "method": "Compare the sitemap inventory submitted to the selected property with the live XML and the expected site sections. The last download date, processing warnings and current HTTP status answer different questions. Check them in that order.",
+    "deliver": "List each sitemap's last download, errors, warnings and pending state, and flag stale ones.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.striking-distance": {
+    "name": "Striking distance keywords",
+    "question": "Which queries rank just off page one with meaningful impressions?",
+    "method": "Group the queries by page, because one better section can lift several at once. Add internal links from pages that already earn visits. Remove queries where the results show a kind of page you do not have.",
+    "deliver": "List them with the page and the next action for each.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.surfaces": {
+    "name": "Search surfaces breakdown",
+    "question": "How much traffic comes from web, image, video, news and Discover, and which surface is moving?",
+    "method": "Use a consistent property and date range. Compare each available Google surface against its own earlier period. A missing report can reflect reporting eligibility, limited data or a failed request. Preserve that distinction before calculating channel shares.",
+    "deliver": "Show clicks and impressions per surface versus the previous period and the top pages on each.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.template-performance": {
+    "name": "Page template performance",
+    "question": "Which URL templates earn clicks, and which mostly earn nothing?",
+    "method": "Check that the URL patterns match your real templates. When most pages in a group earn nothing, compare a winner with a loser from the same template. Decide whether to improve, merge or stop publishing that type.",
+    "deliver": "Rank templates by clicks and flag the ones where most pages get none.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.topic-map": {
+    "name": "Search topic map",
+    "question": "Which topics do you cover well, which are thin, and which have demand but no page?",
+    "method": "Topics come from shared words, so rename or split any group that mixes different needs. Demand without a dedicated page is the most useful row. Confirm that no existing page answers it before planning a new one.",
+    "deliver": "List thin, missing and split topics with their demand.",
+    "params": {
+      "site": "sc-domain:example.com"
+    }
+  },
+  "search.update-impact": {
+    "name": "Google update impact",
+    "question": "How did clicks and rankings change around a Google rollout?",
+    "method": "Use the start and end dates Google published. Keep the comparison windows outside the rollout and equal in length. Other changes in the same weeks weaken any conclusion, so list them beside the result.",
+    "deliver": "Compare before and after the update date with the daily series.",
+    "params": {
+      "site": "sc-domain:example.com",
+      "updateDate": "2026-11-10",
+      "updateEndDate": "2026-11-12",
+      "days": 14
+    }
+  },
+  "search.update-winners-losers": {
+    "name": "Update winners and losers",
+    "question": "Which pages and sections won or lost around a Google update?",
+    "method": "Look for what the losing pages share: section, age, author, depth or intent. Compare them with winners on the same site. A pattern across many pages is worth acting on, and one page moving is not.",
+    "deliver": "List winners and losers with any pattern by section or starting position.",
+    "params": {
+      "site": "sc-domain:example.com",
+      "updateDate": "2026-11-10",
+      "updateEndDate": "2026-11-12",
+      "days": 14
+    }
+  },
+  "setup.status": {
+    "name": "Setup status check",
+    "question": "Is GWG SEO set up correctly for your site and data sources?",
+    "method": "Check the installed version and the local settings available to that exact process. A credential being configured does not establish permission to read every property. Only enable an account check when the owner approves it. Keep secrets outside transcripts.",
+    "deliver": "Tell the user what is configured, what is missing and how to fix it.",
+    "params": {
+      "checkGoogle": false,
+      "localOnly": true
+    }
+  },
+  "site.access-logs": {
+    "name": "Access log crawler summary",
+    "question": "Which crawlers hit your site, how often, and are any of them fake?",
+    "method": "Use a log that covers at least a week and includes user agents. Turn on verification only with permission, because it makes outside lookups. Keep claimed and verified crawlers apart, and leave IP addresses out of the summary.",
+    "deliver": "Summarise hits per crawler family and flag spoofed requests.",
+    "params": {
+      "file": "./access.log",
+      "verify": false
+    }
+  },
+  "site.ai-bot-fetches": {
+    "name": "AI bot fetch report",
+    "question": "Which pages do AI crawlers actually fetch, and which do they never touch?",
+    "method": "Match the log dates with the sitemap you compare against. A page with no fetch may be new, unlinked or outside the log window. A fetch means a bot read the page and does not mean an assistant used it.",
+    "deliver": "List pages no AI crawler fetched and any errors served to AI bots.",
+    "params": {
+      "file": "./access.log",
+      "url": "https://www.example.com/",
+      "verify": false
+    }
+  },
+  "site.bot-access": {
+    "name": "Search and AI crawler access",
+    "question": "Which search and AI crawlers does your robots.txt allow or block?",
+    "method": "Choose real public paths, including one commercial URL and one reference page. Read the matching robots policy separately for search, training and user-requested retrieval. An allowed path still needs a successful fetch. A declared user agent cannot prove crawler identity.",
+    "deliver": "Show allowed and blocked paths for each crawler.",
+    "params": {
+      "url": "https://shop.example/",
+      "paths": ["/pricing", "/members"],
+      "robotsText": "User-agent: *\nDisallow: /members",
+      "responseSample": {
+        "source": "fixture",
+        "rows": [
+          {
+            "agent": "GPTBot",
+            "url": "https://shop.example/pricing",
+            "status": 403,
+            "observedAt": "2026-11-20T10:00:00Z"
+          }
+        ]
+      }
+    }
+  },
+  "site.broken-url-redirects": {
+    "name": "Broken URL redirect finder",
+    "question": "Which internal URLs are broken, and where should each redirect?",
+    "method": "Check each suggestion by opening both pages. Redirect to a page that answers the same need. When none exists, a 404 or 410 is more honest than sending everyone to the homepage. Update internal links as well.",
+    "deliver": "List broken URLs with a suggested live redirect target.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.canonicals": {
+    "name": "Canonical tag audit",
+    "question": "Are your canonical tags consistent, or do some chain, loop or point at bad URLs?",
+    "method": "Decide which address you want indexed before reading the list. Fix canonicals that point at redirects, errors or noindexed pages first. A canonical is a hint, so internal links and the sitemap should name the same address.",
+    "deliver": "List canonical problems grouped by type.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.crawl": {
+    "name": "Site crawl",
+    "question": "What do your pages look like to a crawler: status, titles, depth and duplicates?",
+    "method": "Begin with a small page limit, then widen it. Read the coverage note: pages outside the limit are unknown. Group issues by template so one fix clears many URLs. Links added by JavaScript are not followed.",
+    "deliver": "Summarise the crawl and the most common issues.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.crawl-budget": {
+    "name": "Compare crawler activity with your site graph",
+    "question": "Which important pages did verified crawlers request during the log window?",
+    "method": "Join a saved large crawl with one origin’s access log containing user agents. Verification defaults on and may use vendor IP ranges and DNS. Ask before any lookups. A request can end in an error. The review threshold is at least 50 requests and at least 20% in one or more flagged categories. The combined share counts overlapping categories once. Compare the number of important URLs requested with those that returned 2xx on a GET. An error page or redirect counts as a request. Check the status breakdown and unknown methods before assuming the crawler received the content.",
+    "deliver": "Separate verified requests, failed responses and unobserved priority URLs, withholding raw identifiers.",
+    "params": {
+      "file": "./access.log",
+      "url": "https://www.example.com/",
+      "verify": false,
+      "importantUrls": ["https://www.example.com/guide/"]
+    }
+  },
+  "site.crawl-compare": {
+    "name": "Crawl comparison",
+    "question": "What changed between two crawls of your site?",
+    "method": "Select two completed crawls with comparable limits and discovery rules. Use large mode for disk-backed crawls. Compare individual status, canonical and title changes before interpreting additions or removals. A queue boundary can hide an entire section.",
+    "deliver": "List added and removed pages and status, title, canonical and indexing changes.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.crawl-large": {
+    "name": "Run and resume a large site crawl",
+    "question": "How far did the crawl get, what did it miss and how can I safely continue?",
+    "method": "Set a conservative rate and a small runLimit. A paused crawl can resume by saved ID in the same local store. A stopped budget needs a higher page or byte ceiling. Start over for changed path filters or depth. The crawler reads HTML without executing JavaScript and exports CSV and JSONL. The one-million-record configuration ceiling is unbenchmarked.",
+    "deliver": "Show saved crawl ID, queue state, failed URLs, byte budget and a small next batch before expanding.",
+    "params": {
+      "url": "https://www.example.com/",
+      "maxPages": 1000,
+      "requestsPerSecond": 2,
+      "runLimit": 10
+    }
+  },
+  "site.crawl-list": {
+    "name": "Saved crawl list",
+    "question": "Which crawls of a site have you saved?",
+    "method": "Choose the original start URL and the right storage directory. Use the large flag for disk-backed jobs. Record the saved ID, date and state of the crawl you intend to inspect. The newest entry can be unfinished.",
+    "deliver": "List the saved crawls newest first.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.crawl-save": {
+    "name": "Saved site crawl",
+    "question": "Can you save a crawl now to compare against later?",
+    "method": "Choose a small crawl scope representative of the templates you expect to change. Save its identifier and limits alongside the release date. Check the coverage section and include one control page that should stay unchanged.",
+    "deliver": "Crawl and save a snapshot, then tell the user its ID.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.crawl-watch": {
+    "name": "Crawl change watch",
+    "question": "Did anything regress since the last crawl: status codes, noindex or canonicals?",
+    "method": "Keep the start URL and limits the same between runs. Confirm each regression on the live page before raising an alarm. A new noindex or a canonical pointing elsewhere on a key page is the most urgent.",
+    "deliver": "List regressions since the previous crawl.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.cwv-history": {
+    "name": "Core Web Vitals history",
+    "question": "How have your real-user Core Web Vitals changed week by week over the last six months?",
+    "method": "The data comes from real Chrome users and covers a rolling 28 days, so a fix takes weeks to show in full. Compare mobile with mobile. No data means too few visits, and does not mean the page passed.",
+    "deliver": "Show the latest p75 per metric against Google's thresholds, the trend, and any regressions.",
+    "params": {
+      "origin": "https://www.example.com"
+    }
+  },
+  "site.dns": {
+    "name": "Check DNS and email authentication records",
+    "question": "Which DNS records are visible for a domain and what needs review before a change?",
+    "method": "Enter the exact domain without a scheme or path. Compare address and alias records with mail routing, nameservers and text records. SPF lookup analysis follows includes against a ten-lookup budget. Check DMARC separately. Supply the selectors your email provider actually uses before drawing any DKIM conclusion. An MX record describes incoming mail routes. The report leaves outbound sending unknown. Confirm the sending services with the domain owner before changing a policy.",
+    "deliver": "Show record types, observed values and unresolved lookups without applying DNS edits.",
+    "params": {
+      "domain": "example.com"
+    }
+  },
+  "site.finding-guide": {
+    "name": "Finding guide",
+    "question": "What does an audit finding code mean, and how do you verify it?",
+    "method": "Pass an exact finding code from the output. Read its meaning, verification step and false positives before deciding whether an edit is justified. The explanation is reference material. It does not prove that the problem exists on your site.",
+    "deliver": "Explain the finding and its common false positives.",
+    "params": {
+      "code": "canonical-to-redirect"
+    }
+  },
+  "site.finding-urls": {
+    "name": "Finding URL list",
+    "question": "Which exact URLs have a given audit finding?",
+    "method": "Choose the exact finding code and either the relevant saved snapshot or a small fresh crawl. Keep the source and sample boundary next to the affected page list. A change in the number of matching pages is meaningful only when both samples cover those pages.",
+    "deliver": "List the URLs behind the finding.",
+    "params": {
+      "code": "canonical-to-redirect",
+      "url": "https://www.example.com/",
+      "maxPages": 10
+    }
+  },
+  "site.freshness": {
+    "name": "Content freshness check",
+    "question": "Are your page dates consistent and current across HTML, schema, sitemap and headers?",
+    "method": "Look for dates that disagree between the page, the markup and the sitemap. A lastmod that is identical on every URL was probably generated at build time. Change a date only when the content really changed.",
+    "deliver": "List stale pages and conflicting dates.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.hreflang": {
+    "name": "Hreflang validator",
+    "question": "Are your hreflang tags valid, reciprocal and pointing at live pages?",
+    "method": "Start with two equivalent pages. Confirm that each locale points to the intended live counterpart, includes itself where appropriate and receives the matching return link. Check the final canonical before expanding to an entire language set.",
+    "deliver": "List hreflang errors grouped by type.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.http-headers": {
+    "name": "Inspect HTTP headers and redirect responses",
+    "question": "Which response in the request path controls caching, indexing and delivery?",
+    "method": "Use url for one full response and urls for a status check across up to 50 addresses. Compare the response that redirects with the page that actually serves content. Look at content type, encoding, caching, canonical Link headers, crawler directives and any Server-Timing values. A single request cannot characterize every edge location.",
+    "deliver": "Trace every observed hop and show the final status, index instructions and cache evidence.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.indexnow": {
+    "name": "IndexNow submission prep",
+    "question": "Is your IndexNow key in place, and which changed URLs would you submit?",
+    "method": "Verify that the key file loads, then review the URL list. Submitting is an outside write, so run it as a preview and get approval before setting submit to true. Bing and other partners use it. Google does not.",
+    "deliver": "Verify the key and show the URLs, without submitting until the user confirms.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.internal-links": {
+    "name": "Internal link map",
+    "question": "How are your pages linked: inlinks, click depth, orphans and dead ends?",
+    "method": "The start page and page limit decide what counts as reachable. Treat orphans as candidates until the crawl covered the whole site. Add links from relevant pages with real traffic before adding more to the footer.",
+    "deliver": "Check orphansConfirmed before naming orphans, keep unverified candidates separate and list deep pages and pages with few inlinks.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.link-check": {
+    "name": "Broken link checker",
+    "question": "Which links and images on your pages are broken or redirected?",
+    "method": "Start from a page where a customer could encounter the problem. Keep the referring URL, target and observed status together. Inspect redirects separately from confirmed errors. A timeout or access denial needs retesting before a link is removed.",
+    "deliver": "List broken targets first, then redirects.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.link-equity": {
+    "name": "Analyze internal PageRank",
+    "question": "Which important URLs receive little internal link equity, and where does it collect?",
+    "method": "Use a saved large crawl. Each distinct followed destination contributes one edge per source, including observed redirects. Self-links and unrecorded destinations drop out. The model redistributes dangling mass, uses default damping 0.85 and stops below residual 1e-9 or after 100 iterations. Score one is the crawl average. This is a model of your graph.",
+    "deliver": "Compare internal scores with the crawl average and propose one relevant source page per underserved destination.",
+    "params": {
+      "url": "https://www.example.com/",
+      "importantUrls": ["https://www.example.com/guide/"]
+    }
+  },
+  "site.link-suggestions": {
+    "name": "Internal link suggestions",
+    "question": "Which related pages should link to each other but do not?",
+    "method": "Start with related articles and an important destination. Read the proposed source paragraph and check whether the destination answers a natural next question. Similarity and search demand can help prioritize review. Only add a link that a reader would use.",
+    "deliver": "List source page, target page and suggested anchor text.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.migration-check": {
+    "name": "Validate a migration redirect map",
+    "question": "Which old URLs reach their intended replacements in one permanent hop?",
+    "method": "Supply CSV text or an approved local file with old_url and new_url columns. Add a pre-migration crawl to find missing mappings. The expected result is one 301 or 308 followed by an indexable 200 at the mapped URL with a self-canonical and a related topic. Inspect both the chain and the destination.",
+    "deliver": "List the original URL, expected destination, actual chain and exact reason each row needs review.",
+    "params": {
+      "csv": "old_url,new_url\nhttps://www.example.com/old/,https://www.example.com/guide/"
+    }
+  },
+  "site.migration-plan": {
+    "name": "Draft a migration redirect map",
+    "question": "Which old and new pages appear to serve the same purpose?",
+    "method": "Provide oldUrls and newUrls as absolute URLs or objects with title and URL. Saved crawl IDs can substitute for lists. The report proposes pairs using path and title similarity. Review the resulting CSV and the unmatched inventories before handing anything to a developer. This command creates a proposal only. Exact matches keep path case and the query string. Two destinations with the same best score stay out of the CSV for manual review. Confirm that product identifiers and regional destinations survive the move.",
+    "deliver": "Show proposed pairs and unmatched pages with path and title evidence, leaving deployment to a reviewer.",
+    "params": {
+      "oldUrls": [
+        {
+          "url": "https://www.example.com/advisory/",
+          "title": "Retail consulting"
+        }
+      ],
+      "newUrls": [
+        {
+          "url": "https://www.example.com/consulting/",
+          "title": "Retail consulting"
+        }
+      ]
+    }
+  },
+  "site.pagespeed": {
+    "name": "PageSpeed and Core Web Vitals",
+    "question": "How fast are your pages in the lab and for real Chrome users?",
+    "method": "Read real-user data first and use the lab run to find a cause. Lab scores vary between runs, so test three times before comparing. Mobile and desktop are separate results. Fix the slowest shared template first.",
+    "deliver": "Summarise lab scores and field Core Web Vitals for mobile and desktop.",
+    "params": {
+      "urls": ["https://www.example.com/", "https://www.example.com/pricing/"]
+    }
+  },
+  "site.redirects": {
+    "name": "Redirect chain checker",
+    "question": "Do your URLs and their http, www and slash variants redirect cleanly?",
+    "method": "Test the original address plus expected protocol, host and slash variants. Record status and destination for every hop. Confirm the final page is the intended resource. A short chain ending on the wrong page still fails the migration task.",
+    "deliver": "List chains, loops and temporary redirects to fix.",
+    "params": {
+      "urls": ["https://www.example.com/", "https://www.example.com/pricing/"]
+    }
+  },
+  "site.registration": {
+    "name": "Check a domain’s registration date",
+    "question": "What registration date does the registry report for this exact domain?",
+    "method": "Supply a bare domain without a scheme or path. The report uses the IANA bootstrap to locate an HTTPS registry RDAP service. It checks the exact name, ignores referrals and refuses redirects. The age measures complete 24-hour periods between a usable registration timestamp and the observation time. It cannot establish who owns the domain or when a site launched.",
+    "deliver": "Show the registry source, registration timestamp and elapsed full days, leaving missing dates unknown and avoiding ownership or ranking claims.",
+    "params": {
+      "domain": "example.com"
+    }
+  },
+  "site.render-compare": {
+    "name": "JavaScript rendering check",
+    "question": "What content and links only appear after JavaScript runs?",
+    "method": "It needs the optional Playwright install. Compare one URL per template. Headings, body copy, links and structured data that appear only after rendering are the ones to move into the server's HTML.",
+    "deliver": "List what differs between raw HTML and the rendered page.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.robots": {
+    "name": "robots.txt URL check",
+    "question": "Is a URL allowed by robots.txt, and which sitemaps does it declare?",
+    "method": "Read the policy at the exact origin for the requested path and crawler. Match the relevant group and rule. Look at sitemap declarations separately. Robots instructions govern fetching and cannot by themselves establish whether a URL appears in search.",
+    "deliver": "Tell the user if the URL is allowed and list the sitemaps.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.schema-generate": {
+    "name": "Draft structured data from visible facts",
+    "question": "What JSON-LD can the page support without inventing properties?",
+    "method": "Supply up to ten public page URLs. Review proposed types against visible organization details, article facts, navigation, product offers and question sections. A generated field includes its source element. Missing required facts need confirmation. The draft makes no edits and cannot guarantee a search feature.",
+    "deliver": "Trace each proposed value to its visible source and list missing fields for editorial review.",
+    "params": {
+      "urls": ["https://www.example.com/", "https://www.example.com/pricing/"]
+    }
+  },
+  "site.schema-match": {
+    "name": "Schema vs visible content check",
+    "question": "Does your structured data claim anything readers cannot see on the page?",
+    "method": "Choose URLs with prices, ratings or other claims visible to readers. Compare each structured value with the corresponding visible value and unit. Inspect product variants, taxes and country selection before marking a mismatch as false.",
+    "deliver": "List the claims that are not visible, with the markup value and what the page shows.",
+    "params": {
+      "urls": ["https://www.example.com/", "https://www.example.com/pricing/"]
+    }
+  },
+  "site.schema-validate": {
+    "name": "Schema markup validator",
+    "question": "Does your JSON-LD include the properties Google's rich results expect?",
+    "method": "Read parse errors before checking fields. Group the remaining issues by detected type and distinguish required from recommended properties. Compare all proposed corrections with the visible page. A clean structural check cannot guarantee eligibility or display.",
+    "deliver": "List missing required and recommended properties per page.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.seo-audit": {
+    "name": "SEO audit with a score",
+    "question": "How healthy is your site's technical and on-page SEO, and what should you fix first?",
+    "method": "Start with a small public crawl. Check how many pages actually loaded before reading any score. Inspect the evidence behind the largest deductions and compare a second page using the same template. Preserve the sample size when reviewing a later release.",
+    "deliver": "Give the score, the score per area, and the three fixes worth the most points with evidence.",
+    "params": {
+      "url": "https://www.example.com/",
+      "maxPages": 10
+    }
+  },
+  "site.sitemap": {
+    "name": "XML sitemap parser",
+    "question": "What does your XML sitemap contain, and is it well formed?",
+    "method": "Fetch the exact XML URL. Distinguish a sitemap index from a URL list and inspect a representative child where necessary. Compare submitted destinations with final status, canonical and indexing instructions. Listing a URL cannot establish that Google indexed it.",
+    "deliver": "Summarise the sitemap type, total and retained entries, invalid URLs and any limits. Separate parsing from indexing.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.sitemap-generate": {
+    "name": "Draft an XML sitemap from a crawl",
+    "question": "Which crawled pages belong in the sitemap and why were other URLs excluded?",
+    "method": "Bound the crawl by pages and depth. Review 200 HTML pages that appear indexable and self-canonical. The report adds lastmod only for a declared modification date. Check the exclusions before reviewing the XML. An internal crawl cannot discover an isolated page that no available path exposes.",
+    "deliver": "Reconcile included and excluded URLs with the expected inventory and show an XML excerpt without publishing it.",
+    "params": {
+      "url": "https://www.example.com/",
+      "maxPages": 10,
+      "maxDepth": 2
+    }
+  },
+  "site.template-audit": {
+    "name": "Programmatic page audit",
+    "question": "Are your templated pages thin, duplicated or missing canonicals?",
+    "method": "Sample several pages from each template, including the least complete one. Similar layout is normal. The question is whether each page holds facts the others do not. Merge or remove pages that differ only by a swapped name.",
+    "deliver": "List problem templates with examples.",
+    "params": {
+      "url": "https://www.example.com/"
+    }
+  },
+  "site.tls": {
+    "name": "Check a website’s TLS certificate",
+    "question": "Does the certificate cover this exact hostname, and when does it expire?",
+    "method": "Supply a host without a protocol or path. One handshake reveals the certificate, covered names, issuer, validity, trust, negotiated protocol and cipher. The HTTP-to-HTTPS redirect is a separate observation. Test each public hostname independently because a visitor must connect before receiving a secure redirect.",
+    "deliver": "Show hostname coverage, expiry, trust and the HTTP redirect separately, with a retest plan.",
+    "params": {
+      "host": "www.example.com"
+    }
+  },
+  "site.url-batch": {
+    "name": "Bulk URL audit",
+    "question": "What are the titles, canonicals, directives and headings for a list of URLs?",
+    "method": "Use it when you already know which URLs to compare, such as a launch list or a set of landing pages. Sort by each column to find the odd one out. It reads only the URLs you give it and discovers no others.",
+    "deliver": "Return a table of the URLs with any issues flagged.",
+    "params": {
+      "urls": ["https://www.example.com/", "https://www.example.com/pricing/"]
+    }
+  }
+}

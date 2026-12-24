@@ -677,19 +677,25 @@ server-side code. This is a Node runtime package, not a browser bundle.
 
 ## Skills for one job at a time
 
-`skills/` holds the full `gwg-seo` skill, 20 wide skills such as
-`page-not-indexed` that together cover every report, and 24 narrow ones such as
-`content-brief-writer` that run a few reports in order and end in one
-deliverable. Install the few you need, because every installed skill adds its
-description to your agent's context:
+`skills/` holds:
+
+- `gwg-seo`, the full skill. Start here if you want only one.
+- 20 wide skills, such as `page-not-indexed`, that together cover every report.
+- 24 task skills, such as `content-brief-writer`, that run a few reports in order
+  and end in one deliverable.
+- One skill per report, named after its ID: `site.redirects` is `site-redirects`.
+
+Install the few you need. Every installed skill adds its description to your
+agent's context, and a long list makes it harder to pick the right one:
 
 ```sh
 npx skills add svikashk/gwg-seo --list
 npx skills add svikashk/gwg-seo --skill page-not-indexed
 ```
 
-`scripts/build-skills.mjs` writes them all except `gwg-seo`; the narrow ones are
-defined in `scripts/task-skills.mjs`. Edit those files, run
+`scripts/build-skills.mjs` writes them all except `gwg-seo`. Task skills are
+defined in `scripts/task-skills.mjs` and report skills in
+`scripts/report-skills.json`. A new report needs an entry there. Edit those files, run
 `npm run build && node scripts/build-skills.mjs`, and commit the result. A test
 fails when a report belongs to no skill, two narrow skills overlap, or a file is
 out of date.

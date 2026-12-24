@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
-import { listReports } from '../dist/index.js'
-import { JOBS, render, SHARED } from '../scripts/build-skills.mjs'
+import { Ajv2020 } from 'ajv/dist/2020.js'
+import { describeReport, listReports } from '../dist/index.js'
+import { allSkills, JOBS, SHARED } from '../scripts/build-skills.mjs'
+import { REPORTS, skillName } from '../scripts/report-skills.mjs'
 import { TASKS } from '../scripts/task-skills.mjs'
 
 const reports = new Map(listReports().map((report) => [report.id, report]))
@@ -20,17 +22,38 @@ test('every report belongs to exactly one wide skill', () => {
 
 test('skill files match their source and the skills.sh format', () => {
   const folders = readdirSync(new URL('../skills/', import.meta.url))
-  const names = [...Object.keys(JOBS), ...Object.keys(TASKS)]
-  assert.deepEqual(folders.toSorted(), ['gwg-seo', ...names].toSorted())
-  for (const name of names) {
-    const description = TASKS[name]?.description ?? JOBS[name][0]
+  const skills = allSkills(reports)
+  assert.equal(
+    skills.size,
+    Object.keys(JOBS).length + Object.keys(TASKS).length + reports.size,
+    'two skills share a name',
+  )
+  assert.deepEqual(folders.toSorted(), ['gwg-seo', ...skills.keys()].toSorted())
+  const descriptions = new Set()
+  for (const [name, text] of skills) {
+    const description = JSON.parse(text.match(/^description: (.*)$/m)[1])
     assert.match(name, /^[a-z]+(-[a-z]+)*$/)
     assert.ok(description.length <= 1024, `${name} description is too long`)
-    assert.equal(
-      skillText(name),
-      render(name, reports),
-      `${name} is out of date`,
-    )
+    assert.ok(!descriptions.has(description), `${name} repeats a description`)
+    descriptions.add(description)
+    assert.equal(skillText(name), text, `${name} is out of date`)
+  }
+})
+
+test('every report has its own skill, guidance and a valid example', () => {
+  assert.deepEqual(
+    Object.keys(REPORTS).toSorted(),
+    [...reports.keys()].toSorted(),
+  )
+  const methods = Object.values(REPORTS).map(({ method }) => method)
+  assert.equal(new Set(methods).size, methods.length)
+  const ajv = new Ajv2020({ strict: false, validateFormats: false })
+  for (const [id, { method, params }] of Object.entries(REPORTS)) {
+    assert.ok(method.length > 150, `${id} needs guidance`)
+    const valid = ajv.compile(describeReport(id).inputSchema)
+    assert.ok(valid(params), `${id}: ${ajv.errorsText(valid.errors)}`)
+    assert.notEqual(params.allowPaid, true, `${id} must not approve spending`)
+    assert.ok(skillText(skillName(id)).includes(`reports run ${id} `), id)
   }
 })
 
