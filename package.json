@@ -7,10 +7,10 @@
   "author": "Get Wicked Growth",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/svikashk/gwg-seo.git"
+    "url": "git+https://github.com/svikashk/gwg-seo-toolkit.git"
   },
   "bugs": {
-    "url": "https://github.com/svikashk/gwg-seo/issues"
+    "url": "https://github.com/svikashk/gwg-seo-toolkit/issues"
   },
   "engines": {
     "node": ">=22.19.0"
