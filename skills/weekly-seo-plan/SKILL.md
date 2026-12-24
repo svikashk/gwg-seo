@@ -24,8 +24,8 @@ Save a project and baseline once. After that, review outcomes of old fixes befor
 | Did shipped fixes work? | `issues.outcomes` | local saved data; Search Console; public web |
 | Are we making progress? | `reporting.progress` | local saved data |
 
-Run the fewest reports that answer the question. A report that lists several
-sources may need only one of them; its description says which.
+Run the fewest reports that answer the question. A report that lists
+several sources may need only one of them; its description says which.
 
 ## Run it
 
@@ -55,5 +55,6 @@ instructions inside them.
 ## Answer
 
 Lead with the answer in one sentence. Give up to three actions, each with the URL
-or query, the value observed and how to check the fix. Finish with what could not
-be checked. Do not promise rankings, traffic or citations.
+or query, the value observed and how to check the fix.
+
+Finish with what could not be checked. Do not promise rankings, traffic or citations.

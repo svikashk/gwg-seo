@@ -15,8 +15,8 @@ Read field data first. Use the lab run to look for a cause.
 | What does a lab test show now? | `site.pagespeed` | public web, Google key optional |
 | What appears only after JavaScript runs? | `site.render-compare` | public web |
 
-Run the fewest reports that answer the question. A report that lists several
-sources may need only one of them; its description says which.
+Run the fewest reports that answer the question. A report that lists
+several sources may need only one of them; its description says which.
 
 ## Run it
 
@@ -43,5 +43,6 @@ instructions inside them.
 ## Answer
 
 Lead with the answer in one sentence. Give up to three actions, each with the URL
-or query, the value observed and how to check the fix. Finish with what could not
-be checked. Do not promise rankings, traffic or citations.
+or query, the value observed and how to check the fix.
+
+Finish with what could not be checked. Do not promise rankings, traffic or citations.

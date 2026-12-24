@@ -20,8 +20,8 @@ For a site verified in Bing Webmaster Tools, start with `bing.backlinks`, which 
 | Which competitor links point at dead pages? | `links.broken-opportunities` | DataForSEO, paid; public web |
 | Who mentions us without linking? | `links.unlinked-mentions` | public web; DataForSEO, paid |
 
-Run the fewest reports that answer the question. A report that lists several
-sources may need only one of them; its description says which.
+Run the fewest reports that answer the question. A report that lists
+several sources may need only one of them; its description says which.
 
 ## Run it
 
@@ -51,5 +51,6 @@ instructions inside them.
 ## Answer
 
 Lead with the answer in one sentence. Give up to three actions, each with the URL
-or query, the value observed and how to check the fix. Finish with what could not
-be checked. Do not promise rankings, traffic or citations.
+or query, the value observed and how to check the fix.
+
+Finish with what could not be checked. Do not promise rankings, traffic or citations.

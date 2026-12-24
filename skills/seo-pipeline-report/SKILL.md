@@ -18,8 +18,8 @@ Agree which event or deal stage counts before pulling a number.
 | When would this investment pay back? | `reporting.investment` | none |
 | How many clicks should we expect? | `search.forecast` | Search Console |
 
-Run the fewest reports that answer the question. A report that lists several
-sources may need only one of them; its description says which.
+Run the fewest reports that answer the question. A report that lists
+several sources may need only one of them; its description says which.
 
 ## Run it
 
@@ -49,5 +49,6 @@ instructions inside them.
 ## Answer
 
 Lead with the answer in one sentence. Give up to three actions, each with the URL
-or query, the value observed and how to check the fix. Finish with what could not
-be checked. Do not promise rankings, traffic or citations.
+or query, the value observed and how to check the fix.
+
+Finish with what could not be checked. Do not promise rankings, traffic or citations.

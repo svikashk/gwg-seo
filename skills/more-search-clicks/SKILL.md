@@ -31,8 +31,8 @@ Begin with `search.overview`. If agent-like queries are common, pass `"audience"
 | Which page templates earn clicks? | `search.template-performance` | Search Console |
 | Are saved keywords moving? | `search.rank-tracking` | Search Console; local saved data |
 
-Run the fewest reports that answer the question. A report that lists several
-sources may need only one of them; its description says which.
+Run the fewest reports that answer the question. A report that lists
+several sources may need only one of them; its description says which.
 
 ## Run it
 
@@ -62,5 +62,6 @@ instructions inside them.
 ## Answer
 
 Lead with the answer in one sentence. Give up to three actions, each with the URL
-or query, the value observed and how to check the fix. Finish with what could not
-be checked. Do not promise rankings, traffic or citations.
+or query, the value observed and how to check the fix.
+
+Finish with what could not be checked. Do not promise rankings, traffic or citations.

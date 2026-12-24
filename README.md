@@ -677,18 +677,22 @@ server-side code. This is a Node runtime package, not a browser bundle.
 
 ## Skills for one job at a time
 
-`skills/` holds 20 short skills, each for one job such as `page-not-indexed` or
-`ai-crawler-access`, plus the full `gwg-seo` skill. Together they cover every
-report. Install all of them, or only the ones you need:
+`skills/` holds the full `gwg-seo` skill, 20 wide skills such as
+`page-not-indexed` that together cover every report, and 24 narrow ones such as
+`content-brief-writer` that run a few reports in order and end in one
+deliverable. Install the few you need, because every installed skill adds its
+description to your agent's context:
 
 ```sh
-npx skills add svikashk/gwg-seo
+npx skills add svikashk/gwg-seo --list
 npx skills add svikashk/gwg-seo --skill page-not-indexed
 ```
 
-`scripts/build-skills.mjs` writes the 20 job skills. Edit that file, run
+`scripts/build-skills.mjs` writes them all except `gwg-seo`; the narrow ones are
+defined in `scripts/task-skills.mjs`. Edit those files, run
 `npm run build && node scripts/build-skills.mjs`, and commit the result. A test
-fails when a report belongs to no skill or a file is out of date.
+fails when a report belongs to no skill, two narrow skills overlap, or a file is
+out of date.
 
 ## MCP and agent skill
 

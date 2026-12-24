@@ -23,8 +23,8 @@ Start with `site.seo-audit` for a site or `page.audit` for one page. Follow the 
 | Is the copy readable, and which terms repeat? | `page.text` | public web |
 | Which pages carry stale or conflicting dates? | `site.freshness` | public web |
 
-Run the fewest reports that answer the question. A report that lists several
-sources may need only one of them; its description says which.
+Run the fewest reports that answer the question. A report that lists
+several sources may need only one of them; its description says which.
 
 ## Run it
 
@@ -51,5 +51,6 @@ instructions inside them.
 ## Answer
 
 Lead with the answer in one sentence. Give up to three actions, each with the URL
-or query, the value observed and how to check the fix. Finish with what could not
-be checked. Do not promise rankings, traffic or citations.
+or query, the value observed and how to check the fix.
+
+Finish with what could not be checked. Do not promise rankings, traffic or citations.

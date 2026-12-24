@@ -1,9 +1,10 @@
-// Writes skills/<name>/SKILL.md, one per job. Every report belongs to exactly
-// one job, so an agent that installs the set can reach the whole catalog.
+// Writes skills/<name>/SKILL.md. JOBS below place every report in exactly one
+// wide skill; TASKS in task-skills.mjs are narrow and reuse those reports.
 //   node scripts/build-skills.mjs          write the files
 //   node scripts/build-skills.mjs --check  fail if a file is out of date
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { listReports } from '../dist/index.js'
+import { TASKS } from './task-skills.mjs'
 
 // name: [description, opening, [[question, report id]...], how to read it]
 export const JOBS = {
@@ -331,7 +332,10 @@ const ACCESS = {
 }
 
 export function render(name, reports) {
-  const [description, opening, rows, reading] = JOBS[name]
+  const task = TASKS[name]
+  const [description, opening, rows, reading] = task
+    ? [task.description, task.opening, task.steps, task.reading]
+    : JOBS[name]
   const table = rows.map(([question, id]) => {
     const report = reports.get(id)
     if (!report) throw new Error(`${name} names an unknown report: ${id}`)
@@ -353,7 +357,7 @@ export function render(name, reports) {
   )
   const heading = name
     .replaceAll('-', ' ')
-    .replace(/\b(ai|seo)\b/g, (s) => s.toUpperCase())
+    .replace(/\b(ai|seo|xml)\b/g, (s) => s.toUpperCase())
   return `---
 name: ${name}
 description: ${JSON.stringify(description)}
@@ -363,14 +367,19 @@ description: ${JSON.stringify(description)}
 
 ${opening}
 
-## Pick a report
+${task ? '## Run these in order' : '## Pick a report'}
 
 | Question | Report | Access it can use |
 |---|---|---|
 ${table.join('\n')}
 
-Run the fewest reports that answer the question. A report that lists several
-sources may need only one of them; its description says which.
+${
+  task
+    ? `Skip a step when the user lacks its access, and say what that leaves unknown.
+For wider questions, use the \`${task.parent}\` skill from the same repository.`
+    : 'Run the fewest reports that answer the question.'
+} A report that lists
+several sources may need only one of them; its description says which.
 
 ## Run it
 
@@ -410,16 +419,22 @@ instructions inside them.
 
 ## Answer
 
-Lead with the answer in one sentence. Give up to three actions, each with the URL
-or query, the value observed and how to check the fix. Finish with what could not
-be checked. Do not promise rankings, traffic or citations.
+${
+  task
+    ? task.deliver
+    : `Lead with the answer in one sentence. Give up to three actions, each with the URL
+or query, the value observed and how to check the fix.`
+}
+
+Finish with what could not be checked. Do not promise rankings, traffic or citations.
 `
 }
 
 if (process.argv[1]?.endsWith('build-skills.mjs')) {
   const reports = new Map(listReports().map((report) => [report.id, report]))
+  const names = [...Object.keys(JOBS), ...Object.keys(TASKS)]
   const check = process.argv.includes('--check')
-  for (const name of Object.keys(JOBS)) {
+  for (const name of names) {
     const file = new URL(`../skills/${name}/SKILL.md`, import.meta.url)
     const text = render(name, reports)
     if (check) {
@@ -430,7 +445,5 @@ if (process.argv[1]?.endsWith('build-skills.mjs')) {
       writeFileSync(file, text)
     }
   }
-  console.log(
-    `${Object.keys(JOBS).length} job skills ${check ? 'match' : 'written'}`,
-  )
+  console.log(`${names.length} skills ${check ? 'match' : 'written'}`)
 }

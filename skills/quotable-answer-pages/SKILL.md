@@ -20,8 +20,8 @@ Ask for one buyer question and the page that should answer it. Quote the current
 | Which questions belong in an FAQ? | `search.faq-brief` | Search Console |
 | Which buyer prompts should we test? | `search.prompt-drafts` | Search Console |
 
-Run the fewest reports that answer the question. A report that lists several
-sources may need only one of them; its description says which.
+Run the fewest reports that answer the question. A report that lists
+several sources may need only one of them; its description says which.
 
 ## Run it
 
@@ -51,5 +51,6 @@ instructions inside them.
 ## Answer
 
 Lead with the answer in one sentence. Give up to three actions, each with the URL
-or query, the value observed and how to check the fix. Finish with what could not
-be checked. Do not promise rankings, traffic or citations.
+or query, the value observed and how to check the fix.
+
+Finish with what could not be checked. Do not promise rankings, traffic or citations.

@@ -14,8 +14,8 @@ Confirm the site is verified in Bing Webmaster Tools.
 | How is the site doing in Bing? | `bing.overview` | Bing Webmaster key |
 | Which page does Bing show for each query? | `bing.query-pages` | Bing Webmaster key |
 
-Run the fewest reports that answer the question. A report that lists several
-sources may need only one of them; its description says which.
+Run the fewest reports that answer the question. A report that lists
+several sources may need only one of them; its description says which.
 
 ## Run it
 
@@ -42,5 +42,6 @@ instructions inside them.
 ## Answer
 
 Lead with the answer in one sentence. Give up to three actions, each with the URL
-or query, the value observed and how to check the fix. Finish with what could not
-be checked. Do not promise rankings, traffic or citations.
+or query, the value observed and how to check the fix.
+
+Finish with what could not be checked. Do not promise rankings, traffic or citations.

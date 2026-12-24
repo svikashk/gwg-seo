@@ -15,8 +15,8 @@ Map the links that exist, then look at suggestions for the pages that matter to 
 | Where could we add a relevant link? | `site.link-suggestions` | public web |
 | Which pages collect the most link weight? | `site.link-equity` | local saved data |
 
-Run the fewest reports that answer the question. A report that lists several
-sources may need only one of them; its description says which.
+Run the fewest reports that answer the question. A report that lists
+several sources may need only one of them; its description says which.
 
 ## Run it
 
@@ -43,5 +43,6 @@ instructions inside them.
 ## Answer
 
 Lead with the answer in one sentence. Give up to three actions, each with the URL
-or query, the value observed and how to check the fix. Finish with what could not
-be checked. Do not promise rankings, traffic or citations.
+or query, the value observed and how to check the fix.
+
+Finish with what could not be checked. Do not promise rankings, traffic or citations.

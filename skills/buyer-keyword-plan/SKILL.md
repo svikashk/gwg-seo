@@ -21,8 +21,8 @@ Use free sources first: `bing.keywords` for Bing demand, `keywords.serp-clusters
 | Where do we rank today? | `keywords.live-rank` | DataForSEO, paid; local saved data |
 | Can we save this keyword list? | `keywords.lists` | local saved data |
 
-Run the fewest reports that answer the question. A report that lists several
-sources may need only one of them; its description says which.
+Run the fewest reports that answer the question. A report that lists
+several sources may need only one of them; its description says which.
 
 ## Run it
 
@@ -52,5 +52,6 @@ instructions inside them.
 ## Answer
 
 Lead with the answer in one sentence. Give up to three actions, each with the URL
-or query, the value observed and how to check the fix. Finish with what could not
-be checked. Do not promise rankings, traffic or citations.
+or query, the value observed and how to check the fix.
+
+Finish with what could not be checked. Do not promise rankings, traffic or citations.

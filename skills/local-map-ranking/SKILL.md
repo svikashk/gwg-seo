@@ -15,8 +15,8 @@ Get the exact Google Place ID of each branch. Names alone match the wrong busine
 | How do profiles and reviews compare? | `local.business-profiles` | DataForSEO, paid |
 | Which local searches find us? | `search.local-queries` | Search Console |
 
-Run the fewest reports that answer the question. A report that lists several
-sources may need only one of them; its description says which.
+Run the fewest reports that answer the question. A report that lists
+several sources may need only one of them; its description says which.
 
 ## Run it
 
@@ -49,5 +49,6 @@ instructions inside them.
 ## Answer
 
 Lead with the answer in one sentence. Give up to three actions, each with the URL
-or query, the value observed and how to check the fix. Finish with what could not
-be checked. Do not promise rankings, traffic or citations.
+or query, the value observed and how to check the fix.
+
+Finish with what could not be checked. Do not promise rankings, traffic or citations.
