@@ -69,8 +69,8 @@ export type UpdateOptions = {
   now?: number
   kind?: InstallKind
   version?: string
-  /** Whether a person or an agent will read the notice. */
-  reader?: boolean
+  /** Who will read the notice. Without a reader nothing is requested. */
+  reader?: 'agent' | 'person' | 'nobody'
   /** The running process keeps the old version until it restarts. */
   restart?: boolean
 }
@@ -94,8 +94,13 @@ export async function updateNotice(
   try {
     const kind = options.kind ?? installKind()
     const reader =
-      options.reader ?? (process.stderr.isTTY === true || isCodingAgent(env))
-    if (kind === 'source' || !reader || silenced(env)) return
+      options.reader ??
+      (isCodingAgent(env)
+        ? 'agent'
+        : process.stderr.isTTY
+          ? 'person'
+          : 'nobody')
+    if (kind === 'source' || reader === 'nobody' || silenced(env)) return
     const day = Math.floor((options.now ?? Date.now()) / 86_400_000)
     const saved = await store
       .read<{ day?: unknown }>(record)
@@ -118,7 +123,8 @@ export async function updateNotice(
     const latest = ((await response.json()) as { version?: unknown }).version
     const current = options.version ?? (await packageVersion())
     if (typeof latest !== 'string' || !isNewer(latest, current)) return
-    return `GWG SEO ${latest} is out. You have ${current}. ${advice[kind]}${options.restart ? ' Then restart your agent.' : ''}`
+    // Agents tend to leave the line out of their answer unless it says who it is for.
+    return `${reader === 'agent' ? 'Tell the user: ' : ''}GWG SEO ${latest} is out. You have ${current}. ${advice[kind]}${options.restart ? ' Then restart your agent.' : ''}`
   } catch {
     return
   }
