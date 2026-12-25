@@ -86,7 +86,8 @@ npx, use `npx @getwickedgrowth/seo@latest`.
 From version 0.7.3, `gwg-seo` tells you when a newer release exists, at most once
 a day. It asks npm after a report that used the network, sends nothing about you
 or the site, and never updates anything by itself. Set `GWG_SEO_UPDATE_CHECK=0`
-to turn it off. [PRIVACY.md](PRIVACY.md#update-check) has the details.
+to turn it off. When a coding agent runs the report, the line asks the agent to tell
+you. [PRIVACY.md](PRIVACY.md#update-check) has the details.
 
 ## Build from source
 

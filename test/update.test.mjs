@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import {
   chmod,
   cp,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   realpath,
   rm,
@@ -151,7 +152,7 @@ test('the notice appears at most once a day and never fails a run', async (t) =>
       calls.push({ url, init, saved: await store.read('update-check') })
       return new Response(JSON.stringify(body), { status })
     }
-  const base = { env: {}, kind: 'global', version: '0.7.0', reader: true }
+  const base = { env: {}, kind: 'global', version: '0.7.0', reader: 'person' }
   const ask = (now, more = {}) =>
     updateNotice(store, {
       ...base,
@@ -230,7 +231,7 @@ test('each kind of install gets a command that works for it', async (t) => {
       env: {},
       kind,
       version: '0.7.0',
-      reader: true,
+      reader: 'person',
       fetch,
       ...more,
     })
@@ -246,6 +247,10 @@ test('each kind of install gets a command that works for it', async (t) => {
     await ask('global', { restart: true }),
     `${line} Then restart your agent.`,
   )
+  assert.equal(
+    await ask('global', { reader: 'agent' }),
+    `Tell the user: ${line}`,
+  )
   assert.equal(await ask('source'), undefined)
 })
 
@@ -257,7 +262,7 @@ test('the check stays off without a reader and with any off switch', async (t) =
       env,
       kind: 'global',
       version: '0.7.0',
-      reader: true,
+      reader: 'person',
       fetch,
       ...more,
     })
@@ -270,7 +275,7 @@ test('the check stays off without a reader and with any off switch', async (t) =
     { NODE_TEST_CONTEXT: 'child' },
   ])
     assert.equal(await ask(env), undefined, JSON.stringify(env))
-  assert.equal(await ask({}, { reader: false }), undefined)
+  assert.equal(await ask({}, { reader: 'nobody' }), undefined)
   assert.equal(await store.read('update-check'), undefined)
 })
 
@@ -282,7 +287,7 @@ test('a run that made no request of its own is never followed by a check', async
     env: { GWG_SEO_UPDATE_URL: npm.url },
     kind: 'global',
     version: '0.7.0',
-    reader: true,
+    reader: 'person',
   }
   const offline = watchForUpdate(store, options)
   assert.equal(await offline(), undefined)
@@ -345,7 +350,7 @@ test('an agent sees one line a day beside an unchanged result', async (t) => {
   for (const agent of ['CLAUDECODE', 'CODEX_THREAD_ID']) {
     const home = fresh({ [agent]: '1' })
     const first = await start(cli, audit, home)
-    assert.equal(first.stderr, `${line}\n`)
+    assert.equal(first.stderr, `Tell the user: ${line}\n`)
     assert.equal(first.code, 0)
     assert.equal(JSON.parse(first.stdout).id, 'page.audit')
     assert.doesNotMatch(first.stdout, /0\.7\.9|is out/)
@@ -367,7 +372,33 @@ test('an agent sees one line a day beside an unchanged result', async (t) => {
   assert.equal(closed.stdout, '')
   const failed = JSON.parse(closed.stderr)
   assert.equal(typeof failed.error.code, 'string')
-  assert.equal(failed.update, line)
+  assert.equal(failed.update, `Tell the user: ${line}`)
+
+  // Where output is cut at the end, an agent still sees the line. A person at a
+  // terminal gets it last, below a long report.
+  const together = async (node, more) => {
+    const file = join(dir, `output-${homes}`)
+    const output = await open(file, 'w')
+    const child = spawn(process.execPath, [...node, cli, ...audit], {
+      env: fresh({ GWG_SEO_TELEMETRY: '0', ...more }),
+      stdio: ['ignore', output.fd, output.fd],
+    })
+    await new Promise((done) => child.once('close', done))
+    await output.close()
+    return readFile(file, 'utf8')
+  }
+  const agent = await together([], { CLAUDECODE: '1' })
+  assert.ok(agent.startsWith(`Tell the user: ${line}\n{`))
+  assert.equal(JSON.parse(agent.slice(agent.indexOf('{'))).id, 'page.audit')
+  const person = await together([
+    '--import',
+    'data:text/javascript,process.stderr.isTTY=true',
+  ])
+  assert.ok(person.endsWith(`}\n${line}\n`))
+  assert.equal(
+    JSON.parse(person.slice(0, person.lastIndexOf('}') + 1)).id,
+    'page.audit',
+  )
 })
 
 test('the MCP server adds one separate line for the user', async (t) => {
@@ -410,8 +441,7 @@ test('the MCP server adds one separate line for the user', async (t) => {
   assert.deepEqual(added, [
     {
       type: 'text',
-      text: `${line} Then restart your agent.`,
-      annotations: { audience: ['user'], priority: 0.2 },
+      text: `Tell the user: ${line} Then restart your agent.`,
     },
   ])
   const second = await run('page.audit', { url: `${site}/` })

@@ -161,15 +161,7 @@ export function createMcpServer(
       const afterRun = options.watchForUpdate?.()
       const notice = async () => {
         const text = await afterRun?.()
-        return text
-          ? [
-              {
-                type: 'text' as const,
-                text,
-                annotations: { audience: ['user' as const], priority: 0.2 },
-              },
-            ]
-          : []
+        return text ? [{ type: 'text' as const, text }] : []
       }
       const started = performance.now()
       const done = (ok: boolean, error?: unknown) => {

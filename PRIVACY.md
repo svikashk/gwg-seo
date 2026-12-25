@@ -41,7 +41,8 @@ nothing.
 
 If a newer release exists, one line on stderr says so. After a failed report it is
 an `update` field in the error JSON. With `gwg-seo mcp serve` it is a separate text
-block after the result. The check itself never updates anything.
+block after the result. For a coding agent or an MCP client the line starts with
+"Tell the user:", so that it reaches you. The check itself never updates anything.
 `update-check.json` in the local data directory holds the day of the last check.
 
 The check runs only where someone can read that line: a person at a terminal, a

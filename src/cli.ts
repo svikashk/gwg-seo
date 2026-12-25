@@ -41,7 +41,12 @@ import {
 } from './review.js'
 import { installSchedule, runScheduledJob, scheduleFiles } from './schedule.js'
 import { compareReports, LocalStore } from './store.js'
-import { recordRun, setTelemetry, telemetryStatus } from './telemetry.js'
+import {
+  isCodingAgent,
+  recordRun,
+  setTelemetry,
+  telemetryStatus,
+} from './telemetry.js'
 import { updateInstalled, watchForUpdate } from './update.js'
 
 const help = `GWG SEO: SEO and AI search toolkit for you and your AI agent
@@ -455,10 +460,16 @@ async function main() {
       throw error
     }
     const notice = afterRun()
+    const say = async () => {
+      const line = await notice
+      if (line) process.stderr.write(`${line}\n`)
+    }
+    // Agents cut long output at the end. In a terminal the end stays in view.
+    const agent = isCodingAgent(process.env)
+    if (agent) await say()
     await emit(result, true)
     await usage(id, true, started)
-    const line = await notice
-    if (line) process.stderr.write(`${line}\n`)
+    if (!agent) await say()
   }
   async function usage(
     id: string,
@@ -893,7 +904,7 @@ async function main() {
         },
         {
           watchForUpdate: () =>
-            watchForUpdate(store, { reader: true, restart: true }),
+            watchForUpdate(store, { reader: 'agent', restart: true }),
         },
       )
       return
