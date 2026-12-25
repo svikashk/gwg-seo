@@ -217,6 +217,9 @@ export class Network {
         u,
         {
           method,
+          // Node stops at 16 KB of response headers. Some sites send more, so
+          // the request failed even though the page was fine.
+          maxHeaderSize: 65_536,
           ...(this.agents
             ? {
                 agent:
