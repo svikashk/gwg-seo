@@ -157,7 +157,7 @@ function start(command: 'npm' | 'npx', args: string[], show: boolean) {
         timeout: installTimeoutMs,
       }
       // Both are .cmd files on Windows and need a shell. Every argument is
-      // fixed text from this file, so there is nothing to escape.
+      // fixed text or a checked x.y.z version, so there is nothing to escape.
       const child =
         process.platform === 'win32'
           ? spawn([command, ...args].join(' '), { ...options, shell: true })
@@ -185,7 +185,7 @@ async function updateSkill() {
   try {
     const { output } = await start('npx', args, false)
     const [found] = JSON.parse(output) as { status?: unknown }[]
-    if (!found) return { name: mainSkill, status: 'not_installed' }
+    if (!found) return { name: mainSkill, status: 'not_installed_globally' }
     if (typeof found.status === 'string' && /^[a-z_]{1,30}$/.test(found.status))
       return { name: mainSkill, status: found.status }
   } catch {}
@@ -214,38 +214,53 @@ export async function updateInstalled(kind = installKind()) {
       'UPDATE_MANUAL',
       `This copy is in ${packageRoot}, which is not the folder npm installs global packages in. Nothing was changed. Update it with the tool that installed it.`,
     )
-  await access(dirname(packageRoot), constants.W_OK).catch(() => {
-    throw new GwgError(
-      'UPDATE_PERMISSION',
-      `Your account cannot write to ${folder}. Nothing was changed. Update it the way you installed it: ${again}`,
-    )
-  })
   const from = await packageVersion()
-  const { code } = await start(
+  const answer = await start(
     'npm',
-    ['install', '--global', `${packageName}@latest`, '--no-fund', '--no-audit'],
-    true,
+    ['view', `${packageName}@latest`, 'version', '--json'],
+    false,
   )
-  const to = await packageVersion().catch(() => undefined)
-  if (code !== 0 || !to)
+  const latest = answer.output.trim().replace(/^"|"$/g, '')
+  if (!release.test(latest))
     throw new GwgError(
-      'UPDATE_FAILED',
-      `npm could not finish the update. Its message is above. To try again, run ${again}`,
+      'UPDATE_CHECK',
+      'npm did not say which version is the newest. Nothing was changed. Check the connection and try again.',
     )
+  // npm would also install an older release, so ask it only for a newer one.
+  const newer = isNewer(latest, from)
+  if (newer) {
+    await access(dirname(packageRoot), constants.W_OK).catch(() => {
+      throw new GwgError(
+        'UPDATE_PERMISSION',
+        `Your account cannot write to ${folder}. Nothing was changed. Update it the way you installed it: ${again}`,
+      )
+    })
+    const spec = `${packageName}@${latest}`
+    const { code } = await start(
+      'npm',
+      ['install', '--global', spec, '--no-fund', '--no-audit'],
+      true,
+    )
+    if (code !== 0 || (await packageVersion().catch(() => '')) !== latest)
+      throw new GwgError(
+        'UPDATE_FAILED',
+        `npm could not finish the update. Its message is above. To try again, run ${again}`,
+      )
+  }
   const skill = await updateSkill()
   return {
     tool: {
       name: packageName,
       from,
-      to,
-      status: from === to ? 'up_to_date' : 'updated',
+      to: newer ? latest : from,
+      status: newer ? 'updated' : 'up_to_date',
     },
     skill,
     ...(skill.status === 'failed'
       ? { retry: `npx skills update ${mainSkill} --global` }
       : {}),
-    ...(from === to
-      ? {}
-      : { next: 'Restart any agent that runs gwg-seo as an MCP server.' }),
+    ...(newer
+      ? { next: 'Restart any agent that runs gwg-seo as an MCP server.' }
+      : {}),
   }
 }

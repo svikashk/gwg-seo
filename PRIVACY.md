@@ -49,7 +49,8 @@ recognized coding agent or an MCP client. Scripts, scheduled jobs, CI, offline
 runs, source checkouts and library calls never make the request. Turn it off with
 `GWG_SEO_UPDATE_CHECK=0`. `NO_UPDATE_NOTIFIER=1` and `DO_NOT_TRACK=1` work too.
 
-`gwg-seo update` runs `npm install --global @getwickedgrowth/seo@latest`, then
+`gwg-seo update` asks npm for the newest version, installs it with
+`npm install --global` if it is newer than yours, then runs
 `npx skills@latest update seo-aeo-toolkit --global`. Those tools contact npm, GitHub
 and skills.sh on their own terms.
 
