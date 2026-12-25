@@ -435,9 +435,10 @@ test('update replaces a global copy, refreshes its skill and reports both', asyn
   await stub(
     'npm',
     `if (args[0] === 'root') { console.log(process.env.ROOT || ${JSON.stringify(modules)}); process.exit() }
+if (args[0] === 'view') { console.log(process.env.LATEST ?? '"0.7.9"'); process.exit() }
 if (process.env.NPM_FAILS) { console.error('npm error code E404'); process.exit(1) }
 const file = ${JSON.stringify(join(seo, 'package.json'))}
-fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file)), version: '0.7.9' }))
+fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file)), version: process.env.LANDS_ON ?? args[2].split('@').at(-1) }))
 console.log('changed 1 package')`,
   )
   await stub(
@@ -477,6 +478,32 @@ console.log('changed 1 package')`,
     'UPDATE_FAILED',
   )
   assert.ok(!(await calls()).some(([name]) => name === 'npx'))
+  // npm says it worked, but this copy is still the old one.
+  const stuck = await update({ LANDS_ON: '0.7.0' })
+  assert.equal(stuck.code, 1)
+  assert.match(stuck.stderr, /"code": "UPDATE_FAILED"/)
+  assert.ok(!(await calls()).some(([name]) => name === 'npx'))
+  for (const LATEST of ['', 'undefined', '"0.7.9-beta.1"', '"0.7.9 & calc"']) {
+    const unknown = await update({ LATEST })
+    assert.equal(unknown.code, 1, LATEST)
+    assert.equal(JSON.parse(unknown.stderr).error.code, 'UPDATE_CHECK', LATEST)
+    assert.ok(!(await calls()).some((c) => c.includes('install')), LATEST)
+  }
+  // An older answer, from a mirror that lags for example, is never installed.
+  for (const LATEST of ['"0.6.9"', '"0.7.0"']) {
+    const current = await update({ LATEST })
+    assert.equal(current.code, 0, current.stderr)
+    assert.deepEqual(JSON.parse(current.stdout), {
+      tool: {
+        name: '@getwickedgrowth/seo',
+        from: '0.7.0',
+        to: '0.7.0',
+        status: 'up_to_date',
+      },
+      skill: { name: 'seo-aeo-toolkit', status: 'not_installed_globally' },
+    })
+    assert.ok(!(await calls()).some((c) => c.includes('install')), LATEST)
+  }
   assert.equal(await version(), '0.7.0')
 
   if (process.getuid?.() !== 0) {
@@ -504,12 +531,13 @@ console.log('changed 1 package')`,
   assert.match(done.stderr, /changed 1 package/)
   assert.deepEqual(await calls(), [
     ['npm', dir, 'root', '--global'],
+    ['npm', dir, 'view', '@getwickedgrowth/seo@latest', 'version', '--json'],
     [
       'npm',
       dir,
       'install',
       '--global',
-      '@getwickedgrowth/seo@latest',
+      '@getwickedgrowth/seo@0.7.9',
       '--no-fund',
       '--no-audit',
     ],
@@ -527,11 +555,9 @@ console.log('changed 1 package')`,
   ])
   assert.equal(await version(), '0.7.9')
 
-  const again = JSON.parse((await update()).stdout)
-  assert.deepEqual(
-    [again.tool.status, again.skill.status, again.next],
-    ['up_to_date', 'not_installed', undefined],
-  )
+  // Some npm settings print the version without quotes.
+  const again = JSON.parse((await update({ LATEST: '0.7.9' })).stdout)
+  assert.deepEqual([again.tool.status, again.next], ['up_to_date', undefined])
   for (const answer of [
     '',
     '{}',
