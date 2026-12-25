@@ -101,6 +101,23 @@ after(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
+test('a response with more than 16 KB of headers is still read', async (t) => {
+  const large = createServer((_req, res) => {
+    res.writeHead(200, {
+      'Content-Type': 'text/plain',
+      'Content-Security-Policy': 'x'.repeat(20_000),
+    })
+    res.end('User-agent: *\nAllow: /')
+  })
+  await new Promise((resolve) => large.listen(0, '127.0.0.1', resolve))
+  t.after(() => large.close())
+  const response = await new Network({ allowPrivate: true }).get(
+    `http://127.0.0.1:${large.address().port}/robots.txt`,
+  )
+  assert.equal(response.status, 200)
+  assert.match(response.body, /Allow: \//)
+})
+
 test('private address access is explicit; body, redirect, and request limits are enforced', async () => {
   await assert.rejects(new Network().get(base), { code: 'PRIVATE_ADDRESS' })
   await assert.rejects(
