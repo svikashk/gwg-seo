@@ -33,6 +33,12 @@ The owner approved 0.7.1 on 2026-12-24. It counts only reports a person runs in
 a terminal, so agent skills need no instruction about usage counts, and renames
 the main skill to `seo-aeo-toolkit`.
 
+0.7.2 was prepared on 2026-12-25. It corrects two checks in the answer readiness
+score used by `ai.citation-readiness` and `ai.answer-compare`. The author check,
+which `ai.answerability` also uses, now finds the bylines most published articles
+use. The definition check accepts an abbreviation beside the term and rejects
+ordinary sentences such as "And this is the first step".
+
 1. Review the replacement's implementation, evidence limits, license, README,
    privacy policy, and packed files. Run a live Google account and property smoke
    test if Google reports will be part of the release promise. Automated tests

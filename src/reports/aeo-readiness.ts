@@ -1,12 +1,12 @@
 import {
   authorOf,
   datesOf,
-  editorialByline,
   editorialPage,
   hostOf,
   type ParsedPage,
   QUESTION,
   text,
+  visibleAuthor,
 } from './ai-html.js'
 
 /*
@@ -57,8 +57,14 @@ const FIX: Record<string, string> = {
     'Show the published or last-updated date on the page, not only in markup.',
 }
 
+// An abbreviation or second name may sit between the term and the verb:
+// "Answer engine optimization (AEO) is the ...", "Customer acquisition cost, or CAC, is the ...".
 const DEFINITION =
-  /^(?!(?:it|this|that|there|here|he|she|they|what|which|who)\s)(?:(?:a|an|the)\s+)?[\p{L}\p{N}][\p{L}\p{N}\s'’&./-]{0,60}?\s(?:is|are|refers to|means)\s(?:a|an|the|one|any|when|how)\b/iu
+  /^(?!(?:it|this|that|there|here|he|she|they|what|which|who)\s)(?:(?:a|an|the)\s+)?[\p{L}\p{N}][\p{L}\p{N}\s'’&./®™-]{0,60}?(?:\s?\([^()]{1,80}\)[\p{L}\p{N}\s'’&./®™-]{0,40}?|,\s(?:or|also\s(?:called|known\sas))\s[^,.;:]{1,60},)?\s(?:(?:is|are|refers to|means)\s(?:a|an|the|one|any|when|how)\b|stands for\s)/iu
+// Openers that start an ordinary sentence. Case matters: "IF" and "SO" can be terms.
+const NOT_A_TERM =
+  /^(?:[Aa]ll|[Aa]nd|[Aa]nother|[Aa]lthough|[Bb]ecause|[Bb]oth|[Bb]ut|[Ee]ach|[Ee]ven|[Ee]very|[Hh]er|[Hh]is|[Ii]f|[Ii]ts|[Mm]any|[Mm]ost|[Mm]y|[Oo]ne of|[Oo]r|[Oo]ur|[Ss]o|[Ss]ome|[Tt]heir|[Tt]hese|[Tt]hose|[Ww]e|[Ww]hen|[Ww]hile|[Yy]ou|[Yy]our)\s/
+const defines = (s: string) => DEFINITION.test(s) && !NOT_A_TERM.test(s)
 const NUMBER =
   /(?:[$€£¥₹]\s?\d|\d[\d,.]*\s?(?:%|percent|x\b|ms\b|kb\b|mb\b|gb\b|hours?|days?|weeks?|months?|years?|minutes?|seconds?|users?|people|pages?)|\b(?:19|20)\d{2}\b|\b\d{2,}(?:[.,]\d+)?\b)/i
 const VISIBLE_DATE =
@@ -220,7 +226,7 @@ export function scoreCitationReadiness(
   const def = prose
     .slice(0, 12)
     .flatMap((b) => b.text.split(/(?<=[.!?])\s+/))
-    .find((s) => DEFINITION.test(s))
+    .find(defines)
   check(
     'definition',
     !!def,
@@ -230,7 +236,7 @@ export function scoreCitationReadiness(
   )
 
   // 8-9. Visible author and date.
-  const byline = editorialByline(scope)
+  const byline = visibleAuthor(p)
   const bodyText = text(scope?.textContent, 400_000)
   const byPhrase = prose
     .map(
@@ -313,7 +319,7 @@ export function quotablePassages(list: Block[], outbound: string[] = []) {
       score += 2
       why.push('contains a specific number or date')
     }
-    if (DEFINITION.test(b.text)) {
+    if (defines(b.text)) {
       score += 2
       why.push('defines a term')
     }
