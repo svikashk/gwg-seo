@@ -1,6 +1,6 @@
 {
   "name": "@getwickedgrowth/seo",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Open source SEO and AI search toolkit for your AI agent: research keywords, track rankings and backlinks, fix pages, and tie the work to pipeline.",
   "type": "module",
   "license": "Apache-2.0",

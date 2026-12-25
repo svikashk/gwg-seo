@@ -54,7 +54,7 @@ out of process arguments and shell history. It does not authorize sharing the ou
 
 ## Install
 
-Install the latest published npm release in the project where you want to use the CLI, library, or MCP server. Check the installed version before following a version-specific example. The [installation guide](https://www.getwickedgrowth.com/seo/installation/) covers the public package. The examples below target version 0.7.1.
+Install the latest published npm release in the project where you want to use the CLI, library, or MCP server. Check the installed version before following a version-specific example. The [installation guide](https://www.getwickedgrowth.com/seo/installation/) covers the public package. The examples below target version 0.7.2.
 
 ```sh
 npm install @getwickedgrowth/seo@latest
@@ -74,7 +74,7 @@ package automatically edits your agent configuration or installs a global link.
 
 ## Build from source
 
-For the 0.7.1 source version described below, build from this repository:
+For the 0.7.2 source version described below, build from this repository:
 
 ```sh
 npm ci
@@ -86,7 +86,7 @@ npm pack
 Install the resulting archive in another project:
 
 ```sh
-npm install /absolute/path/to/getwickedgrowth-seo-0.7.1.tgz
+npm install /absolute/path/to/getwickedgrowth-seo-0.7.2.tgz
 npx --no-install gwg-seo --help
 npx --no-install gwg-seo audit https://www.example.com/
 ```
