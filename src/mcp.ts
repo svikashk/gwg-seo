@@ -28,6 +28,12 @@ export type McpOptions = {
   implementationTips?: boolean
   /** Called after each seo_run except setup.status. `gwg-seo mcp serve` does not use it. */
   onRun?: (run: McpRun) => void
+  /**
+   * Called before each seo_run. The function it returns runs afterwards and can
+   * resolve to one line for the user. `gwg-seo mcp serve` uses it to mention a
+   * newer release. Nothing is checked without it.
+   */
+  watchForUpdate?: () => () => Promise<string | undefined>
 }
 // Users can open this separately. Never insert it into tool instructions or evidence.
 export function registerImplementationHelp(server: McpServer) {
@@ -152,6 +158,19 @@ export function createMcpServer(
           ],
         }
       active = true
+      const afterRun = options.watchForUpdate?.()
+      const notice = async () => {
+        const text = await afterRun?.()
+        return text
+          ? [
+              {
+                type: 'text' as const,
+                text,
+                annotations: { audience: ['user' as const], priority: 0.2 },
+              },
+            ]
+          : []
+      }
       const started = performance.now()
       const done = (ok: boolean, error?: unknown) => {
         if (id === 'setup.status') return
@@ -190,6 +209,7 @@ export function createMcpServer(
           content: [
             { type: 'text' as const, text },
             ...(tip ? [implementationLink(tip)] : []),
+            ...(await notice()),
           ],
         }
       } catch (error) {
@@ -200,7 +220,10 @@ export function createMcpServer(
             'The underlying report exceeded its output limit before presentation. A brief view cannot bypass this limit. Check saved results and possible charges or changes before repeating a run. Inspect seo_describe for smaller page, row or input limits.'
         return {
           isError: true,
-          content: [{ type: 'text', text: encoded({ error: detail }) }],
+          content: [
+            { type: 'text', text: encoded({ error: detail }) },
+            ...(await notice()),
+          ],
         }
       } finally {
         active = false

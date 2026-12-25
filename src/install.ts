@@ -33,7 +33,7 @@ const skillGuides = [
   'scheduled-evidence.md',
 ]
 
-const mainSkill = 'seo-aeo-toolkit'
+export const mainSkill = 'seo-aeo-toolkit'
 // The same skill's name up to version 0.7.0.
 const formerName = 'gwg-seo'
 
