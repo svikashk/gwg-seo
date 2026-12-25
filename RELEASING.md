@@ -39,6 +39,11 @@ which `ai.answerability` also uses, now finds the bylines most published article
 use. The definition check accepts an abbreviation beside the term and rejects
 ordinary sentences such as "And this is the first step".
 
+The owner approved 0.7.3 on 2026-12-25. It adds a check for a newer release, at
+most once a day, and `gwg-seo update` (see PRIVACY.md). It also reads pages that
+send up to 64 KB of response headers. Sites above Node's 16 KB default, such as
+webflow.com, used to fail with a network error.
+
 1. Review the replacement's implementation, evidence limits, license, README,
    privacy policy, and packed files. Run a live Google account and property smoke
    test if Google reports will be part of the release promise. Automated tests

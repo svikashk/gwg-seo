@@ -52,17 +52,20 @@ const agentVariables = [
   'OPENCODE_CLIENT',
 ]
 
-const off = (value: string | undefined) =>
+export const off = (value: string | undefined) =>
   value !== undefined && /^(0|false|off|no)$/i.test(value.trim())
-const on = (value: string | undefined) =>
+export const on = (value: string | undefined) =>
   value !== undefined && value.trim() !== '' && !off(value)
+
+export const isCodingAgent = (env: Env) =>
+  agentVariables.some((name) => on(env[name]))
 
 /** Why sending is disabled by the environment, or undefined when it is not. */
 export function environmentOptOut(env: Env = process.env) {
   if (off(env.GWG_SEO_TELEMETRY)) return 'GWG_SEO_TELEMETRY'
   if (on(env.DO_NOT_TRACK)) return 'DO_NOT_TRACK'
   if (on(env.CI)) return 'CI'
-  if (agentVariables.some((name) => on(env[name]))) return 'coding agent'
+  if (isCodingAgent(env)) return 'coding agent'
   if (env.NODE_TEST_CONTEXT) return 'test runner'
   return undefined
 }

@@ -30,6 +30,29 @@ server and browser tools respect Do Not Track and Global Privacy Control.
 No reminder includes a site, query, report data, account or tracking code.
 The toolkit displays a plain link and does not request the destination.
 
+## Update check
+
+From version 0.7.3, after a report that used the network, `gwg-seo` asks npm for
+the newest version number of this package, at most once per UTC day. It is a plain
+request to `https://registry.npmjs.org/@getwickedgrowth%2Fseo/latest`. It contains
+no ID, installed version, report name or site. npm sees an ordinary request from
+your IP address, as it does when you install a package. Get Wicked Growth receives
+nothing.
+
+If a newer release exists, one line on stderr says so. After a failed report it is
+an `update` field in the error JSON. With `gwg-seo mcp serve` it is a separate text
+block after the result. The check itself never updates anything.
+`update-check.json` in the local data directory holds the day of the last check.
+
+The check runs only where someone can read that line: a person at a terminal, a
+recognized coding agent or an MCP client. Scripts, scheduled jobs, CI, offline
+runs, source checkouts and library calls never make the request. Turn it off with
+`GWG_SEO_UPDATE_CHECK=0`. `NO_UPDATE_NOTIFIER=1` and `DO_NOT_TRACK=1` work too.
+
+`gwg-seo update` runs `npm install --global @getwickedgrowth/seo@latest`, then
+`npx skills@latest update seo-aeo-toolkit --global`. Those tools contact npm, GitHub
+and skills.sh on their own terms.
+
 ## Anonymous usage counts
 
 When you run a report other than `setup.status` with `gwg-seo` in a terminal, the

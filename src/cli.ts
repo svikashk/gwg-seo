@@ -42,6 +42,7 @@ import {
 import { installSchedule, runScheduledJob, scheduleFiles } from './schedule.js'
 import { compareReports, LocalStore } from './store.js'
 import { recordRun, setTelemetry, telemetryStatus } from './telemetry.js'
+import { updateInstalled, watchForUpdate } from './update.js'
 
 const help = `GWG SEO: SEO and AI search toolkit for you and your AI agent
 
@@ -72,6 +73,7 @@ const help = `GWG SEO: SEO and AI search toolkit for you and your AI agent
   gwg-seo schedule run --project <name> --job weekly|daily
   gwg-seo doctor                       Inspect local setup without a network call
   gwg-seo telemetry status|on|off      Anonymous usage counts (on by default)
+  gwg-seo update                       Install the newest version and refresh the skill
 
 Report options:
   --project <name>  --params <json>  --url <url>
@@ -94,7 +96,12 @@ Reports you run in a terminal, except setup.status, send anonymous usage counts 
 version, OS, outcome), never URLs, keywords, or output. Runs by coding agents, mcp serve,
 scripts and CI send nothing. Disable: gwg-seo telemetry off,
 GWG_SEO_TELEMETRY=0, or DO_NOT_TRACK=1.
+At most once a day, after a report that used the network, gwg-seo asks npm whether a newer
+version exists and says so on stderr. It sends nothing about you or the site.
+GWG_SEO_UPDATE_CHECK=0 turns that off.
 `
+/** Kept for the error JSON when a report fails, which a newer release may fix. */
+let newerRelease: string | undefined
 async function main() {
   const {
     values: flags,
@@ -432,6 +439,7 @@ async function main() {
     for (const [key, value] of Object.entries(supplied))
       if (value !== undefined) params[key] = value
     const started = performance.now()
+    const afterRun = watchForUpdate(store)
     let result: Report
     try {
       result = await runReport(id, params, {
@@ -441,11 +449,16 @@ async function main() {
         allowFiles: true,
       })
     } catch (error) {
+      const notice = afterRun()
       await usage(id, false, started, error)
+      newerRelease = await notice
       throw error
     }
+    const notice = afterRun()
     await emit(result, true)
     await usage(id, true, started)
+    const line = await notice
+    if (line) process.stderr.write(`${line}\n`)
   }
   async function usage(
     id: string,
@@ -871,12 +884,18 @@ async function main() {
       return
     }
     if (action === 'serve') {
-      await serveMcp({
-        network: { allowPrivate: flags['allow-private'] },
-        google: { store },
-        store,
-        allowFiles: flags['allow-files'] === true,
-      })
+      await serveMcp(
+        {
+          network: { allowPrivate: flags['allow-private'] },
+          google: { store },
+          store,
+          allowFiles: flags['allow-files'] === true,
+        },
+        {
+          watchForUpdate: () =>
+            watchForUpdate(store, { reader: true, restart: true }),
+        },
+      )
       return
     }
   }
@@ -899,6 +918,13 @@ async function main() {
       await emit(await setTelemetry(store, action === 'on'))
       return
     }
+  }
+  if (command === 'update') {
+    exact(1)
+    const result = await updateInstalled()
+    await emit(result)
+    if (result.skill.status === 'failed') process.exitCode = 1
+    return
   }
   if (command === 'schedule') {
     const project = requireValue(flags.project, '--project')
@@ -987,6 +1013,8 @@ async function main() {
   throw new GwgError('COMMAND_UNKNOWN', 'Unknown command. Run gwg-seo --help.')
 }
 main().catch((error) => {
-  process.stderr.write(`${encoded({ error: failure(error) })}\n`)
+  process.stderr.write(
+    `${encoded({ error: failure(error), ...(newerRelease ? { update: newerRelease } : {}) })}\n`,
+  )
   process.exitCode = 1
 })

@@ -54,7 +54,7 @@ out of process arguments and shell history. It does not authorize sharing the ou
 
 ## Install
 
-Install the latest published npm release in the project where you want to use the CLI, library, or MCP server. Check the installed version before following a version-specific example. The [installation guide](https://www.getwickedgrowth.com/seo/installation/) covers the public package. The examples below target version 0.7.2.
+Install the latest published npm release in the project where you want to use the CLI, library, or MCP server. Check the installed version before following a version-specific example. The [installation guide](https://www.getwickedgrowth.com/seo/installation/) covers the public package. The examples below target version 0.7.3.
 
 ```sh
 npm install @getwickedgrowth/seo@latest
@@ -72,9 +72,25 @@ The package supplies one command, `gwg-seo`. If another package owns that name,
 use the project-local installation. Do not force an overwrite. Nothing in the
 package automatically edits your agent configuration or installs a global link.
 
+## Update
+
+```sh
+gwg-seo update
+```
+
+This installs the newest release over a global copy. It also refreshes the
+`seo-aeo-toolkit` skill if you added it with `npx skills add --global`. For a
+project copy, run `npm install @getwickedgrowth/seo@latest` in that project. With
+npx, use `npx @getwickedgrowth/seo@latest`.
+
+From version 0.7.3, `gwg-seo` tells you when a newer release exists, at most once
+a day. It asks npm after a report that used the network, sends nothing about you
+or the site, and never updates anything by itself. Set `GWG_SEO_UPDATE_CHECK=0`
+to turn it off. [PRIVACY.md](PRIVACY.md#update-check) has the details.
+
 ## Build from source
 
-For the 0.7.2 source version described below, build from this repository:
+For the 0.7.3 source version described below, build from this repository:
 
 ```sh
 npm ci
@@ -86,7 +102,7 @@ npm pack
 Install the resulting archive in another project:
 
 ```sh
-npm install /absolute/path/to/getwickedgrowth-seo-0.7.2.tgz
+npm install /absolute/path/to/getwickedgrowth-seo-0.7.3.tgz
 npx --no-install gwg-seo --help
 npx --no-install gwg-seo audit https://www.example.com/
 ```
