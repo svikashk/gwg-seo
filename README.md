@@ -91,7 +91,7 @@ you. [PRIVACY.md](PRIVACY.md#update-check) has the details.
 
 ## Build from source
 
-For the 0.7.3 source version described below, build from this repository:
+For the 0.7.4 source version described below, build from this repository:
 
 ```sh
 npm ci
@@ -103,7 +103,7 @@ npm pack
 Install the resulting archive in another project:
 
 ```sh
-npm install /absolute/path/to/getwickedgrowth-seo-0.7.3.tgz
+npm install /absolute/path/to/getwickedgrowth-seo-0.7.4.tgz
 npx --no-install gwg-seo --help
 npx --no-install gwg-seo audit https://www.example.com/
 ```
@@ -767,6 +767,9 @@ needs eight more checks and seven UTC calendar days. Three messages rotate.
 - Interactive CLI, including npm and npx, writes to stderr with default display
   settings for `start`, `audit`, `crawl`, `reports run` and `project today`.
   Pipes, CI, brief views, saved output and exports stay quiet.
+- After a link check that finds nothing broken, a person at a terminal gets one light
+  line on stderr. Agents, CI, MCP and the report itself never do. `GWG_SEO_TIPS=0`
+  turns it off too.
 - Local MCP shares the CLI counter when using the same data directory. A
   full `seo_run` can append a user-facing `resource_link` after the JSON.
   Some clients hide links. Open `gwg-seo://help/implementation` on demand.

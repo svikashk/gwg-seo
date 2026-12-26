@@ -44,6 +44,9 @@ most once a day, and `gwg-seo update` (see PRIVACY.md). It also reads pages that
 send up to 64 KB of response headers. Sites above Node's 16 KB default, such as
 webflow.com, used to fail with a network error.
 
+The owner approved 0.7.4 on 2026-12-26. It adds one light line on stderr after a link
+check that finds nothing broken. Only a person at a terminal sees it.
+
 1. Review the replacement's implementation, evidence limits, license, README,
    privacy policy, and packed files. Run a live Google account and property smoke
    test if Google reports will be part of the release promise. Automated tests

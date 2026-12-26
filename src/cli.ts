@@ -22,6 +22,7 @@ import {
 } from './implementation-help.js'
 import { importSearchCsv } from './import.js'
 import { installSkill, mcpConfig, packageVersion } from './install.js'
+import { lightLine } from './light-line.js'
 import { serveMcp } from './mcp.js'
 import { encoded, failure, GwgError, type Report, webUrl } from './model.js'
 import { today } from './priority-setup.js'
@@ -96,7 +97,8 @@ Report options:
 Reports are JSON by default. Errors are JSON on stderr with a nonzero exit.
 --save stores a local snapshot. Output files are created without overwriting.
 Google calls need configured credentials. Website audits need none.
-GWG_SEO_TIPS=0 hides occasional implementation tips in interactive terminals.
+GWG_SEO_TIPS=0 hides occasional implementation tips in interactive terminals, and the light
+line after a clean link check.
 Reports you run in a terminal, except setup.status, send anonymous usage counts (report ID,
 version, OS, outcome), never URLs, keywords, or output. Runs by coding agents, mcp serve,
 scripts and CI send nothing. Disable: gwg-seo telemetry off,
@@ -468,6 +470,8 @@ async function main() {
     const agent = isCodingAgent(process.env)
     if (agent) await say()
     await emit(result, true)
+    const light = lightLine(result)
+    if (light) process.stderr.write(`${light}\n`)
     await usage(id, true, started)
     if (!agent) await say()
   }
